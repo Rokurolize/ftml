@@ -39,7 +39,7 @@ impl ParseError {
     #[inline]
     pub fn new(kind: ParseErrorKind, rule: Rule, current: &ExtractedToken) -> Self {
         let token = current.token;
-        let span = Range::clone(&current.span);
+        let span = current.span();
         let rule = cow!(rule.name());
 
         ParseError {

@@ -845,7 +845,7 @@ pub(super) fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
     is_wikidot_hr_line(trimmed)
 }
 
-pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
+pub(super) fn wikidot_content_follows(source: &str, tokens: &[ExtractedToken]) -> bool {
     let mut in_comment = false;
     let mut in_block_end = false;
     let mut comment_tail_dashes = false;
@@ -861,7 +861,7 @@ pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
                 in_comment = false;
                 comment_tail_dashes = false;
             } else {
-                comment_tail_dashes = extracted.slice.ends_with("--");
+                comment_tail_dashes = extracted.slice_in(source).ends_with("--");
             }
             continue;
         }
@@ -870,7 +870,7 @@ pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
             Token::LineBreak | Token::ParagraphBreak | Token::Whitespace => {}
             Token::LeftComment => in_comment = true,
             Token::LeftBlockEnd => in_block_end = true,
-            Token::Other if extracted.slice.trim().is_empty() => {}
+            Token::Other if extracted.slice_in(source).trim().is_empty() => {}
             _ => return true,
         }
     }
@@ -1077,7 +1077,7 @@ pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
     // before `content_end` is a closer piece or whitespace, and stepping
     // past them can only fail at the input end, which lies at or past
     // `content_end`.
-    let mut tail: Vec<&ExtractedToken<'t>> = vec![parser.current()];
+    let mut tail: Vec<&ExtractedToken> = vec![parser.current()];
     tail.extend(
         parser
             .remaining()
@@ -1089,7 +1089,7 @@ pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
     }
     elements.extend(
         tail.iter()
-            .map(|token| Element::Text(Cow::Borrowed(token.slice))),
+            .map(|token| Element::Text(Cow::Borrowed(parser.token_slice(token)))),
     );
     true
 }
@@ -3527,41 +3527,13 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let base = crate::tokenize(source);
         let tokens = vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: "\n\n",
-                span: 0..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "",
-                span: 2..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "[[/",
-                span: 2..5,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "=",
-                span: 5..6,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 6..8,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 8..8,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::ParagraphBreak, "\n\n", 0..2),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "", 2..2),
+            crate::parsing::ExtractedToken::new(Token::LeftBlockEnd, "[[/", 2..5),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "=", 5..6),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 6..8),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 8..8),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);

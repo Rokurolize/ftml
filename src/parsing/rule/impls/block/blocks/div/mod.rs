@@ -2578,7 +2578,7 @@ where
         parser.current().token,
         Token::BulletItem | Token::NumberedItem
     ) {
-        let marker = parser.token_slice(parser.current());
+        let marker = parser.current_slice();
         parser.step()?;
         return Ok(Some(marker));
     }
@@ -5916,7 +5916,7 @@ mod targeted_div_tests {
         let parsed = parse_fn(&mut parser, "div", opener_start, false, false, false)
             .expect("exhibited div should succeed");
         assert!(matches!(parsed.item, Elements::None));
-        assert_eq!(parser.token_slice(parser.current()), "x");
+        assert_eq!(parser.current_slice(), "x");
     }
 
     #[test]
@@ -5926,41 +5926,13 @@ mod targeted_div_tests {
         let source = "\u{5b}\u{5b}div]]\n\nx";
         let base = crate::tokenize(source);
         let synthetic = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "\u{5b}\u{5b}",
-                span: 0..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "div",
-                span: 2..5,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 5..7,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 7..8,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 8..9,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 9..10,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 10..10,
-            },
+            crate::parsing::ExtractedToken::new(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "div", 2..5),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 5..7),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 7..8),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 8..9),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "x", 9..10),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 10..10),
         ]);
         let mut parser = Parser::new(&synthetic, &info, &settings);
         parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
@@ -5969,7 +5941,7 @@ mod targeted_div_tests {
         let parsed = parse_fn(&mut parser, "div", 0, false, false, false)
             .expect("exhibited div should succeed");
         assert!(matches!(parsed.item, Elements::None));
-        assert_eq!(parser.token_slice(parser.current()), "x");
+        assert_eq!(parser.current_slice(), "x");
     }
 
     #[test]
@@ -6098,7 +6070,7 @@ mod targeted_div_tests {
         let mut parser = Parser::new(&tokens, &info, &settings);
         parser.step().expect("space");
         advance_flat_div_closer_gap(&mut parser, 3);
-        assert_eq!(parser.token_slice(parser.current()), "x");
+        assert_eq!(parser.current_slice(), "x");
     }
 
     #[test]
@@ -6118,11 +6090,11 @@ mod targeted_div_tests {
             .filter(|token| token.span_start() < closer_byte)
             .cloned()
             .collect();
-        gap_tokens.push(crate::parsing::ExtractedToken {
-            token: Token::InputEnd,
-            slice: "",
-            span: closer_byte - 1..closer_byte - 1,
-        });
+        gap_tokens.push(crate::parsing::ExtractedToken::new(
+            Token::InputEnd,
+            "",
+            closer_byte - 1..closer_byte - 1,
+        ));
         let gap_custom = base.with_tokens(gap_tokens);
 
         // End-block error: a whitespace token after the closer marker makes
@@ -6132,11 +6104,11 @@ mod targeted_div_tests {
         for token in base.tokens() {
             end_tokens.push(token.clone());
             if token.token == Token::LeftBlockEnd {
-                end_tokens.push(crate::parsing::ExtractedToken {
-                    token: Token::Whitespace,
-                    slice: " ",
-                    span: closer_byte + 3..closer_byte + 3,
-                });
+                end_tokens.push(crate::parsing::ExtractedToken::new(
+                    Token::Whitespace,
+                    " ",
+                    closer_byte + 3..closer_byte + 3,
+                ));
             }
         }
         let end_custom = base.with_tokens(end_tokens);
@@ -6220,11 +6192,11 @@ mod targeted_div_tests {
         let merge_end = merge_start + "[[footnote]]".len();
         for tok in fn_base.tokens() {
             if tok.token != Token::InputEnd && tok.span_start() == merge_start {
-                fn_toks.push(ExtractedToken {
-                    token: Token::Whitespace,
-                    slice: &fn_src[merge_start..merge_end],
-                    span: merge_start..merge_end,
-                });
+                fn_toks.push(ExtractedToken::new(
+                    Token::Whitespace,
+                    &fn_src[merge_start..merge_end],
+                    merge_start..merge_end,
+                ));
             } else if tok.token != Token::InputEnd
                 && tok.span_start() > merge_start
                 && tok.span_end() <= merge_end
@@ -6242,14 +6214,9 @@ mod targeted_div_tests {
         let _ = p_fn.get_block_name(false);
         assert!(parse_fn(&mut p_fn, "div", 2, false, false, true).is_err());
 
-        let at4_src = "[[span]]\n[[div]]\n@@@@\n[[/div]]\n[[/span]]";
+        let at4_src = "[[span]]\n[[div]]\n@@@@\n[[/span]]\n[[/span]]";
         let at4_base = crate::tokenize(at4_src);
-        let mut at4_toks = at4_base.tokens().to_vec();
-        for tok in &mut at4_toks {
-            if tok.slice == "div" && tok.span_start() == 25 {
-                tok.slice = "span";
-            }
-        }
+        let at4_toks = at4_base.tokens().to_vec();
         let at4_custom = at4_base.with_tokens(at4_toks);
         let (tree, _) =
             crate::parsing::parse_for_test(&at4_custom, &info, &settings).into();

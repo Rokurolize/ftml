@@ -240,18 +240,20 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
             }
             Token::Bold => saw_intermediate_bold = true,
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if is_block_name(&name) {
                     open_blocks.push(name);
                 }
             }
             Token::LeftLink => {
-                if let Some(name) = link_name_at(tokens, index) {
+                if let Some(name) =
+                    link_name_at(parser.full_text().inner(), tokens, index)
+                {
                     open_blocks.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if !is_block_name(&name) {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
@@ -313,18 +315,20 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
                 break;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if is_block_name(&name) {
                     open_blocks.push(name);
                 }
             }
             Token::LeftLink => {
-                if let Some(name) = link_name_at(tokens, index) {
+                if let Some(name) =
+                    link_name_at(parser.full_text().inner(), tokens, index)
+                {
                     open_blocks.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(parser.full_text().inner(), tokens, index);
                 if !is_block_name(&name) {
                 } else if let Some(pos) = open_blocks.iter().rposition(|n| *n == name) {
                     open_blocks.truncate(pos);
@@ -517,7 +521,7 @@ mod tests {
         let mut parser =
             crate::parsing::Parser::new(&tokenization, &page_info, &settings);
         while parser.current().token != crate::parsing::Token::Other
-            || parser.token_slice(parser.current()) != "/"
+            || parser.current_slice() != "/"
         {
             assert_ne!(parser.current().token, crate::parsing::Token::InputEnd);
             parser.step().expect("slash");

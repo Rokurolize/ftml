@@ -396,7 +396,8 @@ where
             other => other,
         };
         if !next_name.is_some_and(|token| {
-            token.token == Token::Identifier && token.slice.eq_ignore_ascii_case("iftags")
+            token.token == Token::Identifier
+                && self.token_slice(token).eq_ignore_ascii_case("iftags")
         }) {
             return false;
         }
@@ -411,7 +412,7 @@ where
 
         let name_token = probe.current();
         if name_token.token != Token::Identifier
-            || !name_token.slice.eq_ignore_ascii_case("iftags")
+            || !self.token_slice(name_token).eq_ignore_ascii_case("iftags")
         {
             unreachable!("next_name already matched iftags identifier");
         }
@@ -653,11 +654,11 @@ fn parse_fn<'r, 't>(
                         opener_start,
                     );
                 let plain_break = parser.current().token == Token::LineBreak
-                    && !parser.token_slice(parser.current()).starts_with('\\');
+                    && !parser.current_slice().starts_with('\\');
                 let spaced_next = (parser.current().token == Token::Whitespace)
                     .then(|| parser.look_ahead(0))
                     .flatten()
-                    .map(|next| (next.token, next.slice.starts_with('\\')));
+                    .map(|next| (next.token, parser.token_slice(next).starts_with('\\')));
                 let spaced_line_break =
                     matches!(spaced_next, Some((Token::LineBreak, false)));
                 let spaced_para_end = matches!(
@@ -890,7 +891,7 @@ fn parse_fn<'r, 't>(
 
                 if insulated_tail_para
                     && parser.current().token == Token::LineBreak
-                    && !parser.token_slice(parser.current()).starts_with('\\')
+                    && !parser.current_slice().starts_with('\\')
                 {
                     segments.push(vec![
                         Element::Delayed(DelayedElement::typography_boundary()),
@@ -902,7 +903,7 @@ fn parse_fn<'r, 't>(
                 } else if !trail_paragraph_break
                     && segments.last().is_some_and(|segment| segment.is_empty())
                     && parser.current().token == Token::LineBreak
-                    && !parser.token_slice(parser.current()).starts_with('\\')
+                    && !parser.current_slice().starts_with('\\')
                 {
                     parser.step()?;
                 }
@@ -1121,7 +1122,7 @@ fn parse_fn<'r, 't>(
     if let Ok(success) = result.as_ref()
         && !success.paragraph_safe
         && parser.current().token == Token::LineBreak
-        && !parser.token_slice(parser.current()).starts_with('\\')
+        && !parser.current_slice().starts_with('\\')
     {
         parser.step()?;
     }
@@ -1702,12 +1703,8 @@ mod targeted_iftags_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

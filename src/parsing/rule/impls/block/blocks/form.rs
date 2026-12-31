@@ -546,12 +546,8 @@ mod targeted_batch4_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

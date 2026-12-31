@@ -1349,8 +1349,8 @@ mod targeted_batch6_tests {
     fn collapsible_batch6_inline_quote_suffix_removes_text_newline() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "> \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]y";
-        let y_pos = source.rfind('y').unwrap();
+        let source = "> \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]\n";
+        let y_pos = source.len() - 1;
         let tokenization = crate::tokenize(source);
         let tokens: Vec<_> = tokenization
             .tokens()
@@ -1359,7 +1359,6 @@ mod targeted_batch6_tests {
             .map(|mut token| {
                 if token.span_start() == y_pos {
                     token.token = Token::Other;
-                    token.slice = "\n";
                 }
                 token
             })

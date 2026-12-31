@@ -2707,11 +2707,11 @@ mod tests {
             crate::layout::Layout::Wikidot,
         );
         let tokenization = crate::tokenize("abc");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LineBreak,
-            slice: "b",
-            span: 1..2,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LineBreak,
+            "b",
+            1..2,
+        )]);
         let parser = Parser::new(&custom, &page_info, &settings);
         let mut stack = ParagraphStack::new_wikidot();
         maybe_push_wikidot_split_scored_anchor_list_break(&parser, &mut stack, 10);
@@ -3549,11 +3549,11 @@ mod tests {
             crate::layout::Layout::Wikijump,
         );
         let tokenization = crate::tokenize("\n");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LineBreak,
-            slice: "\n",
-            span: 0..1,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LineBreak,
+            "\n",
+            0..1,
+        )]);
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(wikidot_scored_alias_open_joins_previous_line(&parser).is_none());
 
@@ -3562,20 +3562,20 @@ mod tests {
             crate::layout::Layout::Wikidot,
         );
         let tokenization = crate::tokenize("[[a_");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::LeftBlock,
-            slice: "[[a_",
-            span: 0..4,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LeftBlock,
+            "[[a_",
+            0..4,
+        )]);
         let parser = Parser::new(&custom, &page_info, &legacy);
         assert!(wikidot_scored_alias_open_in_run(&parser, true).is_none());
 
         let tokenization = crate::tokenize("abc");
-        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::Other,
-            slice: "",
-            span: 0..0,
-        }]);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::Other,
+            "",
+            0..0,
+        )]);
         let parser = Parser::new(&custom, &page_info, &legacy);
         assert!(wikidot_scored_close_joins_late_line(&parser).is_none());
     }

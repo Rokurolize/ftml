@@ -2865,7 +2865,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
             }
             Token::Whitespace => {}
             Token::DiscardedControl => {
-                if token.slice == "\u{000c}" {
+                if scan.token_slice(token) == "\u{000c}" {
                     line_has_content = true;
                 }
             }
@@ -2876,7 +2876,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
                 if !in_comment
                     && scan.look_ahead(0).is_some_and(|next| {
                         next.token == Token::Identifier
-                            && next.slice.eq_ignore_ascii_case("footnote")
+                            && scan.token_slice(next).eq_ignore_ascii_case("footnote")
                     })
                 {
                     return usize::MAX;
@@ -2887,7 +2887,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
             }
             _ => {
                 if !in_comment {
-                    let slice = token.slice;
+                    let slice = scan.token_slice(token);
                     if slice.contains('\n') {
                         let mut offset = 0usize;
                         let mut segments = slice.split('\n').peekable();
@@ -3629,8 +3629,8 @@ mod targeted_footnote_batch4_extra_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -3695,8 +3695,8 @@ mod targeted_footnote_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn wiki(source: &str) -> String {
@@ -3794,8 +3794,8 @@ mod targeted_footnote_batch5_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -4107,7 +4107,7 @@ mod targeted_footnote_batch5_tests {
             .iter()
             .map(|token| {
                 if token.token == Token::RightLink && token.span_end() == source.len() {
-                    tok(Token::RightBlock, token.slice, token.span.clone())
+                    tok(Token::RightBlock, token.slice_in(source), token.span())
                 } else {
                     token.clone()
                 }

@@ -51,29 +51,58 @@ use std::fmt::Display;
 use std::ops::Range;
 use strum_macros::IntoStaticStr;
 
+/// A token and its byte span in the source text.
+///
+/// Spans are stored as 32-bit byte positions. Tokenization panics if an
+/// endpoint does not fit in `u32`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractedToken {
+    pub token: Token,
+    span_start: [u8; 4],
+    span_end: [u8; 4],
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
-pub struct ExtractedToken<'a> {
+pub struct Utf16ExtractedToken<'a> {
     pub token: Token,
     pub slice: &'a str,
     pub span: Range<usize>,
 }
 
-impl<'a> ExtractedToken<'a> {
+impl ExtractedToken {
+    /// Creates a token spanning `slice` at `span` in its source text.
+    ///
+    /// # Panics
+    /// Panics if `span` does not match `slice`, or if either endpoint does not
+    /// fit in `u32`.
     #[inline]
     #[track_caller]
-    pub fn new(token: Token, slice: &'a str, span: Range<usize>) -> Self {
+    pub fn new(token: Token, slice: &str, span: Range<usize>) -> Self {
         assert_eq!(span.end - span.start, slice.len());
-        ExtractedToken { token, slice, span }
+        ExtractedToken {
+            token,
+            span_start: u32::try_from(span.start)
+                .expect("token span exceeds 4 GiB")
+                .to_le_bytes(),
+            span_end: u32::try_from(span.end)
+                .expect("token span exceeds 4 GiB")
+                .to_le_bytes(),
+        }
     }
 
     #[inline]
     pub fn span_start(&self) -> usize {
-        self.span.start
+        u32::from_le_bytes(self.span_start) as usize
     }
 
     #[inline]
     pub fn span_end(&self) -> usize {
-        self.span.end
+        u32::from_le_bytes(self.span_end) as usize
+    }
+
+    #[inline]
+    pub fn span(&self) -> Range<usize> {
+        self.span_start()..self.span_end()
     }
 
     #[inline]
@@ -86,20 +115,56 @@ impl<'a> ExtractedToken<'a> {
         self.len() == 0
     }
 
+    /// Returns this token's byte range sliced from the original source.
+    ///
+    /// # Panics
+    /// Panics if the token did not come from `source`, or if its span is not
+    /// valid UTF-8 in that source.
     #[inline]
     pub fn slice_in<'s>(&self, source: &'s str) -> &'s str {
-        &source[self.span.clone()]
+        &source[self.span()]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_span(&mut self, span: Range<usize>) {
+        assert_eq!(span.end - span.start, self.len());
+        self.set_span_start(span.start);
+        self.set_span_end(span.end);
+    }
+
+    pub(crate) fn shift_span(&mut self, offset: usize) {
+        let length = self.len();
+        let start = self.span_start() + offset;
+        self.set_span_start(start);
+        self.set_span_end(start + length);
+    }
+
+    fn set_span_start(&mut self, start: usize) {
+        self.span_start = u32::try_from(start)
+            .expect("token span exceeds 4 GiB")
+            .to_le_bytes();
+    }
+
+    fn set_span_end(&mut self, end: usize) {
+        self.span_end = u32::try_from(end)
+            .expect("token span exceeds 4 GiB")
+            .to_le_bytes();
     }
 
     #[must_use]
-    pub fn to_utf16_indices(&self, map: &Utf16IndexMap) -> Self {
-        let ExtractedToken { token, slice, span } = self.clone();
+    pub fn to_utf16_indices<'a>(
+        &self,
+        source: &'a str,
+        map: &Utf16IndexMap,
+    ) -> Utf16ExtractedToken<'a> {
+        let start = map.get_index(self.span_start());
+        let end = map.get_index(self.span_end());
 
-        let start = map.get_index(span.start);
-        let end = map.get_index(span.end);
-        let span = start..end;
-
-        ExtractedToken { token, slice, span }
+        Utf16ExtractedToken {
+            token: self.token,
+            slice: self.slice_in(source),
+            span: start..end,
+        }
     }
 }
 
@@ -184,7 +249,7 @@ pub enum Token {
 }
 
 impl Token {
-    pub(crate) fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
+    pub(crate) fn extract_all(text: &str) -> Vec<ExtractedToken> {
         debug!("Running lexer on input");
 
         scanner::extract_all(text)
@@ -193,14 +258,14 @@ impl Token {
     pub(crate) fn extract_all_with_trailing_comment_closer(
         text: &str,
         trailing_comment_closer: bool,
-    ) -> Vec<ExtractedToken<'_>> {
+    ) -> Vec<ExtractedToken> {
         debug!("Running lexer on delayed authored input");
 
         scanner::extract_all_with_trailing_comment_closer(text, trailing_comment_closer)
     }
 
     #[cfg(test)]
-    fn extract_all_pest(text: &str) -> Vec<ExtractedToken<'_>> {
+    fn extract_all_pest(text: &str) -> Vec<ExtractedToken> {
         let tokens = Self::extract_tokens_from_pairs(
             text,
             TokenLexer::parse(Rule::document, text),
@@ -213,7 +278,7 @@ impl Token {
     fn extract_tokens_from_pairs<'a>(
         text: &'a str,
         result: Result<Pairs<'a, Rule>, impl Display>,
-    ) -> Vec<ExtractedToken<'a>> {
+    ) -> Vec<ExtractedToken> {
         match result {
             Ok(pairs) => {
                 debug!("Lexer produced pairs for processing");
@@ -221,7 +286,7 @@ impl Token {
                 let token = Token::InputStart;
                 let slice = "";
                 let span = 0..0;
-                let start = ExtractedToken { token, slice, span };
+                let start = ExtractedToken::new(token, slice, span);
 
                 let mut tokens = vec![start];
                 tokens.extend(pairs.map(Token::convert_pair));
@@ -242,7 +307,7 @@ impl Token {
         let token = Token::get_from_rule(rule);
         trace!("Converting pair '{:?}' into token {}", rule, token.name());
 
-        ExtractedToken { token, slice, span }
+        ExtractedToken::new(token, slice, span)
     }
 
     #[cfg(test)]
@@ -363,13 +428,9 @@ impl Token {
 }
 
 #[cfg(test)]
-fn lexer_error_tokens<'a>(text: &'a str, error: impl Display) -> Vec<ExtractedToken<'a>> {
+fn lexer_error_tokens(text: &str, error: impl Display) -> Vec<ExtractedToken> {
     error!("Error while lexing input in pest: {error}");
-    let token = ExtractedToken {
-        token: Token::Other,
-        slice: text,
-        span: 0..text.len(),
-    };
+    let token = ExtractedToken::new(Token::Other, text, 0..text.len());
     vec![token]
 }
 

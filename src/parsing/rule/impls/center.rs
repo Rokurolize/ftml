@@ -1492,8 +1492,8 @@ mod targeted_center_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]

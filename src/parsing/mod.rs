@@ -150,7 +150,7 @@ pub use self::result::{
 };
 pub(crate) use self::rule::impls::decode_semicolon_entities;
 pub(crate) use self::rule::impls::wikidot_math_name;
-pub use self::token::{ExtractedToken, Token};
+pub use self::token::{ExtractedToken, Token, Utf16ExtractedToken};
 pub(crate) use self::wikidot_text::{
     discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii,
     trim_wikidot_ascii_cow, trim_wikidot_ascii_end_cow,
@@ -434,14 +434,15 @@ fn inline_footnoteblock_strip_range(
     tokenization: &Tokenization<'_>,
 ) -> Option<(usize, usize)> {
     let tokens = tokenization.tokens();
+    let source = tokenization.full_text().inner();
     if tokenization.has_generated() {
         return None;
     }
     for window in tokens.windows(2) {
         if window[0].token == Token::LeftBlock
             && window[1].token == Token::Identifier
-            && (window[1].slice.eq_ignore_ascii_case("footnote")
-                || window[1].slice.eq_ignore_ascii_case("include"))
+            && (window[1].slice_in(source).eq_ignore_ascii_case("footnote")
+                || window[1].slice_in(source).eq_ignore_ascii_case("include"))
         {
             return None;
         }
@@ -451,7 +452,7 @@ fn inline_footnoteblock_strip_range(
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LeftBlock => {
-                let Some(head_end) = footnoteblock_head_end(tokens, index) else {
+                let Some(head_end) = footnoteblock_head_end(source, tokens, index) else {
                     close_heads.push(Token::LeftBlock);
                     continue;
                 };
@@ -488,11 +489,15 @@ fn inline_footnoteblock_strip_range(
     None
 }
 
-fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+fn footnoteblock_head_end(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<usize> {
     if tokens.get(index)?.token != Token::LeftBlock
         || !tokens
             .get(index + 1)?
-            .slice
+            .slice_in(source)
             .eq_ignore_ascii_case("footnoteblock")
         || tokens[index + 1].token != Token::Identifier
     {
@@ -2881,7 +2886,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     let source = tokenization.full_text().inner();
     let stripped = format!("{}{}", &source[..start], &source[end..]);
     let shift = end - start;
-    let remapped: Vec<ExtractedToken<'_>> = tokenization
+    let remapped: Vec<ExtractedToken> = tokenization
         .tokens()
         .iter()
         .filter_map(|token| {
@@ -2893,11 +2898,11 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
             } else {
                 token.span_start()..token.span_end()
             };
-            Some(ExtractedToken {
-                token: token.token,
-                slice: &stripped[span.clone()],
+            Some(ExtractedToken::new(
+                token.token,
+                &stripped[span.clone()],
                 span,
-            })
+            ))
         })
         .collect();
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
@@ -2918,6 +2923,7 @@ fn single_bracket_url_footnoteblock_range(
     tokenization: &Tokenization<'_>,
 ) -> Option<(usize, usize)> {
     let tokens = tokenization.tokens();
+    let source = tokenization.full_text().inner();
     if tokenization.has_generated() {
         return None;
     }
@@ -2925,7 +2931,7 @@ fn single_bracket_url_footnoteblock_range(
         if token.token != Token::LeftBlock
             || !tokens.get(index + 1).is_some_and(|next| {
                 next.token == Token::Identifier
-                    && next.slice.eq_ignore_ascii_case("footnoteblock")
+                    && next.slice_in(source).eq_ignore_ascii_case("footnoteblock")
             })
         {
             continue;
@@ -2933,7 +2939,7 @@ fn single_bracket_url_footnoteblock_range(
         let Some(closer) = tokens.get(index + 2) else {
             continue;
         };
-        if !closer.slice.starts_with("]]") {
+        if !closer.slice_in(source).starts_with("]]") {
             continue;
         }
         let mut in_url = false;
@@ -2999,13 +3005,11 @@ fn parse_repaired_tokenization<'r, 't>(
     wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source: String = repaired.full_text().inner().into();
-    let remapped: Vec<ExtractedToken<'_>> = repaired
+    let remapped: Vec<ExtractedToken> = repaired
         .tokens()
         .iter()
-        .map(|token| ExtractedToken {
-            token: token.token,
-            slice: &source[token.span.clone()],
-            span: token.span.clone(),
+        .map(|token| {
+            ExtractedToken::new(token.token, &source[token.span()], token.span())
         })
         .collect();
     let owned = crate::tokenize(&source).with_tokens(remapped);
@@ -3071,13 +3075,15 @@ where
     let mut has_footnote_block = parsed.has_footnote_block;
     let mut bibliographies = parsed.bibliographies;
     let has_generated = tokenization.has_generated();
+    let source = tokenization.full_text().inner();
     let has_suppression_seam_candidate = tokenization.tokens().iter().any(|token| {
         (token.token == Token::LeftComment
             && (has_generated || !settings.layout.legacy()))
             || (token.token == Token::Identifier
-                && (token.slice.eq_ignore_ascii_case("iftags")
-                    || token.slice.eq_ignore_ascii_case("ifcategory")
-                    || (has_generated && token.slice.eq_ignore_ascii_case("span"))))
+                && (token.slice_in(source).eq_ignore_ascii_case("iftags")
+                    || token.slice_in(source).eq_ignore_ascii_case("ifcategory")
+                    || (has_generated
+                        && token.slice_in(source).eq_ignore_ascii_case("span"))))
     });
 
     let mut toc_indexer = settings.id_indexer();
@@ -3419,7 +3425,7 @@ fn repair_bracket_run_tokenization<'t>(
             && tokens[index].span_end() - tokens[index].span_start() == 3
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::NumberedItem
-                    && token.slice == "#"
+                    && token.slice_in(source) == "#"
                     && token.span_start() == tokens[index].span_end()
             })
             && tokens.get(index + 2).is_some_and(|token| {
@@ -3432,16 +3438,16 @@ fn repair_bracket_run_tokenization<'t>(
             candidate.splice(
                 index..index + 2,
                 [
-                    ExtractedToken {
-                        token: Token::LeftBracket,
-                        slice: &source[start..start + 1],
-                        span: start..start + 1,
-                    },
-                    ExtractedToken {
-                        token: Token::LeftBlockAnchor,
-                        slice: &source[start + 1..start + 4],
-                        span: start + 1..start + 4,
-                    },
+                    ExtractedToken::new(
+                        Token::LeftBracket,
+                        &source[start..start + 1],
+                        start..start + 1,
+                    ),
+                    ExtractedToken::new(
+                        Token::LeftBlockAnchor,
+                        &source[start + 1..start + 4],
+                        start + 1..start + 4,
+                    ),
                 ],
             );
             tokens = Cow::Owned(candidate);
@@ -3456,7 +3462,7 @@ fn repair_bracket_run_tokenization<'t>(
                 token.token == Token::Identifier
                     && token.span_start() == tokens[index].span_end()
                     && bracket_run_space_fused_open_may_match(
-                        token.slice,
+                        token.slice_in(source),
                         settings.layout,
                     )
             })
@@ -3468,7 +3474,7 @@ fn repair_bracket_run_tokenization<'t>(
                     && token.span_end() - token.span_start() == 2
             })
             && tokens.get(index + 4).is_some_and(|token| {
-                token.slice == "]"
+                token.slice_in(source) == "]"
                     && token.span_start() == tokens[index + 3].span_end()
                     && token.span_end() - token.span_start() == 1
             });
@@ -3477,11 +3483,11 @@ fn repair_bracket_run_tokenization<'t>(
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
                 index + 3..index + 5,
-                [ExtractedToken {
-                    token: Token::RightLink,
-                    slice: &source[start..start + 3],
-                    span: start..start + 3,
-                }],
+                [ExtractedToken::new(
+                    Token::RightLink,
+                    &source[start..start + 3],
+                    start..start + 3,
+                )],
             );
             tokens = Cow::Owned(candidate);
             repaired = true;
@@ -3494,7 +3500,10 @@ fn repair_bracket_run_tokenization<'t>(
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier
                     && token.span_start() == tokens[index].span_end()
-                    && bracket_run_math_fused_open_may_match(token.slice, settings.layout)
+                    && bracket_run_math_fused_open_may_match(
+                        token.slice_in(source),
+                        settings.layout,
+                    )
             })
             && tokens.get(index + 2).is_some_and(|token| {
                 token.token == Token::RightLink
@@ -3503,10 +3512,8 @@ fn repair_bracket_run_tokenization<'t>(
             });
         if fused_block_open {
             let start = tokens[index + 2].span_start();
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3527,7 +3534,7 @@ fn repair_bracket_run_tokenization<'t>(
             && tokens[index].span_end() - tokens[index].span_start() == 3
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Other
-                    && token.slice == "/"
+                    && token.slice_in(source) == "/"
                     && token.span_start() == tokens[index].span_end()
             }) {
             let mut cursor = index + 2;
@@ -3543,7 +3550,7 @@ fn repair_bracket_run_tokenization<'t>(
                         break;
                     }
                     _ => {
-                        name.push_str(token.slice);
+                        name.push_str(token.slice_in(source));
                         cursor += 1;
                     }
                 }
@@ -3563,10 +3570,8 @@ fn repair_bracket_run_tokenization<'t>(
         };
         if close_run_end.is_some() {
             let start = tokens[index].span_start();
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3588,13 +3593,13 @@ fn repair_bracket_run_tokenization<'t>(
             && source[tokens[index].span_start()..].starts_with("[[[!--")
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Other
-                    && token.slice == "!"
+                    && token.slice_in(source) == "!"
                     && token.span_start() == tokens[index].span_start() + 3
                     && token.span_end() == tokens[index].span_start() + 4
             })
             && tokens.get(index + 2).is_some_and(|token| {
                 token.token == Token::DoubleDash
-                    && token.slice == "--"
+                    && token.slice_in(source) == "--"
                     && token.span_start() == tokens[index].span_start() + 4
                     && token.span_end() == tokens[index].span_start() + 6
             });
@@ -3602,10 +3607,8 @@ fn repair_bracket_run_tokenization<'t>(
             && head_gate.has_head_terminator_at_or_after(&tokens, source, index + 3)
         {
             let start = tokens[index].span_start();
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3638,10 +3641,10 @@ fn repair_bracket_run_tokenization<'t>(
         }
         let leading_bracket_explicit_block = settings.layout.legacy()
             && matches!(tokens[index].token, Token::LeftLink | Token::LeftLinkStar)
-            && source[tokens[index].span.clone()].trim_end_matches('*') == "[[["
+            && source[tokens[index].span()].trim_end_matches('*') == "[[["
             && bracket_run_leading_bracket_name_index(&tokens, source, index)
                 .is_some_and(|name_index| {
-                    bracket_run_head_closes_with_right_block(&tokens, name_index)
+                    bracket_run_head_closes_with_right_block(&tokens, name_index, source)
                 });
         if leading_bracket_explicit_block {
             let start = tokens[index].span_start();
@@ -3651,10 +3654,8 @@ fn repair_bracket_run_tokenization<'t>(
             } else {
                 Token::LeftBlock
             };
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             tokens.to_mut().splice(
                 index..index + 1,
@@ -3692,10 +3693,8 @@ fn repair_bracket_run_tokenization<'t>(
             continue;
         }
         let start = tokens[index].span_start();
-        let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-            token,
-            slice: &source[span.clone()],
-            span,
+        let token_at = |token: Token, span: std::ops::Range<usize>| {
+            ExtractedToken::new(token, &source[span.clone()], span)
         };
         let mut candidate = tokens.as_ref().to_vec();
         candidate.splice(
@@ -3784,7 +3783,7 @@ struct BracketRunHeadGate {
 impl BracketRunHeadGate {
     fn has_head_terminator_at_or_after(
         &mut self,
-        tokens: &[ExtractedToken<'_>],
+        tokens: &[ExtractedToken],
         source: &str,
         from: usize,
     ) -> bool {
@@ -3814,7 +3813,7 @@ impl BracketRunHeadGate {
 }
 
 fn bracket_run_token_can_end_head(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &str,
 ) -> bool {
@@ -3887,44 +3886,45 @@ fn bracket_run_leading_bracket_explicit_block_name(name: &str) -> bool {
 }
 
 fn bracket_run_leading_bracket_name_index(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     open_index: usize,
 ) -> Option<usize> {
     let head_start = tokens[open_index].span_end();
     let name_index = (open_index + 1..tokens.len()).take(3).find(|&index| {
         tokens[index].token == Token::Identifier
-            && !tokens[index].slice.eq_ignore_ascii_case("f")
+            && !tokens[index].slice_in(source).eq_ignore_ascii_case("f")
     })?;
     let name = &tokens[name_index];
     let prefix = &source[head_start..name.span_start()];
     let named = match prefix {
         "" if tokens[open_index].token == Token::LeftLinkStar => {
-            name.slice.eq_ignore_ascii_case("user")
+            name.slice_in(source).eq_ignore_ascii_case("user")
         }
-        "" => bracket_run_leading_bracket_explicit_block_name(name.slice),
+        "" => bracket_run_leading_bracket_explicit_block_name(name.slice_in(source)),
         _ => {
             matches!(
                 prefix.strip_prefix(['f', 'F']).unwrap_or(prefix),
                 "=" | "<" | ">"
-            ) && name.slice.eq_ignore_ascii_case("image")
+            ) && name.slice_in(source).eq_ignore_ascii_case("image")
         }
     };
     named.then_some(name_index)
 }
 
 fn bracket_run_head_closes_with_right_block(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     name_index: usize,
+    source: &str,
 ) -> bool {
     let Some(name_token) = tokens.get(name_index) else {
         return false;
     };
     let mut from = name_index + 1;
-    if (name_token.slice.eq_ignore_ascii_case("ul")
-        || name_token.slice.eq_ignore_ascii_case("ol"))
+    if (name_token.slice_in(source).eq_ignore_ascii_case("ul")
+        || name_token.slice_in(source).eq_ignore_ascii_case("ol"))
         && tokens.get(from).is_some_and(|token| {
-            token.slice == "_" && token.span_start() == name_token.span_end()
+            token.slice_in(source) == "_" && token.span_start() == name_token.span_end()
         })
     {
         from += 1;
@@ -3941,7 +3941,7 @@ fn bracket_run_head_closes_with_right_block(
     let mut in_quote = false;
     let mut cursor = from + 1;
     while let Some(token) = tokens.get(cursor) {
-        if token.slice == "\"" {
+        if token.slice_in(source) == "\"" {
             in_quote = !in_quote;
             cursor += 1;
             continue;
@@ -4111,7 +4111,7 @@ fn bracket_run_residual_opener_may_form(
 impl BracketRunNameGate {
     fn head_name_may_form(
         &mut self,
-        tokens: &[ExtractedToken<'_>],
+        tokens: &[ExtractedToken],
         source: &str,
         from: usize,
         layout: crate::layout::Layout,
@@ -4218,7 +4218,7 @@ impl BracketRunNameGate {
 }
 
 fn bracket_run_comment_end(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     comment: usize,
 ) -> Option<(usize, usize)> {
@@ -4231,7 +4231,7 @@ fn bracket_run_comment_end(
         ) {
             return None;
         }
-        let window = self::collect::TokenWindow::from_slice(&tokens[index..])?;
+        let window = self::collect::TokenWindow::from_slice(&tokens[index..], source)?;
         if let Some(count) = self::collect::comment_closer_token_count_at(window, 0) {
             let end = tokens
                 .get(index + count)
@@ -4246,7 +4246,7 @@ fn bracket_run_comment_end(
 }
 
 fn bracket_run_iftags_head_may_start(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &str,
 ) -> bool {
@@ -4269,7 +4269,7 @@ fn bracket_run_iftags_head_may_start(
 }
 
 fn bracket_run_block_parses<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -4289,7 +4289,7 @@ fn bracket_run_block_parses<'t>(
 }
 
 fn bracket_run_comment_head_resolves<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -4307,7 +4307,7 @@ fn bracket_run_comment_head_resolves<'t>(
 }
 
 fn bracket_run_segment_prefix<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -7732,12 +7732,8 @@ mod targeted_batch3d_tests {
         slice: &'a str,
         start: usize,
         end: usize,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token,
-            slice,
-            span: start..end,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, start..end)
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
@@ -7783,13 +7779,13 @@ mod targeted_batch3d_tests {
             token(Token::LeftBlock, "[[", 0, 2),
             token(Token::Identifier, "footnoteblock", 2, 14),
         ];
-        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
-        assert_eq!(footnoteblock_head_end(&tokens, 5), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 0), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 5), None);
         let tokens = [
             token(Token::LeftBlock, "[[", 0, 2),
             token(Token::Identifier, "other", 2, 7),
         ];
-        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 0), None);
     }
 
     #[test]
@@ -7802,21 +7798,25 @@ mod targeted_batch3d_tests {
 
     #[test]
     fn bracket_run_head_closes_with_right_block_edges() {
-        assert!(!bracket_run_head_closes_with_right_block(&[], 0));
+        assert!(!bracket_run_head_closes_with_right_block(&[], 0, ""));
         let only_name = [token(Token::Identifier, "x", 0, 1)];
-        assert!(!bracket_run_head_closes_with_right_block(&only_name, 0));
+        assert!(!bracket_run_head_closes_with_right_block(
+            &only_name, 0, "x"
+        ));
         let tokens = [
             token(Token::Identifier, "x", 0, 1),
             token(Token::Whitespace, " ", 1, 2),
             token(Token::Identifier, "y", 2, 3),
         ];
-        assert!(!bracket_run_head_closes_with_right_block(&tokens, 0));
+        assert!(!bracket_run_head_closes_with_right_block(&tokens, 0, "x y"));
         let tokens = [
             token(Token::Identifier, "ul", 0, 2),
             token(Token::Other, "_", 2, 3),
             token(Token::RightBlock, "]]", 3, 5),
         ];
-        assert!(bracket_run_head_closes_with_right_block(&tokens, 0));
+        assert!(bracket_run_head_closes_with_right_block(
+            &tokens, 0, "ul_]]"
+        ));
     }
 
     #[test]

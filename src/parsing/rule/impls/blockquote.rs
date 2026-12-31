@@ -798,10 +798,13 @@ fn migrated_break_follower_after_blank_line(
         }
     };
     if remaining[first].token == Token::Identifier
-        && remaining[first].slice.chars().all(|c| c.is_ascii_digit())
+        && parser
+            .token_slice(&remaining[first])
+            .chars()
+            .all(|c| c.is_ascii_digit())
         && let Some(dot) = remaining.get(first + 1)
         && dot.token == Token::Other
-        && dot.slice == "."
+        && parser.token_slice(dot) == "."
     {
         return BlankFollowerLead::Keep;
     }
@@ -832,7 +835,7 @@ fn migrated_break_follower_after_blank_line(
             if identifier.token != Token::Identifier {
                 return BlankFollowerLead::Keep;
             }
-            let name = identifier.slice;
+            let name = parser.token_slice(identifier);
             if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("tabview") {
                 return BlankFollowerLead::Paragraph;
             }
@@ -1619,11 +1622,11 @@ fn compute_marker_row_flags(
     let marker_next_is_quote = !ends_quote_run && parser.current().token == Token::Quote;
     let marker_deeper_quote = marker_row
         && marker_next_is_quote
-        && parser.token_slice(parser.current()).len() > depth
+        && parser.current_slice().len() > depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_shallower_quote = marker_row
         && marker_next_is_quote
-        && parser.token_slice(parser.current()).len() < depth
+        && parser.current_slice().len() < depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_spaced_before_depth_change = marker_row
         && !ends_quote_run
@@ -2325,7 +2328,7 @@ where
     let (depth, absolute_depth) = parser.native_blockquote_depths(physical_depth);
     debug_assert!(depth > 0, "residual quote depth must be positive");
     parser.step()?;
-    let single_space_after_marker = parser.token_slice(parser.current()) == " ";
+    let single_space_after_marker = parser.current_slice() == " ";
     let spaced_after_marker = parser.current().token == Token::Whitespace;
     let pre_space = parser.clone();
     let leave_indented_whitespace = parser.settings().layout.legacy()
@@ -3006,7 +3009,7 @@ fn try_emit_unquoted_close_tail<'r, 't>(
     }
     let mut tail_elements = Vec::new();
     while parser.current().token != Token::InputEnd {
-        tail_elements.push(Element::Text(cow!(parser.token_slice(parser.current()))));
+        tail_elements.push(Element::Text(cow!(parser.current_slice())));
         parser.step()?;
     }
     if unquoted_ol {
@@ -3475,8 +3478,7 @@ fn next_line_break_end(parser: &Parser<'_, '_>) -> usize {
                 || token.token == Token::InputEnd
         })
         .expect("tokenization always ends with input-end")
-        .span
-        .end
+        .span_end()
 }
 
 fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
@@ -5007,7 +5009,7 @@ fn try_consume_wikidot_scored_anchor_literal_row<'r, 't>(
         }
         let keep_break = !ended_at_para
             && parser.current().token == Token::Quote
-            && parser.token_slice(parser.current()).len() == physical_depth;
+            && parser.current_slice().len() == physical_depth;
         if ended_at_para {
             *quote_run_active = false;
         }
@@ -7765,7 +7767,7 @@ mod targeted_blockquote_batch4_extra_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser, _| {
                 while parser.current().token != Token::Identifier
-                    || parser.token_slice(parser.current()) != "tail"
+                    || parser.current_slice() != "tail"
                 {
                     parser.step().expect("tail token");
                 }
@@ -7861,8 +7863,8 @@ mod targeted_blockquote_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn with_parser<R>(
@@ -8300,7 +8302,7 @@ mod targeted_blockquote_batch5_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser| {
                 while parser.current().token != Token::Identifier
-                    || parser.token_slice(parser.current()) != "tail"
+                    || parser.current_slice() != "tail"
                 {
                     parser.step().expect("tail");
                 }
@@ -8611,31 +8613,11 @@ mod targeted_blockquote_batch5_tests {
         let src = "\n> x";
         let base = crate::tokenize(src);
         let custom = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: &src[0..1],
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Quote,
-                slice: &src[1..2],
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: &src[2..3],
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: &src[3..4],
-                span: 3..4,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 4..4,
-            },
+            ExtractedToken::new(Token::LineBreak, &src[0..1], 0..1),
+            ExtractedToken::new(Token::Quote, &src[1..2], 1..2),
+            ExtractedToken::new(Token::Whitespace, &src[2..3], 2..3),
+            ExtractedToken::new(Token::Identifier, &src[3..4], 3..4),
+            ExtractedToken::new(Token::InputEnd, "", 4..4),
         ]);
         let mut parser = Parser::new(&custom, &page_info, &settings);
         skip_break_before_quote(&mut parser);
@@ -8651,16 +8633,8 @@ mod targeted_blockquote_batch5_tests {
         let src = "\n\n";
         let base = crate::tokenize(src);
         let para = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: src,
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 2..2,
-            },
+            ExtractedToken::new(Token::ParagraphBreak, src, 0..2),
+            ExtractedToken::new(Token::InputEnd, "", 2..2),
         ]);
         let mut parser = Parser::new(&para, &page_info, &settings);
         let mut active = true;
@@ -8672,16 +8646,8 @@ mod targeted_blockquote_batch5_tests {
         let lb_src = "\n";
         let lb_base = crate::tokenize(lb_src);
         let lb = lb_base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: lb_src,
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 1..1,
-            },
+            ExtractedToken::new(Token::LineBreak, lb_src, 0..1),
+            ExtractedToken::new(Token::InputEnd, "", 1..1),
         ]);
         let mut parser = Parser::new(&lb, &page_info, &settings);
         let mut active = true;

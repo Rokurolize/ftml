@@ -198,7 +198,7 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
                         return false;
                     }
-                    _ if probe.token_slice(probe.current()).chars().all(|ch| {
+                    _ if probe.current_slice().chars().all(|ch| {
                         ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')
                     }) =>
                     {
@@ -410,31 +410,11 @@ mod tests {
 
         let base = crate::tokenize("foo[!--]]");
         let tokenization = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "foo",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::LeftComment,
-                slice: "[!--",
-                span: 3..7,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 7..9,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 9..9,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Identifier, "foo", 0..3),
+            ExtractedToken::new(Token::LeftComment, "[!--", 3..7),
+            ExtractedToken::new(Token::RightBlock, "]]", 7..9),
+            ExtractedToken::new(Token::InputEnd, "", 9..9),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("bare value token");
@@ -445,31 +425,11 @@ mod tests {
 
         let base = crate::tokenize("\"[!--]]");
         let tokenization = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LeftComment,
-                slice: "[!--",
-                span: 1..5,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 5..7,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 7..7,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 0..1),
+            ExtractedToken::new(Token::LeftComment, "[!--", 1..5),
+            ExtractedToken::new(Token::RightBlock, "]]", 5..7),
+            ExtractedToken::new(Token::InputEnd, "", 7..7),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("opening quote token");
@@ -480,21 +440,9 @@ mod tests {
 
         let base = crate::tokenize("\" ");
         let tokenization = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 0..1),
+            ExtractedToken::new(Token::Whitespace, " ", 1..2),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("opening quote token");
@@ -502,26 +450,10 @@ mod tests {
 
         let base = crate::tokenize("\"[!--");
         let tokenization = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LeftComment,
-                slice: "[!--",
-                span: 1..5,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 5..5,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 0..1),
+            ExtractedToken::new(Token::LeftComment, "[!--", 1..5),
+            ExtractedToken::new(Token::InputEnd, "", 5..5),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("opening quote token");
@@ -529,26 +461,10 @@ mod tests {
 
         let base = crate::tokenize("\" key");
         let tokenization = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "key",
-                span: 2..5,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 0..1),
+            ExtractedToken::new(Token::Whitespace, " ", 1..2),
+            ExtractedToken::new(Token::Identifier, "key", 2..5),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("opening quote token");

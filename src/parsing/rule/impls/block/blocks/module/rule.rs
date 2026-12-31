@@ -1003,12 +1003,9 @@ mod targeted_batch4_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "x";
-        let tokenization =
-            crate::tokenize(source).with_tokens(vec![crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 0..1,
-            }]);
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            crate::parsing::ExtractedToken::new(Token::Identifier, "x", 0..1),
+        ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!wikidot_module_extra_closer_ahead(&parser));
     }
@@ -1055,12 +1052,8 @@ mod targeted_batch6_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]
@@ -1267,10 +1260,8 @@ mod targeted_batch6_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "\u{5b}\u{5b}module Rate ]]\u{5b}\u{5b}/module]]";
-        let tok = |token, start: usize, end: usize| crate::parsing::ExtractedToken {
-            token,
-            slice: &source[start..end],
-            span: start..end,
+        let tok = |token, start: usize, end: usize| {
+            crate::parsing::ExtractedToken::new(token, &source[start..end], start..end)
         };
         let tokens = vec![
             tok(Token::LeftBlock, 0, 2),

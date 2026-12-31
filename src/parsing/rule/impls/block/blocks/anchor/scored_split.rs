@@ -4026,11 +4026,11 @@ mod targeted_scored_split_tests {
                 if token.span_start() == first_start
                     && let Some(next) = tokens.get(i + 1)
                 {
-                    out.push(crate::parsing::ExtractedToken {
-                        token: Token::Other,
-                        slice: &source[token.span_start()..next.span_end()],
-                        span: token.span_start()..next.span_end(),
-                    });
+                    out.push(crate::parsing::ExtractedToken::new(
+                        Token::Other,
+                        &source[token.span_start()..next.span_end()],
+                        token.span_start()..next.span_end(),
+                    ));
                     i += 2;
                     continue;
                 }
@@ -4058,11 +4058,11 @@ mod targeted_scored_split_tests {
             if token.span_start() == c_ws_start
                 && let Some(next) = tokens.get(i + 1)
             {
-                merged.push(crate::parsing::ExtractedToken {
-                    token: Token::Other,
-                    slice: &source[token.span_start()..next.span_end()],
-                    span: token.span_start()..next.span_end(),
-                });
+                merged.push(crate::parsing::ExtractedToken::new(
+                    Token::Other,
+                    &source[token.span_start()..next.span_end()],
+                    token.span_start()..next.span_end(),
+                ));
                 i += 2;
                 continue;
             }

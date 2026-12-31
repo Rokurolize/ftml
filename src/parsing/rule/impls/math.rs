@@ -391,8 +391,7 @@ where
                 {
                     let close_start = parser.current().span_start();
                     formula.truncate(formula.len() - visible_close_bytes);
-                    let residual_closer =
-                        &parser.token_slice(parser.current())[current_close_bytes..];
+                    let residual_closer = &parser.current_slice()[current_close_bytes..];
                     parser.step()?;
                     register_swallowed_wikidot_footnotes(
                         source,
@@ -523,7 +522,7 @@ where
 
             Token::RightBlock
                 if comment_elided.is_none()
-                    && parser.token_slice(parser.current()) == "]]"
+                    && parser.current_slice() == "]]"
                     && parser.current().span_start() > start
                     && source.as_bytes()[parser.current().span_start() - 1] == b'$' =>
             {
@@ -611,7 +610,7 @@ where
                 parser.update(&raw);
             }
 
-            Token::Other if parser.token_slice(parser.current()) == "`" => {
+            Token::Other if parser.current_slice() == "`" => {
                 let mut rawold = parser.clone();
                 if super::rawold::RULE_RAWOLD.try_consume(&mut rawold).is_err() {
                     parser.step()?;
@@ -667,7 +666,7 @@ where
             if probe.current().token != Token::Quote {
                 return Ok(true);
             }
-            let line_depth = probe.token_slice(probe.current()).len();
+            let line_depth = probe.current_slice().len();
             if line_depth != bq_depth {
                 return Ok(true);
             }
@@ -774,7 +773,7 @@ fn is_wikidot_scored_div_head(parser: &Parser<'_, '_>) -> bool {
         match token.token {
             Token::Whitespace | Token::RightBlock => break,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return false,
-            _ => name.push_str(token.slice),
+            _ => name.push_str(parser.token_slice(token)),
         }
     }
     name.eq_ignore_ascii_case("div_")
@@ -807,7 +806,7 @@ where
     let mut scan = parser.clone();
     let mut tokens = Vec::with_capacity(end_idx.saturating_sub(start_idx));
     while scan.current_token_index() < end_idx {
-        tokens.push((scan.current().token, scan.current().span.clone()));
+        tokens.push((scan.current().token, scan.current().span()));
         scan.step().ok()?;
     }
     let kept = extract_wikidot_math_scored_div_text(source, &tokens)?;
@@ -1018,7 +1017,7 @@ where
                     let _ = opener.step();
                     break;
                 }
-                Token::RightLink if opener.token_slice(opener.current()) == "]]]" => {
+                Token::RightLink if opener.current_slice() == "]]]" => {
                     let _ = opener.step();
                     break;
                 }
@@ -1131,7 +1130,7 @@ where
         return None;
     }
 
-    let current = parser.token_slice(parser.current()).as_bytes();
+    let current = parser.current_slice().as_bytes();
     if visible.ends_with("$]") && current.starts_with(b"]") {
         Some((2, 1))
     } else if visible.ends_with('$') && current.starts_with(b"]]") {
@@ -1672,12 +1671,8 @@ mod targeted_math_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]

@@ -168,7 +168,7 @@ fn count_iftags_pairing_scan_step() {
 }
 
 struct IftagsPairingWindow<'r, 't> {
-    tokens: Vec<&'r ExtractedToken<'t>>,
+    tokens: Vec<&'r ExtractedToken>,
     scan: Parser<'r, 't>,
     done: bool,
     capped: bool,
@@ -225,7 +225,7 @@ impl<'r, 't> IftagsPairingWindow<'r, 't> {
         self.tokens.get(index).is_some()
     }
 
-    fn token(&self, index: usize) -> &'r ExtractedToken<'t> {
+    fn token(&self, index: usize) -> &'r ExtractedToken {
         self.tokens[index]
     }
 }
@@ -273,7 +273,9 @@ fn lazy_named_block_head_end<'r, 't>(
         return None;
     }
     let ident = window.token(i);
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case(name) {
+    if ident.token != Token::Identifier
+        || !window.scan.token_slice(ident).eq_ignore_ascii_case(name)
+    {
         return None;
     }
     i += 1;
@@ -304,7 +306,12 @@ fn lazy_iftags_end_head_end<'r, 't>(
         return None;
     }
     let ident = window.token(ident_index);
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case("iftags") {
+    if ident.token != Token::Identifier
+        || !window
+            .scan
+            .token_slice(ident)
+            .eq_ignore_ascii_case("iftags")
+    {
         return None;
     }
     let close_index = ident_index + 1;
@@ -313,7 +320,7 @@ fn lazy_iftags_end_head_end<'r, 't>(
     }
     let close = window.token(close_index);
     if close.token == Token::RightBlock
-        || (close.token == Token::RightLink && close.slice == "]]]")
+        || (close.token == Token::RightLink && window.scan.token_slice(close) == "]]]")
     {
         Some(close_index + 1)
     } else {
@@ -363,7 +370,7 @@ fn raw_block_span_name<'r, 't>(
     if ident.token != Token::Identifier {
         return false;
     }
-    let name = ident.slice;
+    let name = window.scan.token_slice(ident);
     name.eq_ignore_ascii_case("code")
         || name.eq_ignore_ascii_case("form")
         || name.eq_ignore_ascii_case("html")
@@ -371,7 +378,8 @@ fn raw_block_span_name<'r, 't>(
 }
 
 fn named_block_head_end(
-    tokens: &[&ExtractedToken<'_>],
+    source: &str,
+    tokens: &[&ExtractedToken],
     start: usize,
     name: &str,
 ) -> Option<usize> {
@@ -383,7 +391,9 @@ fn named_block_head_end(
         i += 1;
     }
     let ident = tokens.get(i)?;
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case(name) {
+    if ident.token != Token::Identifier
+        || !ident.slice_in(source).eq_ignore_ascii_case(name)
+    {
         return None;
     }
     i += 1;
@@ -400,7 +410,8 @@ fn named_block_head_end(
 }
 
 fn named_block_end_head_end(
-    tokens: &[&ExtractedToken<'_>],
+    source: &str,
+    tokens: &[&ExtractedToken],
     start: usize,
     name: &str,
 ) -> Option<usize> {
@@ -412,7 +423,9 @@ fn named_block_end_head_end(
         i += 1;
     }
     let ident = tokens.get(i)?;
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case(name) {
+    if ident.token != Token::Identifier
+        || !ident.slice_in(source).eq_ignore_ascii_case(name)
+    {
         return None;
     }
     i += 1;
@@ -426,21 +439,31 @@ fn named_block_end_head_end(
     }
 }
 
-fn iftags_block_head_end(tokens: &[&ExtractedToken<'_>], start: usize) -> Option<usize> {
-    named_block_head_end(tokens, start, "iftags")
+fn iftags_block_head_end(
+    source: &str,
+    tokens: &[&ExtractedToken],
+    start: usize,
+) -> Option<usize> {
+    named_block_head_end(source, tokens, start, "iftags")
 }
 
-fn iftags_end_head_end(tokens: &[&ExtractedToken<'_>], start: usize) -> Option<usize> {
+fn iftags_end_head_end(
+    source: &str,
+    tokens: &[&ExtractedToken],
+    start: usize,
+) -> Option<usize> {
     if tokens.get(start)?.token != Token::LeftBlockEnd {
         return None;
     }
     let ident = tokens.get(start + 1)?;
-    if ident.token != Token::Identifier || !ident.slice.eq_ignore_ascii_case("iftags") {
+    if ident.token != Token::Identifier
+        || !ident.slice_in(source).eq_ignore_ascii_case("iftags")
+    {
         return None;
     }
     let close = tokens.get(start + 2)?;
     if close.token == Token::RightBlock
-        || (close.token == Token::RightLink && close.slice == "]]]")
+        || (close.token == Token::RightLink && close.slice_in(source) == "]]]")
     {
         Some(start + 3)
     } else {
@@ -450,14 +473,14 @@ fn iftags_end_head_end(tokens: &[&ExtractedToken<'_>], start: usize) -> Option<u
 
 fn span_token_at_line_start(
     source: &str,
-    tokens: &[&ExtractedToken<'_>],
+    tokens: &[&ExtractedToken],
     index: usize,
 ) -> bool {
     let start = tokens[index].span_start();
     start == 0 || matches!(source.as_bytes()[start - 1], b'\n' | b'\r')
 }
 
-fn span_closer_ends_construct(tokens: &[&ExtractedToken<'_>], index: usize) -> bool {
+fn span_closer_ends_construct(tokens: &[&ExtractedToken], index: usize) -> bool {
     match tokens.get(index) {
         None => true,
         Some(token) => matches!(
@@ -470,7 +493,7 @@ fn span_closer_ends_construct(tokens: &[&ExtractedToken<'_>], index: usize) -> b
     }
 }
 
-fn span_token_ends_line(tokens: &[&ExtractedToken<'_>], index: usize) -> bool {
+fn span_token_ends_line(tokens: &[&ExtractedToken], index: usize) -> bool {
     match tokens.get(index) {
         None => true,
         Some(token) => match token.token {
@@ -483,7 +506,7 @@ fn span_token_ends_line(tokens: &[&ExtractedToken<'_>], index: usize) -> bool {
 
 fn protected_span_end(
     source: &str,
-    tokens: &[&ExtractedToken<'_>],
+    tokens: &[&ExtractedToken],
     start: usize,
 ) -> Option<usize> {
     match tokens.get(start)?.token {
@@ -535,7 +558,7 @@ fn protected_span_end(
                 match tokens[i].token {
                     Token::RightRaw => return Some(i + 1),
                     Token::Quote
-                        if tokens[i].slice == ">"
+                        if tokens[i].slice_in(source) == ">"
                             && tokens.get(i + 1).is_some_and(|next| {
                                 next.token == Token::Raw
                                     && tokens[i].span_end() == next.span_start()
@@ -605,7 +628,7 @@ pub(crate) fn head_seam_forms_block(block: &BlockRule, layout: Layout) -> bool {
 
 fn raw_block_span_end(
     source: &str,
-    tokens: &[&ExtractedToken<'_>],
+    tokens: &[&ExtractedToken],
     start: usize,
 ) -> Option<usize> {
     if tokens.get(start)?.token != Token::LeftBlock {
@@ -619,7 +642,7 @@ fn raw_block_span_end(
     if ident.token != Token::Identifier {
         return None;
     }
-    let name = ident.slice;
+    let name = ident.slice_in(source);
     if name.eq_ignore_ascii_case("form") {
         let owner_end =
             crate::preproc::wikidot_form_block_end(source, tokens[start].span_start())?;
@@ -665,7 +688,7 @@ fn raw_block_span_end(
         {
             return None;
         }
-        if let Some(end) = named_block_end_head_end(tokens, i, name) {
+        if let Some(end) = named_block_end_head_end(source, tokens, i, name) {
             let qualifies = if whole_line {
                 span_token_at_line_start(source, tokens, i)
             } else {
@@ -682,7 +705,7 @@ fn raw_block_span_end(
 
 fn is_line_module_opener_at(
     source: &str,
-    tokens: &[&ExtractedToken<'_>],
+    tokens: &[&ExtractedToken],
     index: usize,
 ) -> bool {
     if tokens
@@ -1088,7 +1111,7 @@ fn wikidot_head_at_footnote(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::LeftBlock
         && parser.look_ahead(0).is_some_and(|token| {
             token.token == Token::Identifier
-                && token.slice.eq_ignore_ascii_case("footnote")
+                && parser.token_slice(token).eq_ignore_ascii_case("footnote")
         })
         && parser
             .look_ahead(1)
@@ -1248,7 +1271,7 @@ where
         Token::LeftParentheses => {
             let is_bibcite = parser.look_ahead(1).is_some_and(|token| {
                 token.token == Token::Identifier
-                    && token.slice.eq_ignore_ascii_case("bibcite")
+                    && parser.token_slice(token).eq_ignore_ascii_case("bibcite")
             });
             if !is_bibcite {
                 return Ok(false);
@@ -1405,7 +1428,7 @@ fn wikidot_module_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
 }
 
 fn wikidot_head_rejects_triple_close(parser: &Parser<'_, '_>, head_start: usize) -> bool {
-    if parser.token_slice(parser.current()) != "]]]" {
+    if parser.current_slice() != "]]]" {
         return false;
     }
     let source = parser.full_text().inner();
@@ -2692,7 +2715,7 @@ where
             Some(ParseErrorKind::BlockMissingName),
         )
         .and_then(|(name, last)| {
-            if last.token != Token::RightLink || last.slice != "]]]" {
+            if last.token != Token::RightLink || self.token_slice(last) != "]]]" {
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
             Ok((trim_wikidot_ascii(name), false))
@@ -2722,7 +2745,7 @@ where
             Some(ParseErrorKind::BlockMissingName),
         )?;
         let residual_close_bracket = match last.token {
-            Token::RightLink if last.slice == "]]]" => true,
+            Token::RightLink if self.token_slice(last) == "]]]" => true,
             Token::RightBlock => false,
             Token::Whitespace => {
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
@@ -2773,7 +2796,7 @@ where
     }
 
     fn take_wikidot_fused_table_end(&mut self) -> Result<Option<&'t str>, ParseError> {
-        let name = self.token_slice(self.current());
+        let name = self.current_slice();
         if !name.eq_ignore_ascii_case("table")
             || self
                 .look_ahead(0)
@@ -2868,7 +2891,7 @@ where
 
     fn at_wikidot_vertical_control_remainder(&self) -> bool {
         self.current().token == Token::DiscardedControl
-            && matches!(self.token_slice(self.current()), "\u{000b}" | "\u{000c}")
+            && matches!(self.current_slice(), "\u{000b}" | "\u{000c}")
     }
 
     fn at_wikidot_code_close_terminator(&self) -> bool {
@@ -3112,7 +3135,7 @@ where
         block_rule: &BlockRule,
         restrict_quote_close: bool,
         allow_inline_quote_close: bool,
-    ) -> Option<&'r ExtractedToken<'t>> {
+    ) -> Option<&'r ExtractedToken> {
         if block_rule.kind == BlockKind::IfTags
             && let Some(designated) = self.wikidot_iftags_body_end()
             && !self.at_designated_iftags_end(designated)
@@ -3494,7 +3517,7 @@ where
                             parser.current().token,
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                         ) && !(block_rule.kind == BlockKind::Code
-                            && parser.token_slice(parser.current()).starts_with('\\')))
+                            && parser.current_slice().starts_with('\\')))
                             || (!strict_line_end
                                 && (parser.at_blank_line_remainder()
                                     || (block_rule.kind == BlockKind::Code
@@ -5058,8 +5081,10 @@ where
                 // follows it, not as content itself. A comment with no
                 // terminator stays opaque and counts as content, as before.
                 Token::LeftComment if legacy => {
-                    let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
-                    else {
+                    let Some(window) = TokenWindow::from_slice(
+                        &remaining[index - 1..],
+                        self.full_text().inner(),
+                    ) else {
                         unreachable!();
                     };
                     match comment_bridge_end(window) {
@@ -5145,8 +5170,10 @@ where
                 // break. A comment with no terminator stays opaque and is
                 // not a keep head, as before.
                 Token::LeftComment if legacy => {
-                    let Some(window) = TokenWindow::from_slice(&remaining[index - 1..])
-                    else {
+                    let Some(window) = TokenWindow::from_slice(
+                        &remaining[index - 1..],
+                        self.full_text().inner(),
+                    ) else {
                         unreachable!();
                     };
                     match comment_bridge_end(window) {
@@ -5186,7 +5213,7 @@ where
     /// Whether the quote-led follower line is a leaf quote (no block head
     /// after the `>` run): only then does live keep the post-list break.
     fn wikidot_post_list_quote_head_is_leaf(
-        remaining: impl Iterator<Item = &'r crate::parsing::token::ExtractedToken<'t>>,
+        remaining: impl Iterator<Item = &'r crate::parsing::token::ExtractedToken>,
     ) -> bool {
         for extracted in remaining {
             match extracted.token {
@@ -5277,7 +5304,7 @@ where
                             | Token::LeftBlock
                             | Token::LeftBlockStar
                             | Token::LeftBlockEnd => return Chrome::Drop,
-                            _ => name.push_str(token.slice),
+                            _ => name.push_str(self.token_slice(token)),
                         }
                         scan += 1;
                     };
@@ -6235,7 +6262,7 @@ where
         &mut self,
         block_rule: &BlockRule,
         mut process: F,
-    ) -> Result<(&'r ExtractedToken<'t>, &'r ExtractedToken<'t>), ParseError>
+    ) -> Result<(&'r ExtractedToken, &'r ExtractedToken), ParseError>
     where
         F: FnMut(&mut Parser<'r, 't>) -> Result<(), ParseError>,
     {
@@ -6860,7 +6887,7 @@ where
     /// counts, so a clean closer merges forward instead. The span check
     /// covers both body-start shapes (at the head's newline, or on the token
     /// right after the head).
-    fn at_wikidot_math_body_head_break(&self, start: &ExtractedToken<'_>) -> bool {
+    fn at_wikidot_math_body_head_break(&self, start: &ExtractedToken) -> bool {
         self.current().span_start() == start.span_start()
             || self.current().span_start() == start.span_end()
     }
@@ -6926,7 +6953,7 @@ where
         let (start, end) = self.get_body_generic(block_rule, |_| Ok(()))?;
         let slice = if self.settings().layout.legacy()
             && block_rule.kind == BlockKind::Module
-            && end.slice.starts_with('\\')
+            && self.token_slice(end).starts_with('\\')
         {
             let slice = self
                 .full_text()
@@ -7073,7 +7100,7 @@ where
         block_rule: &BlockRule,
     ) -> Result<Cow<'t, str>, ParseError> {
         let (start, end) = self.get_body_generic(block_rule, |_| Ok(()))?;
-        let end = if end.slice.starts_with('\\') {
+        let end = if self.token_slice(end).starts_with('\\') {
             end.span_end()
         } else {
             end.span_start()
@@ -7215,7 +7242,7 @@ where
         loop {
             if let Some(end) = self.verify_end_block(first, block_rule, false, false) {
                 if end_blocks_to_skip == 0 {
-                    let end = if end.slice.starts_with('\\') {
+                    let end = if self.token_slice(end).starts_with('\\') {
                         end.span_end()
                     } else {
                         end.span_start()
@@ -7335,7 +7362,7 @@ where
 
             let content_end = scan.current().span_start();
             body.push_str(&self.full_text().inner()[content_start..content_end]);
-            let line_break = scan.token_slice(scan.current());
+            let line_break = scan.current_slice();
             body.push_str(line_break);
             trailing_line_break_len = line_break.len();
             self.update(&scan);
@@ -7985,9 +8012,9 @@ where
                 }
                 if let Some(name_token) = remaining.get(probe) {
                     let candidate = name_token
-                        .slice
+                        .slice_in(self.full_text().inner())
                         .strip_suffix('_')
-                        .unwrap_or(name_token.slice);
+                        .unwrap_or(name_token.slice_in(self.full_text().inner()));
                     if candidate.eq_ignore_ascii_case(name) {
                         closers += 1;
                     }
@@ -8836,7 +8863,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.token_slice(probe.current()).len();
+            depth += probe.current_slice().len();
             if probe.step().is_err() {
                 return false;
             }
@@ -9433,7 +9460,7 @@ where
     fn wikidot_iftags_pairing_end_reference(&self) -> (Option<usize>, bool) {
         const WINDOW: usize = IFTAGS_PAIRING_WINDOW;
 
-        let mut tokens: Vec<&ExtractedToken<'t>> = Vec::new();
+        let mut tokens: Vec<&ExtractedToken> = Vec::new();
         let mut scan = self.clone();
         loop {
             let token = scan.current();
@@ -9460,12 +9487,12 @@ where
                     out.push(end);
                 }
             };
-            if iftags_end_head_end(&tokens, i).is_some() {
+            if iftags_end_head_end(source, &tokens, i).is_some() {
                 push(&mut out, i);
             }
-            if let Some(head_end) = iftags_block_head_end(&tokens, i) {
+            if let Some(head_end) = iftags_block_head_end(source, &tokens, i) {
                 for inner in ends[head_end].clone() {
-                    let after = iftags_end_head_end(&tokens, inner)
+                    let after = iftags_end_head_end(source, &tokens, inner)
                         .expect("ends entries are iftags end heads");
                     for end in ends[after].clone() {
                         push(&mut out, end);
@@ -9485,7 +9512,7 @@ where
         let mut nested = false;
         let mut i = 0;
         while i < closer {
-            if iftags_block_head_end(&tokens, i).is_some() {
+            if iftags_block_head_end(source, &tokens, i).is_some() {
                 nested = true;
                 break;
             }
@@ -10076,7 +10103,7 @@ where
         let mut probe = self.clone();
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.token_slice(probe.current()).len();
+            depth += probe.current_slice().len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -10115,9 +10142,7 @@ where
                     break;
                 }
             }
-            elements.push(Element::Text(Cow::Borrowed(
-                self.token_slice(self.current()),
-            )));
+            elements.push(Element::Text(Cow::Borrowed(self.current_slice())));
             self.step()?;
         }
         Ok(elements)
@@ -10165,7 +10190,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.token_slice(probe.current()).len();
+            depth += probe.current_slice().len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return;
             }
@@ -10244,7 +10269,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.token_slice(probe.current()).len();
+                depth += probe.current_slice().len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10295,7 +10320,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.token_slice(probe.current()).len();
+                depth += probe.current_slice().len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10409,7 +10434,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -10479,7 +10504,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -10544,7 +10569,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -10763,7 +10788,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.token_slice(probe.current()).len();
+                depth += probe.current_slice().len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10862,7 +10887,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             if probe.current().token == Token::Quote {
-                depth = probe.token_slice(probe.current()).len();
+                depth = probe.current_slice().len();
                 if probe.step().is_err() {
                     return false;
                 }
@@ -10948,7 +10973,7 @@ where
         let mut probe = self.clone();
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.token_slice(probe.current()).len();
+            depth += probe.current_slice().len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -11004,7 +11029,7 @@ where
             let mut depth = 0usize;
             let mut content = scan.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -11207,7 +11232,7 @@ where
             let mut depth = 0usize;
             let mut row = probe.clone();
             while row.current().token == Token::Quote {
-                depth += row.token_slice(row.current()).len();
+                depth += row.current_slice().len();
                 if row.step().is_err() || row.get_optional_space().is_err() {
                     return (false, crossed_blank, saw_vanishing);
                 }
@@ -11298,7 +11323,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -11377,7 +11402,7 @@ where
             let mut depth = 0usize;
             let mut probe = scan.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.token_slice(probe.current()).len();
+                depth += probe.current_slice().len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return None;
                 }
@@ -11937,7 +11962,7 @@ where
             let mut depth = 0usize;
             let mut content = parser.clone();
             while content.current().token == Token::Quote {
-                depth += content.token_slice(content.current()).len();
+                depth += content.current_slice().len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -12028,7 +12053,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.token_slice(probe.current()).len();
+            depth += probe.current_slice().len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -12177,7 +12202,7 @@ where
                 let mut shallow_prefix = parser.clone();
                 let mut shallow_depth = 0_usize;
                 while shallow_prefix.current().token == Token::Quote {
-                    shallow_depth += shallow_prefix.token_slice(shallow_prefix.current()).len();
+                    shallow_depth += shallow_prefix.current_slice().len();
                     if shallow_prefix.step().is_err() {
                         break;
                     }
@@ -12436,7 +12461,7 @@ where
 
                         token if token_ends_argument_key(token) => break,
 
-                        _ if ARGUMENT_KEY.is_match(current.slice) => {
+                        _ if ARGUMENT_KEY.is_match(self.token_slice(current)) => {
                             self.step()?;
                         }
 
@@ -12572,11 +12597,11 @@ where
         let control_start = self.wikidot_head_control_start();
         let start = if control_start < start.span_start() {
             let source = self.full_text().inner();
-            crate::parsing::ExtractedToken {
-                token: start.token,
-                slice: &source[control_start..start.span_end()],
-                span: control_start..start.span_end(),
-            }
+            crate::parsing::ExtractedToken::new(
+                start.token,
+                &source[control_start..start.span_end()],
+                control_start..start.span_end(),
+            )
         } else {
             start.clone()
         };
@@ -12685,11 +12710,11 @@ where
                 let control_start = self.wikidot_head_control_start();
                 let start = if control_start < start.span_start() {
                     let source = self.full_text().inner();
-                    crate::parsing::ExtractedToken {
-                        token: start.token,
-                        slice: &source[control_start..start.span_end()],
-                        span: control_start..start.span_end(),
-                    }
+                    crate::parsing::ExtractedToken::new(
+                        start.token,
+                        &source[control_start..start.span_end()],
+                        control_start..start.span_end(),
+                    )
                 } else {
                     start.clone()
                 };
@@ -13296,7 +13321,7 @@ where
             Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
         ) || (!formfeed_separator
             && self.current().token == Token::DiscardedControl
-            && matches!(self.token_slice(self.current()), "\u{000b}" | "\u{000c}"))
+            && matches!(self.current_slice(), "\u{000b}" | "\u{000c}"))
         {
             self.step()?;
         }
@@ -14235,12 +14260,12 @@ mod tests {
 
         let mut suffix = Parser::new(&tokenization, &page_info, &settings);
         suffix.step_n(3).expect("suffix token should exist");
-        assert_eq!(suffix.token_slice(suffix.current()), "suffix");
+        assert_eq!(suffix.current_slice(), "suffix");
         assert!(!suffix.has_body_end_block(&BLOCK_DIV));
 
         let mut prefix = Parser::new(&tokenization, &page_info, &settings);
         prefix.step().expect("prefix token should exist");
-        assert_eq!(prefix.token_slice(prefix.current()), "prefix");
+        assert_eq!(prefix.current_slice(), "prefix");
         assert!(!prefix.has_body_end_block(&BLOCK_DIV));
         assert_eq!(
             prefix.block_end_scan_outcome((
@@ -14343,7 +14368,7 @@ mod tests {
                 parser.scan_absolute_quote_prefix(2).unwrap();
             assert_eq!(depth, 2);
             assert_eq!(&input[content_start..], "body");
-            assert_eq!(after_prefix.token_slice(after_prefix.current()), "body");
+            assert_eq!(after_prefix.current_slice(), "body");
         }
 
         let tokenization = crate::tokenize("> body");
@@ -14424,8 +14449,8 @@ mod tests {
             .get_body_generic(&BLOCK_DIV, |_| Ok(()))
             .expect("matching end block should terminate the body");
 
-        assert_eq!(start.slice, "[[/");
-        assert_eq!(end.slice, "[[/");
+        assert_eq!(start.slice_in("[[/div]]"), "[[/");
+        assert_eq!(end.slice_in("[[/div]]"), "[[/");
     }
 
     fn head_word(
@@ -15175,21 +15200,17 @@ mod targeted_parser_helpers_tests {
         let source = "[[/iftags x]]";
         let tokenization = crate::tokenize(source);
         let tokens: Vec<&ExtractedToken> = tokenization.tokens()[1..].iter().collect();
-        assert_eq!(named_block_head_end(&tokens, 0, "iftags"), None);
-        assert_eq!(iftags_block_head_end(&tokens, 0), None);
-        assert_eq!(iftags_end_head_end(&tokens, 0), None);
-        assert_eq!(named_block_end_head_end(&tokens, 0, "iftags"), None);
+        assert_eq!(named_block_head_end(source, &tokens, 0, "iftags"), None);
+        assert_eq!(iftags_block_head_end(source, &tokens, 0), None);
+        assert_eq!(iftags_end_head_end(source, &tokens, 0), None);
+        assert_eq!(named_block_end_head_end(source, &tokens, 0, "iftags"), None);
         assert!(span_closer_ends_construct(&tokens, tokens.len()));
         assert!(span_token_ends_line(&tokens, tokens.len()));
         let source = "x";
         let tokenization = crate::tokenize(source);
         let tokens: Vec<&ExtractedToken> = tokenization.tokens()[1..].iter().collect();
         assert_eq!(raw_block_span_end(source, &tokens, 0), None);
-        let synthetic = ExtractedToken {
-            token: Token::LeftBlock,
-            slice: "[[",
-            span: 10..10,
-        };
+        let synthetic = ExtractedToken::new(Token::LeftBlock, "[[", 10..10);
         assert!(!is_line_module_opener_at("x", &[&synthetic], 0));
 
         assert_eq!(
@@ -15767,11 +15788,7 @@ mod targeted_parser_helpers_tests {
         let original = crate::tokenize("x\n\n\n");
         let mut token_vec = original.tokens().to_vec();
         token_vec.truncate(3);
-        token_vec.push(ExtractedToken {
-            token: Token::LineBreak,
-            slice: "\n",
-            span: 3..4,
-        });
+        token_vec.push(ExtractedToken::new(Token::LineBreak, "\n", 3..4));
         let truncated = original.with_tokens(token_vec);
         let mut parser = Parser::new(&truncated, &page_info, &settings);
         parser.step_n(2).unwrap();
@@ -15784,11 +15801,7 @@ mod targeted_parser_helpers_tests {
         let input_start = token_vec[0].clone();
         token_vec = vec![
             input_start,
-            ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: "\n",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::ParagraphBreak, "\n", 1..2),
             quote,
         ];
         let truncated = original.with_tokens(token_vec);
@@ -15804,11 +15817,7 @@ mod targeted_parser_helpers_tests {
         let input_start = token_vec[0].clone();
         token_vec = vec![
             input_start,
-            ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: "\n",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::ParagraphBreak, "\n", 1..2),
             quote,
             whitespace,
         ];
@@ -16682,8 +16691,13 @@ mod residual_batch4_tests {
         token: Token,
         slice: &'static str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'static> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]
@@ -16698,7 +16712,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize("\u{5b}\u{5b}/a]]");
         let mut tokens = base.tokens().to_vec();
         let last = tokens.last_mut().expect("input end");
-        last.span = 0..0;
+        last.set_span(0..0);
         let synthetic = base.with_tokens(tokens);
         let mut parser = Parser::new(&synthetic, &page_info, &settings);
         parser.step().expect("left block end");
@@ -16825,7 +16839,7 @@ mod residual_batch4_tests {
         );
 
         let base = crate::tokenize("\u{5b}\u{5b}/ footnote]]");
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .filter(|token| token.token != Token::Whitespace)
@@ -17193,8 +17207,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         parser.set_block(&BLOCK_MATH);
-        while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "a"
+        while parser.current().token != Token::Identifier || parser.current_slice() != "a"
         {
             parser.step().expect("math body");
         }
@@ -17226,7 +17239,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "body"
+            || parser.current_slice() != "body"
         {
             parser.step().expect("module body");
         }
@@ -17246,8 +17259,7 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}code]]x\\\n\u{5b}\u{5b}/code]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "x"
+        while parser.current().token != Token::Identifier || parser.current_slice() != "x"
         {
             parser.step().expect("code body");
         }
@@ -17342,7 +17354,7 @@ mod residual_batch4_tests {
         }
 
         let base = crate::tokenize("\u{5b}\u{5b}code]]");
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .map(|token| {
@@ -17517,12 +17529,12 @@ mod residual_batch4_tests {
         while span_parser.current().token != Token::LineBreak {
             span_parser.step().expect("line break");
         }
-        let move_span = span_parser.current().span.clone();
-        let synthetic = base.with_tokens(vec![ExtractedToken {
-            token: Token::ParagraphBreak,
-            slice: "\r\nx",
-            span: move_span,
-        }]);
+        let move_span = span_parser.current().span();
+        let synthetic = base.with_tokens(vec![ExtractedToken::new(
+            Token::ParagraphBreak,
+            "\r\nx",
+            move_span.start..move_span.start + 3,
+        )]);
         let mut parser = Parser::new(&synthetic, &page_info, &settings);
         parser.enter_wikidot_span_body(false);
         let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
@@ -17595,7 +17607,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "plain"
+            || parser.current_slice() != "plain"
         {
             parser.step().expect("plain");
         }
@@ -17719,8 +17731,7 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "x"
+        while parser.current().token != Token::Identifier || parser.current_slice() != "x"
         {
             parser.step().expect("module body");
         }
@@ -17966,7 +17977,7 @@ mod residual_batch4_tests {
         }
 
         let base = crate::tokenize("\u{5b}\u{5b}code]]");
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .map(|token| {
@@ -18044,8 +18055,7 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/ ]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "x"
+        while parser.current().token != Token::Identifier || parser.current_slice() != "x"
         {
             parser.step().expect("module body");
         }
@@ -18124,7 +18134,7 @@ mod residual_batch4_tests {
 
         let source = "\u{5b}\u{5b}/ul]]\n\n";
         let base = crate::tokenize(source);
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .filter(|token| token.token != Token::InputEnd)
@@ -18139,7 +18149,7 @@ mod residual_batch4_tests {
 
         for source in ["\u{5b}\u{5b}/ul]]\n\nx", "\u{5b}\u{5b}/ul]]\nx"] {
             let base = crate::tokenize(source);
-            let tokens: Vec<ExtractedToken<'_>> = base
+            let tokens: Vec<ExtractedToken> = base
                 .tokens()
                 .iter()
                 .filter(|token| token.token != Token::InputEnd)
@@ -18225,7 +18235,7 @@ mod residual_batch4_tests {
         let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&parser, false);
         let source = "x\n\ny";
         let base = crate::tokenize(source);
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .filter(|token| token.token != Token::InputEnd)
@@ -18252,7 +18262,7 @@ mod residual_batch4_tests {
         let _ = parser.has_body_end_block_on_line(&BLOCK_DIV);
 
         let base = crate::tokenize("a");
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .filter(|token| token.token != Token::InputEnd)
@@ -18355,7 +18365,7 @@ mod residual_batch4_tests {
 
         for source in ["x\n\n\u{5b}\u{5b}/ul]]\n", "   \n"] {
             let base = crate::tokenize(source);
-            let tokens: Vec<ExtractedToken<'_>> = base
+            let tokens: Vec<ExtractedToken> = base
                 .tokens()
                 .iter()
                 .filter(|token| token.token != Token::InputEnd)
@@ -18553,12 +18563,12 @@ mod residual_batch4_tests {
 
         let source = "\u{5b}\u{5b}size 50%]]x\u{5b}\u{5b}/size]]]";
         let base = crate::tokenize(source);
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .map(|token| {
-                if token.slice.contains("]]]") {
-                    tok(Token::RightBlock, "]]", token.span.clone())
+                if token.slice_in(source).contains("]]]") {
+                    tok(Token::RightBlock, "]]", token.span())
                 } else {
                     token.clone()
                 }
@@ -18573,7 +18583,7 @@ mod residual_batch4_tests {
 
         let source = "\u{5b}\u{5b}/x]]y";
         let base = crate::tokenize(source);
-        let tokens: Vec<ExtractedToken<'_>> = base
+        let tokens: Vec<ExtractedToken> = base
             .tokens()
             .iter()
             .filter(|token| token.token != Token::InputEnd)
@@ -18599,8 +18609,7 @@ mod residual_batch4_tests {
         let source = "x\n\u{5b}\u{5b}/ul]]\n";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier
-            || parser.token_slice(parser.current()) != "x"
+        while parser.current().token != Token::Identifier || parser.current_slice() != "x"
         {
             parser.step().expect("x");
         }

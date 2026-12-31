@@ -48,7 +48,7 @@ pub const RULE_HEADER: Rule = Rule {
 fn step_expected<'r, 't>(
     parser: &mut Parser<'r, 't>,
     token: Token,
-) -> Result<&'r ExtractedToken<'t>, ParseError> {
+) -> Result<&'r ExtractedToken, ParseError> {
     let current = parser.current();
     if current.token != token {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -58,9 +58,9 @@ fn step_expected<'r, 't>(
     Ok(current)
 }
 
-fn heading_from_token(token: &ExtractedToken<'_>) -> Heading {
-    token
-        .slice
+fn heading_from_token(parser: &Parser<'_, '_>, token: &ExtractedToken) -> Heading {
+    parser
+        .token_slice(token)
         .try_into()
         .expect("Received invalid heading length token slice")
 }
@@ -194,7 +194,7 @@ pub(super) fn consume_header_once<'r, 't>(
     debug!("Trying to create header container");
 
     let heading_token = step_expected(parser, Token::Heading)?;
-    let heading = heading_from_token(heading_token);
+    let heading = heading_from_token(parser, heading_token);
 
     step_expected(parser, Token::Whitespace)?;
     while parser.current().token == Token::DiscardedControl {
@@ -224,7 +224,7 @@ pub(super) fn consume_header_once<'r, 't>(
     let collected = if parser.settings().layout.legacy()
         && parser.in_native_blockquote_line()
         && parser.current().token == Token::Other
-        && parser.token_slice(parser.current()) == "`"
+        && parser.current_slice() == "`"
         && crate::parsing::rule::impls::backtick_starts_rawold(parser)
     {
         let output = crate::parsing::rule::impls::RULE_RAWOLD.try_consume(parser)?;
@@ -269,7 +269,7 @@ pub(super) fn consume_header_once<'r, 't>(
     {
         if !control_owned_footnote {
             return ok!(
-                wikidot_literal_heading(heading_token.slice, elements),
+                wikidot_literal_heading(parser.token_slice(heading_token), elements),
                 all_errors,
             );
         }
@@ -283,9 +283,9 @@ pub(super) fn consume_header_once<'r, 't>(
         && content == WikidotHeadingContent::Empty
         && !ends_before_next_line_content
         && parser.current().token == Token::LeftBlock
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.slice.eq_ignore_ascii_case("footnote"))
+        && parser.look_ahead(0).is_some_and(|token| {
+            parser.token_slice(token).eq_ignore_ascii_case("footnote")
+        })
     {
         let mut candidate = parser.clone_with_rule(RULE_HEADER);
         if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
@@ -299,7 +299,8 @@ pub(super) fn consume_header_once<'r, 't>(
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
             } else {
-                let mut literal = wikidot_literal_heading(heading_token.slice, elements);
+                let mut literal =
+                    wikidot_literal_heading(parser.token_slice(heading_token), elements);
                 literal.push(Element::Footnote(index));
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
@@ -398,9 +399,9 @@ pub(super) fn consume_header_once<'r, 't>(
         && content == WikidotHeadingContent::Other
         && !ends_before_next_line_content
         && parser.current().token == Token::LeftBlock
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.slice.eq_ignore_ascii_case("footnote"))
+        && parser.look_ahead(0).is_some_and(|token| {
+            parser.token_slice(token).eq_ignore_ascii_case("footnote")
+        })
     {
         let mut candidate = parser.clone_with_rule(RULE_HEADER);
         if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
@@ -749,7 +750,7 @@ fn collect_split_wikidot_heading<'r, 't>(
         toc.push(Element::Text(raw));
         if kind == WikidotBlockKind::Collapsible
             && parser.current().token == Token::Whitespace
-            && parser.token_slice(parser.current()) == " "
+            && parser.current_slice() == " "
         {
             parser.step()?;
         }
@@ -2028,8 +2029,8 @@ mod targeted_header_batch5_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]

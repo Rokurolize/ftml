@@ -1476,7 +1476,7 @@ mod tests {
         );
         let tokenization = crate::tokenize("abc");
         let mut tokens = tokenization.tokens().to_vec();
-        tokens[0].span = 9..9;
+        tokens[0].set_span(9..9);
         let custom = tokenization.with_tokens(tokens);
         let parser = wikidot_parser(&custom, &page_info, &settings);
         assert!(!wikidot_continued_div_is_demoted(&parser));

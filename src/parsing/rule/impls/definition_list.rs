@@ -659,7 +659,7 @@ where
     }
 
     parser.step()?;
-    let prefix_ws_extra = parser.token_slice(parser.current()).chars().count() > 1;
+    let prefix_ws_extra = parser.current_slice().chars().count() > 1;
     parser.step()?;
 
     let restore_line = if parser.settings().layout.legacy() {
@@ -1287,7 +1287,7 @@ where
                 | Token::ClearFloatRight
         )
     {
-        prefix.push(Element::Text(parser.token_slice(parser.current()).into()));
+        prefix.push(Element::Text(parser.current_slice().into()));
         parser.step()?;
     }
     let close = [
@@ -1569,7 +1569,7 @@ fn collect_forced_key<'r, 't>(
     separator_byte: usize,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<(Vec<Element<'t>>, ExtractedToken<'t>), ParseError>
+) -> Result<(Vec<Element<'t>>, ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -1586,7 +1586,7 @@ where
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         if wikidot_literal_key_opener(current.token) {
-            key_elements.push(Element::Text(current.slice.into()));
+            key_elements.push(Element::Text(parser.token_slice(current).into()));
             parser.step()?;
             continue;
         }
@@ -1719,8 +1719,7 @@ where
             Token::Colon if parser.settings().layout.legacy() => {
                 let preceded_by_space = parser
                     .current()
-                    .span
-                    .start
+                    .span_start()
                     .checked_sub(1)
                     .and_then(|index| parser.full_text().inner().as_bytes().get(index))
                     == Some(&b' ');
@@ -1747,8 +1746,7 @@ where
                         key_string,
                     });
                 }
-                key_elements
-                    .push(Element::Text(parser.token_slice(parser.current()).into()));
+                key_elements.push(Element::Text(parser.current_slice().into()));
                 parser.step()?;
             }
             Token::LineBreak | Token::ParagraphBreak => {
@@ -1875,8 +1873,7 @@ where
                     ));
                 }
                 parser.step()?;
-                key_elements
-                    .push(Element::Text(parser.token_slice(parser.current()).into()));
+                key_elements.push(Element::Text(parser.current_slice().into()));
                 parser.step()?;
             }
             Token::InputEnd => {
@@ -2043,7 +2040,7 @@ where
 
 fn step_if_same_pointer<'r, 't>(
     parser: &mut Parser<'r, 't>,
-    old_remaining: &'r [ExtractedToken<'t>],
+    old_remaining: &'r [ExtractedToken],
 ) -> Result<(), ParseError>
 where
     'r: 't,
@@ -2267,8 +2264,8 @@ fn take_swallowed_collapsible_body<'t>(
 
 fn build_key_string<'t>(
     parser: &Parser<'_, 't>,
-    start_token: &ExtractedToken<'t>,
-    end_token: &ExtractedToken<'t>,
+    start_token: &ExtractedToken,
+    end_token: &ExtractedToken,
     skipped_breaks: &[(usize, usize)],
     crossed: bool,
 ) -> std::borrow::Cow<'t, str> {
@@ -2325,7 +2322,7 @@ fn collect_value<'r, 't>(
 ) -> Result<
     (
         Vec<Element<'t>>,
-        &'r ExtractedToken<'t>,
+        &'r ExtractedToken,
         Option<crate::parsing::collect::CollectSplitEscape<'t>>,
     ),
     ParseError,
@@ -2547,10 +2544,10 @@ fn wikidot_scored_span_closes_before_blank_line(rest: &str) -> bool {
 fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
     parser: &mut Parser<'r, 't>,
     value_elements: &mut Vec<Element<'t>>,
-    mut last: &'r ExtractedToken<'t>,
+    mut last: &'r ExtractedToken,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<&'r ExtractedToken<'t>, ParseError>
+) -> Result<&'r ExtractedToken, ParseError>
 where
     'r: 't,
 {
@@ -4076,8 +4073,8 @@ mod targeted_definition_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn wiki(source: &str) -> String {
@@ -4176,8 +4173,8 @@ mod targeted_definition_batch5_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn parse_wikidot(source: &str) {

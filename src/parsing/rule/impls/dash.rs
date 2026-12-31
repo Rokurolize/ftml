@@ -78,7 +78,7 @@ fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     debug!("Consuming Wikidot dash run of length {}", current.len());
 
     if parser.settings().layout.legacy() {
-        return success_elements(text!(current.slice));
+        return success_elements(text!(parser.token_slice(current)));
     }
 
     let mut elements = Vec::with_capacity(current.len() / 2);
@@ -309,11 +309,11 @@ mod targeted_dash_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let shape = crate::tokenize("--");
-        let tokenization = shape.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::DoubleDash,
-            slice: "--",
-            span: 0..2,
-        }]);
+        let tokenization = shape.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::DoubleDash,
+            "--",
+            0..2,
+        )]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(double_dash_occupies_its_line(&parser));
     }

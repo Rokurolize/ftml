@@ -8,7 +8,7 @@ struct RawScanTables<'a> {
     ordinary_double_close_exists: &'a [bool],
 }
 
-pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
+pub fn extract_all(text: &str) -> Vec<ExtractedToken> {
     crate::work::observe_input(text.len());
     extract_all_with_trailing_comment_closer(text, false)
 }
@@ -16,14 +16,14 @@ pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
 pub(super) fn extract_all_with_trailing_comment_closer(
     text: &str,
     trailing_comment_closer: bool,
-) -> Vec<ExtractedToken<'_>> {
+) -> Vec<ExtractedToken> {
     extract_all_with_comment_scan_visits(text, trailing_comment_closer).0
 }
 
 fn extract_all_with_comment_scan_visits(
     text: &str,
     trailing_comment_closer: bool,
-) -> (Vec<ExtractedToken<'_>>, usize) {
+) -> (Vec<ExtractedToken>, usize) {
     let mut tokens = Vec::with_capacity(text.len() / 2 + 2);
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
@@ -204,21 +204,17 @@ impl<'a> CommentCloserCursor<'a> {
 }
 
 fn push<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
+    tokens: &mut Vec<ExtractedToken>,
     text: &'t str,
     token: Token,
     start: usize,
     end: usize,
 ) {
-    tokens.push(ExtractedToken {
-        token,
-        slice: &text[start..end],
-        span: start..end,
-    });
+    tokens.push(ExtractedToken::new(token, &text[start..end], start..end));
 }
 
 fn push_dash_run<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
+    tokens: &mut Vec<ExtractedToken>,
     text: &'t str,
     start: usize,
     end: usize,
@@ -384,8 +380,8 @@ fn is_dash_padding(byte: Option<u8>) -> bool {
 #[cfg(test)]
 pub(super) fn rewrite_pest_dash_runs<'t>(
     text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let quad_dash_markers = quad_dash_body_markers(bytes);
     let mut rewritten = Vec::with_capacity(tokens.len() + 4);
@@ -552,8 +548,8 @@ fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
 #[cfg(test)]
 pub(super) fn rewrite_pest_math_closers<'t>(
     text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let mut rewritten = Vec::with_capacity(tokens.len() + 1);
     let mut tokens = tokens.into_iter().peekable();
@@ -570,23 +566,23 @@ pub(super) fn rewrite_pest_math_closers<'t>(
             continue;
         }
         let bracket = tokens.next().expect("peeked right bracket");
-        rewritten.push(ExtractedToken {
-            token: Token::Other,
-            slice: &text[start..start + 1],
-            span: start..start + 1,
-        });
-        rewritten.push(ExtractedToken {
-            token: Token::RightLink,
-            slice: &text[start + 1..bracket.span_end()],
-            span: start + 1..bracket.span_end(),
-        });
+        rewritten.push(ExtractedToken::new(
+            Token::Other,
+            &text[start..start + 1],
+            start..start + 1,
+        ));
+        rewritten.push(ExtractedToken::new(
+            Token::RightLink,
+            &text[start + 1..bracket.span_end()],
+            start + 1..bracket.span_end(),
+        ));
     }
     rewrite_pest_raw_overlap_tokens(text, rewritten)
 }
 
 #[cfg(test)]
 fn push_rewritten_at_run<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
+    tokens: &mut Vec<ExtractedToken>,
     text: &'t str,
     start: usize,
     end: usize,
@@ -621,8 +617,8 @@ fn push_rewritten_at_run<'t>(
 #[cfg(test)]
 fn rewrite_pest_raw_overlap_tokens<'t>(
     text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let angle_raw_end_positions = angle_raw_end_positions(bytes);
     let ordinary_close_exists = ordinary_double_close_exists(bytes);
@@ -636,7 +632,7 @@ fn rewrite_pest_raw_overlap_tokens<'t>(
         }
         let start = token.span_start();
         if token.token == Token::Other
-            && token.slice == "@"
+            && token.slice_in(text) == "@"
             && has(bytes, start + 1, b"@<")
             && angle_raw_end_positions.get(start + 1).copied().unwrap_or(0) != 0
             && !ordinary_close_exists
@@ -1786,7 +1782,7 @@ mod tests {
         assert_eq!(tokens.len(), 3);
         assert_eq!(tokens[0].token, Token::InputStart);
         assert_eq!(tokens[1].token, Token::LineBreak);
-        assert_eq!(tokens[1].slice, "\\\n");
+        assert_eq!(tokens[1].slice_in("\\\n"), "\\\n");
         assert_eq!(tokens[2].token, Token::InputEnd);
     }
 
@@ -1847,7 +1843,7 @@ mod tests {
                 tokens
                     .iter()
                     .filter(|token| token.token == Token::Email)
-                    .all(|token| !token.slice.contains('|')),
+                    .all(|token| !token.slice_in(input).contains('|')),
                 "{input}: {tokens:#?}",
             );
         }
@@ -1865,7 +1861,7 @@ mod tests {
             extract_all(input)
                 .into_iter()
                 .find(|token| token.token == Token::Url)
-                .map(|token| token.slice.to_owned())
+                .map(|token| token.slice_in(input).to_owned())
         };
 
         assert_eq!(
@@ -1916,19 +1912,34 @@ mod tests {
     fn email_does_not_swallow_delimiter_separated_url_scheme() {
         let dash = Token::extract_all("user@example.com---https://example.com/u");
         assert_eq!(dash[1].token, Token::Email);
-        assert_eq!(dash[1].slice, "user@example.com---");
+        assert_eq!(
+            dash[1].slice_in("user@example.com---https://example.com/u"),
+            "user@example.com---"
+        );
         assert_eq!(dash[2].token, Token::Url);
-        assert_eq!(dash[2].slice, "https://example.com/u");
+        assert_eq!(
+            dash[2].slice_in("user@example.com---https://example.com/u"),
+            "https://example.com/u"
+        );
 
         let dot = Token::extract_all("user@example.com.https://example.com/u");
         assert_eq!(dot[1].token, Token::Email);
-        assert_eq!(dot[1].slice, "user@example.com");
-        assert_eq!(dot[2].slice, ".");
+        assert_eq!(
+            dot[1].slice_in("user@example.com.https://example.com/u"),
+            "user@example.com"
+        );
+        assert_eq!(
+            dot[2].slice_in("user@example.com.https://example.com/u"),
+            "."
+        );
         assert_eq!(dot[3].token, Token::Url);
 
         let glued = Token::extract_all("user@example.comhttps://example.com/u");
         assert_eq!(glued[1].token, Token::Email);
-        assert_eq!(glued[1].slice, "user@example.comhttps");
+        assert_eq!(
+            glued[1].slice_in("user@example.comhttps://example.com/u"),
+            "user@example.comhttps"
+        );
     }
 
     #[test]
@@ -1952,45 +1963,33 @@ mod tests {
         let text = "@@x@@<>@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Other,
-                slice: "@",
-                span: 3..4,
-            }],
+            vec![ExtractedToken::new(Token::Other, "@", 3..4)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::Raw, "@@"), (Token::Other, "<")]);
 
         let text = "@@<x>@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Raw,
-                slice: "@@",
-                span: 0..2,
-            }],
+            vec![ExtractedToken::new(Token::Raw, "@@", 0..2)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::Other, "@"), (Token::LeftRaw, "@<")]);
 
         let text = "@<x>@@@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Quote,
-                slice: ">",
-                span: 3..4,
-            }],
+            vec![ExtractedToken::new(Token::Quote, ">", 3..4)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::RightRaw, ">@"), (Token::Raw, "@@")]);
     }
@@ -2034,16 +2033,8 @@ mod tests {
         let rewritten = rewrite_pest_dash_runs(
             source,
             vec![
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[..4],
-                    span: 0..4,
-                },
-                ExtractedToken {
-                    token: Token::DoubleDash,
-                    slice: &source[6..8],
-                    span: 6..8,
-                },
+                ExtractedToken::new(Token::TripleDash, &source[..4], 0..4),
+                ExtractedToken::new(Token::DoubleDash, &source[6..8], 6..8),
             ],
         );
         assert_eq!(rewritten[1].token, Token::DoubleDash);
@@ -2052,16 +2043,8 @@ mod tests {
         let rewritten = rewrite_pest_dash_runs(
             source,
             vec![
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[..9],
-                    span: 0..9,
-                },
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[10..],
-                    span: 10..14,
-                },
+                ExtractedToken::new(Token::TripleDash, &source[..9], 0..9),
+                ExtractedToken::new(Token::TripleDash, &source[10..], 10..14),
             ],
         );
         assert!(

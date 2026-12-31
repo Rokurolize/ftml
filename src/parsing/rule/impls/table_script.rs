@@ -35,7 +35,7 @@ pub(super) fn try_consume_cell_crossing_script<'r, 't>(
 where
     'r: 't,
 {
-    let delimiter = match parser.token_slice(parser.current()).as_bytes() {
+    let delimiter = match parser.current_slice().as_bytes() {
         [b',', b',', ..] => b',',
         [b'^', b'^', ..] => b'^',
         _ => return Ok(None),

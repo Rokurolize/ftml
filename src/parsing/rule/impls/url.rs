@@ -221,14 +221,14 @@ where
         }
         if current.span_start() != scan_pos
             || current.token == Token::InputEnd
-            || !strict_url_token_continues(source, current.span.clone(), last_char)
+            || !strict_url_token_continues(source, current.span(), last_char)
         {
             break;
         }
         comments.append(&mut pending_comments);
         end = current.span_end();
         scan_pos = end;
-        last_char = current.slice.chars().next_back();
+        last_char = parser.token_slice(current).chars().next_back();
         probe.step().ok()?;
         committed_probe = probe.clone();
     }
@@ -550,10 +550,7 @@ where
             && parser.current().span_start() == end
         {
             if parser.settings().layout.legacy()
-                && matches!(
-                    parser.token_slice(parser.current()),
-                    "\u{000b}" | "\u{000c}"
-                )
+                && matches!(parser.current_slice(), "\u{000b}" | "\u{000c}")
                 && source[parser.current().span_end()..]
                     .strip_prefix("-----")
                     .is_some()
@@ -694,7 +691,7 @@ where
         }
 
         let token = parser.current();
-        let token_text = &source[token.span.clone()];
+        let token_text = &source[token.span()];
         let first_character = token_text.chars().next();
         if first_character.is_some_and(|character| {
             character.is_whitespace() && !character.is_ascii_whitespace()
@@ -2229,12 +2226,8 @@ mod targeted_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]
@@ -2411,12 +2404,8 @@ mod targeted_batch4_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

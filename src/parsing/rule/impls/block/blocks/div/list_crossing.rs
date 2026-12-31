@@ -1719,16 +1719,16 @@ mod targeted_list_crossing_tests {
         let start = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
         let base = crate::tokenize(source);
         let synthetic = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "\u{5b}\u{5b}/li]]",
-                span: start..start + 7,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: source.len()..source.len(),
-            },
+            crate::parsing::ExtractedToken::new(
+                Token::Identifier,
+                "\u{5b}\u{5b}/li]]",
+                start..start + 7,
+            ),
+            crate::parsing::ExtractedToken::new(
+                Token::InputEnd,
+                "",
+                source.len()..source.len(),
+            ),
         ]);
         let mut parser = Parser::new(&synthetic, &page_info, &settings);
         let result = consume_wikidot_crossed_scored_list_nested_div_tail(

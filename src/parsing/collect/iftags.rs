@@ -73,8 +73,9 @@ fn increment_segment_scan_token_visits() {
 
 #[derive(Debug, Copy, Clone)]
 pub(crate) struct TokenWindow<'a, 't> {
-    first: &'a ExtractedToken<'t>,
-    rest: &'a [ExtractedToken<'t>],
+    first: &'a ExtractedToken,
+    rest: &'a [ExtractedToken],
+    source: &'t str,
 }
 
 impl<'a, 't> TokenWindow<'a, 't> {
@@ -82,14 +83,15 @@ impl<'a, 't> TokenWindow<'a, 't> {
         TokenWindow {
             first: parser.current(),
             rest: parser.remaining(),
+            source: parser.full_text().inner(),
         }
     }
 
-    pub(crate) fn first(&self) -> &'a ExtractedToken<'t> {
+    pub(crate) fn first(&self) -> &'a ExtractedToken {
         self.first
     }
 
-    pub(crate) fn get(&self, index: usize) -> Option<&'a ExtractedToken<'t>> {
+    pub(crate) fn get(&self, index: usize) -> Option<&'a ExtractedToken> {
         if index == 0 {
             Some(self.first)
         } else {
@@ -97,11 +99,20 @@ impl<'a, 't> TokenWindow<'a, 't> {
         }
     }
 
+    pub(crate) fn token_slice(&self, token: &ExtractedToken) -> &'t str {
+        token.slice_in(self.source)
+    }
+
     pub(crate) fn from_slice(
-        tokens: &'a [ExtractedToken<'t>],
+        tokens: &'a [ExtractedToken],
+        source: &'t str,
     ) -> Option<TokenWindow<'a, 't>> {
         let (first, rest) = tokens.split_first()?;
-        Some(TokenWindow { first, rest })
+        Some(TokenWindow {
+            first,
+            rest,
+            source,
+        })
     }
 
     pub(crate) fn offset(&self, index: usize) -> Option<TokenWindow<'a, 't>> {
@@ -112,6 +123,7 @@ impl<'a, 't> TokenWindow<'a, 't> {
         Some(TokenWindow {
             first,
             rest: &self.rest[index..],
+            source: self.source,
         })
     }
 }
@@ -392,7 +404,7 @@ pub(crate) fn bracket_close_text(token: Token) -> Option<&'static str> {
 pub(crate) fn complete_fused_bracket_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_text: &str,
-) -> Option<&'r ExtractedToken<'t>> {
+) -> Option<&'r ExtractedToken> {
     debug_assert!(close_text.len() >= 2);
     let mut probe = parser.clone();
     let mut last = parser.current();
@@ -441,7 +453,7 @@ pub(crate) fn split_delimiter_end<'a, 't>(
     ctx: SegmentCtx<'_, 't>,
     delimiter: SplitDelimiter,
 ) -> Option<SplitDelimiterMatch> {
-    if !delimiter.is_half(window.first()) {
+    if !delimiter.is_half(window.first(), window.source) {
         return None;
     }
     let half = delimiter.half_char();
@@ -480,7 +492,7 @@ pub(crate) fn split_delimiter_end<'a, 't>(
         return None;
     }
     let token = window.get(index)?;
-    if delimiter.is_half(token) {
+    if delimiter.is_half(token, window.source) {
         return Some(SplitDelimiterMatch {
             consume_end: token.span_end(),
             leftover: None,

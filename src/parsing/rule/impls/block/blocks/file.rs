@@ -147,7 +147,7 @@ where
         let current = parser.current();
         let trailing_bracket = match current.token {
             Token::RightBlock => false,
-            Token::RightLink if current.slice == "]]]" => true,
+            Token::RightLink if parser.token_slice(current) == "]]]" => true,
             Token::LineBreak | Token::ParagraphBreak => {
                 return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
             }

@@ -27,7 +27,7 @@ use std::ops::Range;
 /// Struct that represents both a list of tokens and the text the tokens were generated from.
 #[derive(Debug, Clone)]
 pub struct Tokenization<'t> {
-    tokens: Vec<ExtractedToken<'t>>,
+    tokens: Vec<ExtractedToken>,
     full_text: FullText<'t>,
     delayed_markers: BTreeMap<usize, DelayedMarker>,
     footnote_block_consumed: bool,
@@ -66,11 +66,11 @@ impl DelayedMarker {
 #[cfg(not(tarpaulin))]
 impl<'t> Tokenization<'t> {
     #[inline]
-    pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken<'t>] {
+    pub fn tokens(&self) -> &[ExtractedToken] {
         &self.tokens
     }
 
-    pub(crate) fn with_tokens(&self, tokens: Vec<ExtractedToken<'t>>) -> Self {
+    pub(crate) fn with_tokens(&self, tokens: Vec<ExtractedToken>) -> Self {
         Tokenization {
             tokens,
             full_text: self.full_text,
@@ -111,7 +111,7 @@ impl<'t> Tokenization<'t> {
 // starts on the same line.
 #[cfg(tarpaulin)]
 #[rustfmt::skip]
-impl<'t> Tokenization<'t> { pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken<'t>] { &self.tokens }
+impl<'t> Tokenization<'t> { pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken] { &self.tokens }
     pub(crate) fn full_text(&self) -> FullText<'t> { self.full_text }
     pub(crate) fn delayed_markers(&self) -> &BTreeMap<usize, DelayedMarker> { &self.delayed_markers }
     pub(crate) fn has_generated(&self) -> bool { self.delayed_markers.values().any(|marker| marker.generated().is_some()) }
@@ -119,14 +119,17 @@ impl<'t> Tokenization<'t> { pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken<'
     pub(crate) fn set_footnote_block_consumed(&mut self) { self.footnote_block_consumed = true; }
 }
 
-impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken<'t>> {
+impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken> {
     #[inline]
-    fn from(tokenization: Tokenization<'t>) -> Vec<ExtractedToken<'t>> {
+    fn from(tokenization: Tokenization<'t>) -> Vec<ExtractedToken> {
         tokenization.tokens
     }
 }
 
 /// Take an input string and produce a list of tokens for consumption by the parser.
+///
+/// # Panics
+/// Panics if the input's byte length does not fit in `u32`.
 #[track_caller]
 pub fn tokenize(text: &str) -> Tokenization<'_> {
     crate::work::observe_input(text.len());
@@ -151,11 +154,7 @@ pub(crate) fn tokenize_delayed_segments<'t>(
     segments: &[InputSegment],
 ) -> Tokenization<'t> {
     crate::work::observe_input(text.len());
-    let mut tokens = vec![ExtractedToken {
-        token: Token::InputStart,
-        slice: &text[..0],
-        span: 0..0,
-    }];
+    let mut tokens = vec![ExtractedToken::new(Token::InputStart, &text[..0], 0..0)];
 
     let mut delayed_markers = BTreeMap::new();
     let trailing_authored_comment_closers =
@@ -202,23 +201,20 @@ pub(crate) fn tokenize_delayed_segments<'t>(
                                     Token::InputStart | Token::InputEnd
                                 )
                             })
-                            .map(|token| {
-                                ExtractedToken::new(
-                                    token.token,
-                                    token.slice,
-                                    token.span_start() + start..token.span_end() + start,
-                                )
+                            .map(|mut token| {
+                                token.shift_span(start);
+                                token
                             }),
                         );
                     }
                     TextOrigin::RuntimeScalar if !segment_text.is_empty() => {
                         delayed_markers
                             .insert(start, DelayedMarker::RuntimeScalar(start..end));
-                        tokens.push(ExtractedToken {
-                            token: Token::RuntimeText,
-                            slice: segment_text,
-                            span: start..end,
-                        });
+                        tokens.push(ExtractedToken::new(
+                            Token::RuntimeText,
+                            segment_text,
+                            start..end,
+                        ));
                     }
                     TextOrigin::RuntimeScalar => {}
                 }
@@ -227,23 +223,23 @@ pub(crate) fn tokenize_delayed_segments<'t>(
                 let start = generated.source_range.start;
                 delayed_markers
                     .insert(start, DelayedMarker::Generated(generated.clone()));
-                tokens.push(ExtractedToken {
-                    token: match generated.kind {
+                tokens.push(ExtractedToken::new(
+                    match generated.kind {
                         GeneratedKind::PageLink => Token::GeneratedPageLink,
                         GeneratedKind::TagLinks => Token::GeneratedTagLinks,
                     },
-                    slice: &text[start..start],
-                    span: start..start,
-                });
+                    &text[start..start],
+                    start..start,
+                ));
             }
         }
         segment_index += 1;
     }
-    tokens.push(ExtractedToken {
-        token: Token::InputEnd,
-        slice: &text[text.len()..],
-        span: text.len()..text.len(),
-    });
+    tokens.push(ExtractedToken::new(
+        Token::InputEnd,
+        &text[text.len()..],
+        text.len()..text.len(),
+    ));
     Tokenization {
         tokens,
         full_text: FullText::new(text),
@@ -317,7 +313,8 @@ mod test {
             tokenization
                 .tokens()
                 .iter()
-                .any(|token| token.token == Token::Email && token.slice == "19@scip.net"),
+                .any(|token| token.token == Token::Email
+                    && token.slice_in(input) == "19@scip.net"),
             "{:#?}",
             tokenization.tokens(),
         );
@@ -325,7 +322,7 @@ mod test {
             tokenization
                 .tokens()
                 .iter()
-                .all(|token| token.slice != "span]]19@scip.net"),
+                .all(|token| token.slice_in(input) != "span]]19@scip.net"),
             "{:#?}",
             tokenization.tokens(),
         );

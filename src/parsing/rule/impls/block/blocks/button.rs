@@ -277,7 +277,7 @@ fn scan_button_head<'r: 't, 't>(
         } else {
             match current.token {
                 Token::RightBlock => false,
-                Token::RightLink if current.slice == "]]]" => true,
+                Token::RightLink if parser.token_slice(current) == "]]]" => true,
                 Token::RuntimeText
                 | Token::GeneratedPageLink
                 | Token::GeneratedTagLinks => {
@@ -1478,7 +1478,7 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize("[[iftags -x]]a[[/iftags]]x]]");
         let mut tokens = tokenization.tokens().to_vec();
         for token in &mut tokens {
-            if token.slice == "a" {
+            if token.slice_in("[[iftags -x]]a[[/iftags]]x]]") == "a" {
                 token.token = Token::RuntimeText;
             }
         }
@@ -1551,12 +1551,8 @@ mod targeted_batch5_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

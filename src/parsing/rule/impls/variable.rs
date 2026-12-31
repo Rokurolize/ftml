@@ -36,7 +36,7 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Consuming token by placing variable contents");
 
-    let ExtractedToken { slice, .. } = parser.current();
+    let slice = &parser.current_slice();
 
     let variable = VARIABLE_REGEX
         .captures(slice)

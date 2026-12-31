@@ -10,9 +10,9 @@ enum WikidotContent {
 
 pub(super) fn starts_footnote(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::LeftBlock
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.slice.eq_ignore_ascii_case("footnote"))
+        && parser.look_ahead(0).is_some_and(|token| {
+            parser.token_slice(token).eq_ignore_ascii_case("footnote")
+        })
 }
 
 pub(super) fn closed_inline_wrapper(ctype: ContainerType) -> bool {

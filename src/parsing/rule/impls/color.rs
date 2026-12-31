@@ -82,7 +82,7 @@ fn try_consume_after_open<'r, 't>(
     let (first_field, first_terminator) =
         collect_text_resolved(parser, RULE_COLOR, color_close, &color_invalid, None)?;
     let body_pipe_prefix = (legacy && is_table_column_token(first_terminator.token))
-        .then(|| text!(&first_terminator.slice[1..]));
+        .then(|| text!(&parser.token_slice(first_terminator)[1..]));
     let (color, background) = (first_field, false);
     let color: Cow<'t, str> = match &color {
         Cow::Borrowed(text) => {
@@ -424,7 +424,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
     rule: Rule,
     close: &[ParseCondition],
     invalid: &[ParseCondition],
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
@@ -467,7 +467,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
 fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
     let remaining = parser.remaining();
     let total = remaining.len() + 1;
-    let token_at = |index: usize| -> &ExtractedToken<'_> {
+    let token_at = |index: usize| -> &ExtractedToken {
         if index == 0 {
             parser.current()
         } else {
@@ -483,7 +483,7 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
             return String::new();
         }
         token_at(cursor)
-            .slice
+            .slice_in(parser.full_text().inner())
             .trim_end_matches('_')
             .to_ascii_lowercase()
     };
@@ -499,7 +499,7 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
                 }
             }
             Token::Url | Token::UrlStar => {
-                if wikidot_url_trailing_contains_color_close(token.slice) {
+                if wikidot_url_trailing_contains_color_close(parser.token_slice(token)) {
                     return Some(token.span_start());
                 }
             }
@@ -537,7 +537,7 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
     _rule: Rule,
     url_start: usize,
     swallowed_tail: &mut Option<String>,
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
@@ -1181,12 +1181,8 @@ mod targeted_color_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -1350,7 +1346,7 @@ mod targeted_batch4_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tok =
-            |token, slice, span| crate::parsing::ExtractedToken { token, slice, span };
+            |token, slice, span| crate::parsing::ExtractedToken::new(token, slice, span);
         let source = "x ##orange| **ORANGE##-PRIME:**";
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::Other, "x", 0..1),

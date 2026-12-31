@@ -58,7 +58,7 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
     if link.is_err()
         && math.settings().layout.legacy()
         && math.step().is_ok()
-        && math.token_slice(math.current()) == "$"
+        && math.current_slice() == "$"
     {
         let math_start = math.current().span_start() - "[[".len();
         if math.step().is_ok()
@@ -96,7 +96,7 @@ fn link_only<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Element
     }
     if parser.settings().layout.legacy()
         && parser.current().token == Token::NumberedItem
-        && parser.token_slice(parser.current()) == "#"
+        && parser.current_slice() == "#"
         && !parser
             .look_ahead(0)
             .is_some_and(|token| token.token == Token::Whitespace)
@@ -1602,12 +1602,8 @@ mod targeted_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

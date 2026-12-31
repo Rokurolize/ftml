@@ -2381,7 +2381,7 @@ fn append_residual_list_close<'t>(elements: &mut Vec<Element<'t>>, ltype: ListTy
 fn current_line_has_quote_owner(parser: &Parser<'_, '_>, required_depth: usize) -> bool {
     parser.start_of_line()
         && parser.current().token == Token::Quote
-        && parser.token_slice(parser.current()).len() >= required_depth
+        && parser.current_slice().len() >= required_depth
 }
 
 fn consume_matching_close<'r, 't>(
@@ -2463,7 +2463,7 @@ fn consume_owner_prefix(
     match owner {
         LineOwner::Quote { depth } => {
             if parser.current().token != Token::Quote
-                || parser.token_slice(parser.current()).len() != depth
+                || parser.current_slice().len() != depth
             {
                 return Ok(false);
             }
@@ -2482,7 +2482,7 @@ fn consume_owner_prefix(
         LineOwner::List { depth, ltype } => {
             if depth > 0 {
                 if parser.current().token != Token::Whitespace
-                    || parser.token_slice(parser.current()).len() != depth
+                    || parser.current_slice().len() != depth
                 {
                     return Ok(false);
                 }
@@ -3102,8 +3102,8 @@ mod targeted_line_owner_batch5_tests {
             token: Token,
             slice: &'a str,
             span: std::ops::Range<usize>,
-        ) -> ExtractedToken<'a> {
-            ExtractedToken { token, slice, span }
+        ) -> ExtractedToken {
+            ExtractedToken::new(token, slice, span)
         }
 
         let source = "\u{5b}\u{5b}\u{5b}\u{5b}iftags -zzz]]=\u{5b}\u{5b}/iftags]]]]\nbody\n\u{5b}\u{5b}/=]]";
@@ -3163,7 +3163,7 @@ mod targeted_line_owner_batch5_tests {
 
         let source = "abc\n\n";
         let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+            |token, slice: &'static str, span| ExtractedToken::new(token, slice, span);
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::Identifier, "abc", 0..3),
             tok(Token::LineBreak, "\n", 3..4),

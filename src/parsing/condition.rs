@@ -41,10 +41,12 @@ impl SplitDelimiter {
         }
     }
 
-    pub(crate) fn is_half(self, token: &ExtractedToken) -> bool {
+    pub(crate) fn is_half(self, token: &ExtractedToken, source: &str) -> bool {
         match self {
             SplitDelimiter::Bold => token.token == Token::BulletItem,
-            SplitDelimiter::Italics => token.token == Token::Other && token.slice == "/",
+            SplitDelimiter::Italics => {
+                token.token == Token::Other && token.slice_in(source) == "/"
+            }
         }
     }
 }

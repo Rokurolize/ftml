@@ -28,18 +28,14 @@ use std::path::Path;
 fn extracted_token_to_utf16_indices_converts_span() {
     let text = "a🦀bc";
     let map = Utf16IndexMap::new(text);
-    let token = ExtractedToken {
-        token: Token::Identifier,
-        slice: "🦀b",
-        span: 1..6,
-    };
+    let token = ExtractedToken::new(Token::Identifier, "🦀b", 1..6);
 
-    let converted = token.to_utf16_indices(&map);
+    let converted = token.to_utf16_indices(text, &map);
 
     assert_eq!(converted.token, Token::Identifier);
     assert_eq!(converted.slice, "🦀b");
     assert_eq!(converted.span, 1..4);
-    assert_eq!(token.span, 1..6);
+    assert_eq!(token.span(), 1..6);
 }
 
 #[test]
@@ -148,21 +144,9 @@ fn continued_line_is_one_line_break_token() {
     assert_eq!(
         Token::extract_all_pest(input),
         vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: input,
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 2..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LineBreak, input, 0..2),
+            ExtractedToken::new(Token::InputEnd, "", 2..2),
         ],
     );
 }
@@ -174,10 +158,12 @@ fn comma_run_three_or_more_is_a_single_other_token() {
     let tokens = Token::extract_all(input);
     let middle = tokens
         .iter()
-        .find(|token| token.token == Token::Other && token.slice.starts_with(','))
+        .find(|token| {
+            token.token == Token::Other && token.slice_in(input).starts_with(',')
+        })
         .expect("comma run token");
-    assert_eq!(middle.slice, ",,,");
-    assert_eq!(middle.span, 1..4);
+    assert_eq!(middle.slice_in(input), ",,,");
+    assert_eq!(middle.span(), 1..4);
 }
 
 #[test]
@@ -260,11 +246,7 @@ fn lexer_error_tokens_return_input_as_other_token() {
 
     assert_eq!(
         tokens,
-        vec![ExtractedToken {
-            token: Token::Other,
-            slice: "bad input",
-            span: 0..9,
-        }],
+        vec![ExtractedToken::new(Token::Other, "bad input", 0..9)],
     );
 }
 
@@ -275,11 +257,7 @@ fn token_extraction_falls_back_on_lexer_error() {
 
     assert_eq!(
         tokens,
-        vec![ExtractedToken {
-            token: Token::Other,
-            slice: "bad input",
-            span: 0..9,
-        }],
+        vec![ExtractedToken::new(Token::Other, "bad input", 0..9)],
     );
 }
 
@@ -310,10 +288,10 @@ fn tokens() {
                 let last = tokens.pop().expect("No final element in resultant tokens");
 
                 assert_eq!(first.token, Token::InputStart, "First token wasn't Token::InputStart");
-                assert_eq!(first.slice, "", "First slice wasn't an empty string");
+                assert_eq!(first.slice_in($input), "", "First slice wasn't an empty string");
 
                 assert_eq!(last.token, Token::InputEnd, "Final token wasn't Token::InputEnd");
-                assert_eq!(last.slice, "", "Final slice wasn't an empty string");
+                assert_eq!(last.slice_in($input), "", "Final slice wasn't an empty string");
 
                 tokens
             };
@@ -333,323 +311,131 @@ fn tokens() {
 
     test!(
         "text",
-        vec![ExtractedToken {
-            token: Token::Identifier,
-            slice: "text",
-            span: 0..4,
-        }],
+        vec![ExtractedToken::new(Token::Identifier, "text", 0..4)],
     );
 
     test!(
         "-- doubleDash",
         vec![
-            ExtractedToken {
-                token: Token::DoubleDash,
-                slice: "--",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "doubleDash",
-                span: 3..13,
-            },
+            ExtractedToken::new(Token::DoubleDash, "--", 0..2),
+            ExtractedToken::new(Token::Whitespace, " ", 2..3),
+            ExtractedToken::new(Token::Identifier, "doubleDash", 3..13),
         ],
     );
 
     test!(
         "--doubleDash",
         vec![
-            ExtractedToken {
-                token: Token::DoubleDash,
-                slice: "--",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "doubleDash",
-                span: 2..12,
-            },
+            ExtractedToken::new(Token::DoubleDash, "--", 0..2),
+            ExtractedToken::new(Token::Identifier, "doubleDash", 2..12),
         ],
     );
 
     test!(
         "__[[*user }}",
         vec![
-            ExtractedToken {
-                token: Token::Underline,
-                slice: "__",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockStar,
-                slice: "[[*",
-                span: 2..5,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "user",
-                span: 5..9,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 9..10,
-            },
-            ExtractedToken {
-                token: Token::RightMonospace,
-                slice: "}}",
-                span: 10..12,
-            },
+            ExtractedToken::new(Token::Underline, "__", 0..2),
+            ExtractedToken::new(Token::LeftBlockStar, "[[*", 2..5),
+            ExtractedToken::new(Token::Identifier, "user", 5..9),
+            ExtractedToken::new(Token::Whitespace, " ", 9..10),
+            ExtractedToken::new(Token::RightMonospace, "}}", 10..12),
         ],
     );
 
     test!(
         r#"[[> unsure = "malformed \string"#,
         vec![
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Quote,
-                slice: ">",
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 3..4,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "unsure",
-                span: 4..10,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 10..11,
-            },
-            ExtractedToken {
-                token: Token::Equals,
-                slice: "=",
-                span: 11..12,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 12..13,
-            },
-            ExtractedToken {
-                token: Token::DoubleQuote,
-                slice: "\"",
-                span: 13..14,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "malformed",
-                span: 14..23,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 23..24,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: "\\",
-                span: 24..25,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "string",
-                span: 25..31,
-            },
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
+            ExtractedToken::new(Token::Quote, ">", 2..3),
+            ExtractedToken::new(Token::Whitespace, " ", 3..4),
+            ExtractedToken::new(Token::Identifier, "unsure", 4..10),
+            ExtractedToken::new(Token::Whitespace, " ", 10..11),
+            ExtractedToken::new(Token::Equals, "=", 11..12),
+            ExtractedToken::new(Token::Whitespace, " ", 12..13),
+            ExtractedToken::new(Token::DoubleQuote, "\"", 13..14),
+            ExtractedToken::new(Token::Identifier, "malformed", 14..23),
+            ExtractedToken::new(Token::Whitespace, " ", 23..24),
+            ExtractedToken::new(Token::Other, "\\", 24..25),
+            ExtractedToken::new(Token::Identifier, "string", 25..31),
         ],
     );
 
     test!(
         r#"\""#,
-        vec![ExtractedToken {
-            token: Token::EscapedDoubleQuote,
-            slice: r#"\""#,
-            span: 0..2,
-        }],
+        vec![ExtractedToken::new(
+            Token::EscapedDoubleQuote,
+            r#"\""#,
+            0..2
+        )],
     );
 
     test!(
         "[[[[quadLinkTest]]]]",
         vec![
-            ExtractedToken {
-                token: Token::LeftBracket,
-                slice: "[",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LeftLink,
-                slice: "[[[",
-                span: 1..4,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "quadLinkTest",
-                span: 4..16,
-            },
-            ExtractedToken {
-                token: Token::RightLink,
-                slice: "]]]",
-                span: 16..19,
-            },
-            ExtractedToken {
-                token: Token::RightBracket,
-                slice: "]",
-                span: 19..20,
-            },
+            ExtractedToken::new(Token::LeftBracket, "[", 0..1),
+            ExtractedToken::new(Token::LeftLink, "[[[", 1..4),
+            ExtractedToken::new(Token::Identifier, "quadLinkTest", 4..16),
+            ExtractedToken::new(Token::RightLink, "]]]", 16..19),
+            ExtractedToken::new(Token::RightBracket, "]", 19..20),
         ],
     );
 
     test!(
         "abc@example.com foo%bar@example.com",
         vec![
-            ExtractedToken {
-                token: Token::Email,
-                slice: "abc@example.com",
-                span: 0..15,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 15..16,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "foo",
-                span: 16..19,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: "%",
-                span: 19..20,
-            },
-            ExtractedToken {
-                token: Token::Email,
-                slice: "bar@example.com",
-                span: 20..35,
-            },
+            ExtractedToken::new(Token::Email, "abc@example.com", 0..15),
+            ExtractedToken::new(Token::Whitespace, " ", 15..16),
+            ExtractedToken::new(Token::Identifier, "foo", 16..19),
+            ExtractedToken::new(Token::Other, "%", 19..20),
+            ExtractedToken::new(Token::Email, "bar@example.com", 20..35),
         ],
     );
 
     test!(
         "{{abc@example.com}}",
         vec![
-            ExtractedToken {
-                token: Token::LeftMonospace,
-                slice: "{{",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Email,
-                slice: "abc@example.com",
-                span: 2..17,
-            },
-            ExtractedToken {
-                token: Token::RightMonospace,
-                slice: "}}",
-                span: 17..19,
-            },
+            ExtractedToken::new(Token::LeftMonospace, "{{", 0..2),
+            ExtractedToken::new(Token::Email, "abc@example.com", 2..17),
+            ExtractedToken::new(Token::RightMonospace, "}}", 17..19),
         ],
     );
 
     test!(
         "@<https://example.com/raw>@",
         vec![
-            ExtractedToken {
-                token: Token::LeftRaw,
-                slice: "@<",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Url,
-                slice: "https://example.com/raw",
-                span: 2..25,
-            },
-            ExtractedToken {
-                token: Token::RightRaw,
-                slice: ">@",
-                span: 25..27,
-            },
+            ExtractedToken::new(Token::LeftRaw, "@<", 0..2),
+            ExtractedToken::new(Token::Url, "https://example.com/raw", 2..25),
+            ExtractedToken::new(Token::RightRaw, ">@", 25..27),
         ],
     );
 
     test!(
         "https://example.com/a>b",
-        vec![ExtractedToken {
-            token: Token::Url,
-            slice: "https://example.com/a>b",
-            span: 0..23,
-        }],
+        vec![ExtractedToken::new(
+            Token::Url,
+            "https://example.com/a>b",
+            0..23
+        )],
     );
 
     test!(
         "https://example.com/a>@b",
         vec![
-            ExtractedToken {
-                token: Token::Url,
-                slice: "https://example.com/a",
-                span: 0..21,
-            },
-            ExtractedToken {
-                token: Token::RightRaw,
-                slice: ">@",
-                span: 21..23,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "b",
-                span: 23..24,
-            },
+            ExtractedToken::new(Token::Url, "https://example.com/a", 0..21),
+            ExtractedToken::new(Token::RightRaw, ">@", 21..23),
+            ExtractedToken::new(Token::Identifier, "b", 23..24),
         ],
     );
 
     test!(
         "url(@<https://example.com/raw>@)",
         vec![
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "url",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: "(",
-                span: 3..4,
-            },
-            ExtractedToken {
-                token: Token::LeftRaw,
-                slice: "@<",
-                span: 4..6,
-            },
-            ExtractedToken {
-                token: Token::Url,
-                slice: "https://example.com/raw",
-                span: 6..29,
-            },
-            ExtractedToken {
-                token: Token::RightRaw,
-                slice: ">@",
-                span: 29..31,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: ")",
-                span: 31..32,
-            },
+            ExtractedToken::new(Token::Identifier, "url", 0..3),
+            ExtractedToken::new(Token::Other, "(", 3..4),
+            ExtractedToken::new(Token::LeftRaw, "@<", 4..6),
+            ExtractedToken::new(Token::Url, "https://example.com/raw", 6..29),
+            ExtractedToken::new(Token::RightRaw, ">@", 29..31),
+            ExtractedToken::new(Token::Other, ")", 31..32),
         ],
     );
 }
@@ -667,9 +453,11 @@ fn double_bracket_before_color_is_not_an_anchor_opener() {
         assert_fast_tokens_match_pest(input);
     }
 
-    let pairs: Vec<(Token, &str)> = Token::extract_all("##darkred|[[##")
+    let input = "##darkred|[[##";
+    let tokens = Token::extract_all(input);
+    let pairs: Vec<(Token, &str)> = tokens
         .iter()
-        .map(|token| (token.token, token.slice))
+        .map(|token| (token.token, token.slice_in(input)))
         .collect();
     assert_eq!(
         pairs,
@@ -707,9 +495,11 @@ fn bracket_star_before_bold_is_not_a_new_tab_opener() {
         assert_fast_tokens_match_pest(input);
     }
 
-    let pairs: Vec<(Token, &str)> = Token::extract_all("[**text**]")
+    let input = "[**text**]";
+    let tokens = Token::extract_all(input);
+    let pairs: Vec<(Token, &str)> = tokens
         .iter()
-        .map(|token| (token.token, token.slice))
+        .map(|token| (token.token, token.slice_in(input)))
         .collect();
     assert_eq!(
         pairs,

@@ -724,7 +724,7 @@ impl<'r, 't> Parser<'r, 't> {
                     return false;
                 }
                 _ => {
-                    name.push_str(probe.token_slice(probe.current()));
+                    name.push_str(probe.current_slice());
                     if probe.step().is_err() {
                         return false;
                     }

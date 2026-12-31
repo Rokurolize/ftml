@@ -691,7 +691,8 @@ fn assemble_explicit_list_items<'r, 't>(
     let mut partial_count = 0usize;
     let mut skipped_empty_partial = false;
 
-    let content_follows = wikidot_content_follows(parser.remaining());
+    let content_follows =
+        wikidot_content_follows(parser.full_text().inner(), parser.remaining());
     let cross_keep_empty = wikidot
         && parser.wikidot_explicit_list_yield_tail_peek()
         && parser.has_wikidot_li_tail_transfer()
@@ -2580,7 +2581,7 @@ where
     };
     let tokenization = crate::tokenize(source);
     let tokens = tokenization.tokens();
-    let is_column = |token: &crate::parsing::ExtractedToken<'t>| {
+    let is_column = |token: &crate::parsing::ExtractedToken| {
         matches!(
             token.token,
             Token::TableColumn
@@ -2687,7 +2688,7 @@ fn crossed_follower_candidate_pieces<'p>(
     synthetic.push_str(&source[insert_at..]);
     let tokenization = crate::tokenize(&synthetic);
     let tokens = tokenization.tokens();
-    let is_column = |token: &crate::parsing::ExtractedToken<'_>| {
+    let is_column = |token: &crate::parsing::ExtractedToken| {
         matches!(
             token.token,
             Token::TableColumn
@@ -2708,7 +2709,7 @@ fn crossed_follower_candidate_pieces<'p>(
     let input_end = tokens.last().cloned()?;
     debug_assert_eq!(input_end.token, Token::InputEnd);
 
-    let mut row_tokens: Vec<crate::parsing::ExtractedToken<'_>> =
+    let mut row_tokens: Vec<crate::parsing::ExtractedToken> =
         tokens[..trailing_index].to_vec();
     row_tokens.push(tokens[trailing_index].clone());
     row_tokens.extend(
@@ -2752,7 +2753,7 @@ fn crossed_follower_candidate_pieces<'p>(
     {
         return None;
     }
-    let mut native_tokens: Vec<crate::parsing::ExtractedToken<'_>> =
+    let mut native_tokens: Vec<crate::parsing::ExtractedToken> =
         tokens[..real_closer_index].to_vec();
     native_tokens.push(input_end);
     let native_tokenization = tokenization.with_tokens(native_tokens);
@@ -3219,8 +3220,7 @@ fn emit_explicit_list_result<'r, 't>(
                         .is_some_and(|next| next.token == Token::InputEnd))
                 && !(parser.current().token == Token::ParagraphBreak
                     && parser
-                        .current()
-                        .slice
+                        .current_slice()
                         .bytes()
                         .filter(|&b| b == b'\n')
                         .count()
@@ -11708,46 +11708,14 @@ mod crossed_pipe_follower_tests {
         let settings = settings();
         let source = "\n[[tabview  ]]\n";
         let tokenization = crate::tokenize(source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 1..3,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "tabview",
-                span: 3..10,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 10..11,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 11..12,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 12..14,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 14..15,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 15..15,
-            },
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 0..1),
+            crate::parsing::ExtractedToken::new(Token::LeftBlock, "[[", 1..3),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "tabview", 3..10),
+            crate::parsing::ExtractedToken::new(Token::Whitespace, " ", 10..11),
+            crate::parsing::ExtractedToken::new(Token::Whitespace, " ", 11..12),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 12..14),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 14..15),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 15..15),
         ]);
         let mut two_ws = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_single_nl_followed_by_tabview(&two_ws));
@@ -11764,11 +11732,11 @@ mod crossed_pipe_follower_tests {
         let mut tokens = Vec::new();
         for tok in base.tokens() {
             if tok.span_start() == colon_pos + 1 {
-                tokens.push(crate::parsing::ExtractedToken {
-                    token: Token::Whitespace,
-                    slice: "",
-                    span: (colon_pos + 1)..(colon_pos + 1),
-                });
+                tokens.push(crate::parsing::ExtractedToken::new(
+                    Token::Whitespace,
+                    "",
+                    (colon_pos + 1)..(colon_pos + 1),
+                ));
             }
             tokens.push(tok.clone());
         }

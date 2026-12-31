@@ -550,7 +550,7 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
     if head.step().is_err() {
         return false;
     }
-    if !head.token_slice(head.current()).eq_ignore_ascii_case("li") {
+    if !head.current_slice().eq_ignore_ascii_case("li") {
         return false;
     }
     if head.step().is_err() {
@@ -1596,7 +1596,7 @@ mod tests {
             parser.step().expect("left block token");
         }
         assert!(super::consume_wikidot_li_open_head(&mut parser));
-        assert_eq!(parser.token_slice(parser.current()), "after");
+        assert_eq!(parser.current_slice(), "after");
     }
 
     #[test]
@@ -1708,8 +1708,8 @@ mod targeted_batch4_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> crate::parsing::ExtractedToken<'a> {
-        crate::parsing::ExtractedToken { token, slice, span }
+    ) -> crate::parsing::ExtractedToken {
+        crate::parsing::ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -1965,21 +1965,21 @@ mod targeted_batch5_tests {
         let mut tokens = Vec::new();
         for tok in base.tokens() {
             if tok.span_start() == y_start {
-                tokens.push(crate::parsing::ExtractedToken {
-                    token: Token::LeftBlockEnd,
-                    slice: "[[/",
-                    span: y_start..y_start,
-                });
-                tokens.push(crate::parsing::ExtractedToken {
-                    token: Token::Identifier,
-                    slice: "div",
-                    span: y_start..y_start,
-                });
-                tokens.push(crate::parsing::ExtractedToken {
-                    token: Token::RightBlock,
-                    slice: "]]",
-                    span: y_start..y_start + 1,
-                });
+                tokens.push(crate::parsing::ExtractedToken::new(
+                    Token::LeftBlockEnd,
+                    "[[/",
+                    y_start..y_start,
+                ));
+                tokens.push(crate::parsing::ExtractedToken::new(
+                    Token::Identifier,
+                    "div",
+                    y_start..y_start,
+                ));
+                tokens.push(crate::parsing::ExtractedToken::new(
+                    Token::RightBlock,
+                    "]]",
+                    y_start..y_start + 1,
+                ));
                 continue;
             }
             tokens.push(tok.clone());
@@ -2009,11 +2009,11 @@ mod targeted_batch5_tests {
             let mut tokens = Vec::new();
             for tok in base.tokens() {
                 if tok.span_start() == pos {
-                    tokens.push(crate::parsing::ExtractedToken {
-                        token: Token::Whitespace,
-                        slice: "",
-                        span: pos..pos,
-                    });
+                    tokens.push(crate::parsing::ExtractedToken::new(
+                        Token::Whitespace,
+                        "",
+                        pos..pos,
+                    ));
                 }
                 tokens.push(tok.clone());
             }

@@ -98,7 +98,7 @@ fn link<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>
 fn try_consume_wikidot_star_link_after_opener<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    if parser.token_slice(parser.current()) == "#" {
+    if parser.current_slice() == "#" {
         return super::link_anchor::try_consume_wikidot_star_anchor(parser);
     }
     let mut attempt = parser.clone();
@@ -200,7 +200,7 @@ where
             .try_consume(&mut probe)
             .ok(),
         Token::LeftBracketStar => probe.step().map(|_| ()).ok().and_then(|()| {
-            if probe.token_slice(probe.current()) == "#" {
+            if probe.current_slice() == "#" {
                 super::link_anchor::try_consume_wikidot_star_anchor(&mut probe).ok()
             } else {
                 try_consume_wikidot_link(&mut probe, Some(AnchorTarget::NewTab)).ok()
@@ -433,14 +433,14 @@ where
     if parser.current().token != Token::Email {
         return None;
     }
-    let email = cow!(parser.token_slice(parser.current()));
+    let email = cow!(parser.current_slice());
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
     if attempt.current().token != Token::Whitespace {
         return None;
     }
-    let ws_len = attempt.token_slice(attempt.current()).len();
+    let ws_len = attempt.current_slice().len();
     attempt.step().ok()?;
 
     if let Some(raw_labelled) = wikidot_described_email_raw_label(parser, &attempt) {
@@ -538,7 +538,7 @@ where
                 if let Some(buf) = output.as_mut() {
                     buf.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.token_slice(parser.current())[1..];
+                let residual_closer = &parser.current_slice()[1..];
                 parser.step()?;
                 return Ok(WikidotDescribedEmailLabel {
                     text: match output {
@@ -599,7 +599,7 @@ where
                 if let Some(buf) = output.as_mut() {
                     buf.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.token_slice(parser.current())[2..];
+                let residual_closer = &parser.current_slice()[2..];
                 parser.step()?;
                 return Ok(WikidotDescribedEmailLabel {
                     text: match output {
@@ -4538,12 +4538,16 @@ enum ListFrame {
     },
 }
 
-fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn wikidot_delimiter_is_upper(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> bool {
     let mut pos = index + 1;
     let mut upper = false;
     while let Some(tok) = tokens.get(pos) {
         if matches!(tok.token, Token::Identifier | Token::Underscore) {
-            upper |= tok.slice.bytes().any(|b| b.is_ascii_uppercase());
+            upper |= tok.slice_in(source).bytes().any(|b| b.is_ascii_uppercase());
             pos += 1;
         } else {
             break;
@@ -4553,7 +4557,7 @@ fn wikidot_delimiter_is_upper(tokens: &[ExtractedToken<'_>], index: usize) -> bo
 }
 
 struct WikidotTokenNumbering<'t> {
-    tokens: &'t [ExtractedToken<'t>],
+    tokens: &'t [ExtractedToken],
     source: &'t str,
     deleted: Vec<bool>,
     demoted_break: Vec<bool>,
@@ -4603,7 +4607,7 @@ struct WikidotTokenNumbering<'t> {
 }
 
 impl<'t> WikidotTokenNumbering<'t> {
-    fn new(tokens: &'t [ExtractedToken<'t>], source: &'t str) -> Self {
+    fn new(tokens: &'t [ExtractedToken], source: &'t str) -> Self {
         WikidotTokenNumbering {
             tokens,
             source,
@@ -5037,7 +5041,9 @@ impl<'t> WikidotTokenNumbering<'t> {
                         line_blocked = true;
                     }
                     _ => {
-                        if !token.is_empty() && token.slice.bytes().all(|b| b == b'-') {
+                        if !token.is_empty()
+                            && token.slice_in(self.source).bytes().all(|b| b == b'-')
+                        {
                             line.push(i);
                         } else if !token.is_empty() {
                             line_blocked = true;
@@ -5677,7 +5683,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     if is_break && !self.raw_span_contains(token.span_start()) {
                         raw_state = 0;
                     } else {
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content =
                             first_content.or_else(|| (!is_break).then_some(idx));
                         if token.token == Token::Raw {
@@ -5689,14 +5695,14 @@ impl<'t> WikidotTokenNumbering<'t> {
                 2 => {
                     if token.token == Token::RightRaw {
                         raw_state = 0;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content = first_content.or(Some(idx));
                         continue;
                     }
                     if is_break {
                         raw_state = 0;
                     } else {
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         first_content = first_content.or(Some(idx));
                         continue;
                     }
@@ -5704,7 +5710,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                 _ => match token.token {
                     Token::Raw => {
                         raw_state = 1;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         if first_content.is_none() {
                             first_content = Some(idx);
                         }
@@ -5712,7 +5718,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                     }
                     Token::LeftRaw => {
                         raw_state = 2;
-                        text.push_str(token.slice);
+                        text.push_str(token.slice_in(self.source));
                         if first_content.is_none() {
                             first_content = Some(idx);
                         }
@@ -5743,7 +5749,7 @@ impl<'t> WikidotTokenNumbering<'t> {
             if self.block_interior[idx] {
                 text.push('\u{1}');
             } else {
-                text.push_str(token.slice);
+                text.push_str(token.slice_in(self.source));
             }
             if first_content.is_none() {
                 first_content = Some(idx);
@@ -5867,7 +5873,7 @@ impl<'t> WikidotTokenNumbering<'t> {
                         wikidot_block_delimiter_parts(tokens, idx, source)
                     {
                         if delim.name == "ul" || delim.name == "ol" {
-                            let upper = wikidot_delimiter_is_upper(tokens, idx);
+                            let upper = wikidot_delimiter_is_upper(source, tokens, idx);
                             let open_lists = stack
                                 .iter()
                                 .filter(|frame| matches!(frame, ListFrame::List(_)))
@@ -6186,7 +6192,11 @@ impl<'t> WikidotTokenNumbering<'t> {
             let break_token = is_line || is_para;
             run.extend(break_token.then_some(j));
             newlines += usize::from(is_line)
-                + tokens[j].slice.bytes().filter(|&b| b == b'\n').count()
+                + tokens[j]
+                    .slice_in(self.source)
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count()
                     * usize::from(is_para);
             j += 1;
         }
@@ -7516,8 +7526,7 @@ impl<'t> WikidotTokenNumbering<'t> {
         }
         pairs.sort_by_key(|&(_, body_start, close, _)| {
             tokens[close]
-                .span
-                .start
+                .span_start()
                 .saturating_sub(tokens[body_start].span_start())
         });
         for &(open, body_start, close, close_end) in &pairs {
@@ -8061,7 +8070,8 @@ impl<'t> WikidotTokenNumbering<'t> {
             if raw_state == 0 && line_start {
                 if self.quote_interior[i]
                     && (kind == Token::Whitespace
-                        || (!token.is_empty() && token.slice.bytes().all(|b| b == b'>')))
+                        || (!token.is_empty()
+                            && token.slice_in(self.source).bytes().all(|b| b == b'>')))
                 {
                     i += 1;
                     continue;
@@ -8651,7 +8661,7 @@ fn quoted_deflist_content(text: &str) -> Option<(&str, bool)> {
 fn deflist_block_tokens(
     contents: &[String],
     breaks: &[Option<usize>],
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
 ) -> (usize, Vec<usize>) {
     let mut items = 0usize;
     let mut term_breaks = Vec::new();
@@ -9169,7 +9179,7 @@ where
     {
         return None;
     }
-    let residual_closer = &advanced.token_slice(advanced.current())[1..];
+    let residual_closer = &advanced.current_slice()[1..];
     advanced.step().ok()?;
     Some(WikidotRawLabelledEmail {
         text: label,
@@ -9189,7 +9199,7 @@ where
 /// opener whose whole attribute text is a single whitespace character.
 /// Delimiters inside raw blocks or comments are shielded by earlier passes
 /// and allocate nothing.
-fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+fn wikidot_span_size_token_total(tokens: &[ExtractedToken], source: &str) -> usize {
     let mut total = 0usize;
     let mut span_pending = 0usize;
     let mut size_pending = 0usize;
@@ -9274,7 +9284,7 @@ fn wikidot_span_size_token_total(tokens: &[ExtractedToken<'_>], source: &str) ->
 /// `[[code]]` body), so it is likewise left uncounted. Delimiters
 /// inside raw blocks or comments are shielded by earlier passes and
 /// allocate nothing.
-fn wikidot_anchor_token_total(tokens: &[ExtractedToken<'_>], source: &str) -> usize {
+fn wikidot_anchor_token_total(tokens: &[ExtractedToken], source: &str) -> usize {
     #[derive(Debug)]
     struct AnchorPair {
         open: usize,
@@ -9422,7 +9432,7 @@ struct WikidotBlockDelimiter<'t> {
 }
 
 fn wikidot_block_delimiter_parts_with_fused<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
     allow_fused_right_link: bool,
@@ -9432,7 +9442,7 @@ fn wikidot_block_delimiter_parts_with_fused<'t>(
     let mut pos = index + 1;
     while let Some(tok) = tokens.get(pos) {
         if matches!(tok.token, Token::Identifier | Token::Underscore) {
-            name.push_str(tok.slice);
+            name.push_str(tok.slice_in(source));
             name_end = Some(tok.span_end());
             pos += 1;
         } else {
@@ -9466,7 +9476,7 @@ fn wikidot_block_delimiter_parts_with_fused<'t>(
 }
 
 fn wikidot_block_delimiter_parts<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<WikidotBlockDelimiter<'t>> {
@@ -9474,7 +9484,7 @@ fn wikidot_block_delimiter_parts<'t>(
 }
 
 fn wikidot_anchor_close_delimiter_parts<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<WikidotBlockDelimiter<'t>> {
@@ -9482,7 +9492,7 @@ fn wikidot_anchor_close_delimiter_parts<'t>(
 }
 
 fn wikidot_block_delimiter<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &'t str,
 ) -> Option<(String, &'t str)> {
@@ -9550,7 +9560,7 @@ where
     if parser.current().token != Token::Email {
         return None;
     }
-    let email = cow!(parser.token_slice(parser.current()));
+    let email = cow!(parser.current_slice());
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
@@ -9562,7 +9572,7 @@ where
     let claim_start = attempt.current().span_start();
     let (label, claimed_raw, residual_closer) = match attempt.current().token {
         Token::Url => {
-            let label = cow!(attempt.token_slice(attempt.current()));
+            let label = cow!(attempt.current_slice());
             attempt.step().ok()?;
             if !matches!(
                 attempt.current().token,
@@ -9570,7 +9580,7 @@ where
             ) {
                 return None;
             }
-            let residual_closer = &attempt.token_slice(attempt.current())[1..];
+            let residual_closer = &attempt.current_slice()[1..];
             attempt.step().ok()?;
             (label, false, residual_closer)
         }
@@ -9586,7 +9596,7 @@ where
             ) {
                 return None;
             }
-            let residual_closer = &raw_attempt.token_slice(raw_attempt.current())[1..];
+            let residual_closer = &raw_attempt.current_slice()[1..];
             raw_attempt.step().ok()?;
             attempt = raw_attempt;
             (label, true, residual_closer)
@@ -9736,7 +9746,10 @@ where
     if last.token == Token::RightBracket {
         Some(Elements::Single(link))
     } else {
-        Some(Elements::Multiple(vec![link, text!(&last.slice[1..])]))
+        Some(Elements::Multiple(vec![
+            link,
+            text!(&parser.token_slice(last)[1..]),
+        ]))
     }
 }
 
@@ -9790,7 +9803,7 @@ where
         .any(|(index, token)| {
             token.token == Token::LeftBlockEnd
                 && token.span_start() > start
-                && end_block_name_at(tokens, index)
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
                     .is_some_and(|name| end_block_scope_blocked(parser, &name))
         });
     if crossed {
@@ -9822,7 +9835,7 @@ where
     if let Some(elements) = try_consume_wikidot_divprefilter_join(parser)? {
         return Ok(Some(elements));
     }
-    if end_block_name_at(parser.remaining(), 0)
+    if end_block_name_at(parser.full_text().inner(), parser.remaining(), 0)
         .is_some_and(|name| end_block_scope_blocked(parser, &name))
     {
         return Ok(None);
@@ -9924,7 +9937,7 @@ where
         .any(|(index, token)| {
             token.token == Token::LeftBlockEnd
                 && token.span_start() > start
-                && end_block_name_at(tokens, index)
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
                     .is_some_and(|name| end_block_scope_blocked(parser, &name))
         });
     if crossed {
@@ -9970,7 +9983,8 @@ pub(crate) fn legacy_anchor_body_closer_is_owned(parser: &Parser<'_, '_>) -> boo
     }
     let start = parser.current().span_start();
     let tokens = parser.remaining();
-    let name = end_block_name_at(tokens, 0).unwrap_or_default();
+    let name =
+        end_block_name_at(parser.full_text().inner(), tokens, 0).unwrap_or_default();
     if legacy_anchor_body_has_literalized_opener(parser, start, &name) {
         return true;
     }
@@ -9986,10 +10000,11 @@ pub(crate) fn legacy_anchor_body_closer_is_owned(parser: &Parser<'_, '_>) -> boo
         .any(|(index, token)| {
             token.span_start() > start
                 && token.token == Token::LeftBlockEnd
-                && end_block_name_at(tokens, index).is_some_and(|later| {
-                    later.eq_ignore_ascii_case("a")
-                        || later.eq_ignore_ascii_case("anchor")
-                })
+                && end_block_name_at(parser.full_text().inner(), tokens, index)
+                    .is_some_and(|later| {
+                        later.eq_ignore_ascii_case("a")
+                            || later.eq_ignore_ascii_case("anchor")
+                    })
         })
 }
 
@@ -10052,7 +10067,11 @@ fn end_block_scope_blocked(parser: &Parser<'_, '_>, name: &str) -> bool {
         || (name == "center" && parser.in_wikidot_center_body())
 }
 
-fn end_block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> Option<String> {
+fn end_block_name_at(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<String> {
     let mut name = String::new();
     for token in &tokens[index + 1..] {
         match token.token {
@@ -10062,7 +10081,7 @@ fn end_block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> Option<Stri
             Token::Whitespace | Token::LineBreak | Token::ParagraphBreak => {
                 return None;
             }
-            _ => name.push_str(token.slice),
+            _ => name.push_str(token.slice_in(source)),
         }
     }
     None
@@ -10706,7 +10725,7 @@ where
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.token_slice(parser.current())[1..];
+                let residual_closer = &parser.current_slice()[1..];
                 parser.step()?;
                 return Ok(WikidotLabel {
                     text: match without_comments {
@@ -10721,7 +10740,7 @@ where
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
-                let residual_closer = &parser.token_slice(parser.current())[2..];
+                let residual_closer = &parser.current_slice()[2..];
                 parser.step()?;
                 return Ok(WikidotLabel {
                     text: match without_comments {
@@ -10800,7 +10819,7 @@ where
                     head_complete = true;
                     break;
                 }
-                Token::RightLink if opener.token_slice(opener.current()) == "]]]" => {
+                Token::RightLink if opener.current_slice() == "]]]" => {
                     let _ = opener.step();
                     head_complete = true;
                     break;
@@ -11038,10 +11057,12 @@ where
             }
             Token::Quote | Token::TableColumnRight | Token::ClearFloatRight
                 if alternate_raw_open
-                    && scan.token_slice(scan.current()).ends_with('>')
+                    && scan.current_slice().ends_with('>')
                     && scan.look_ahead(0).is_some_and(|trailing| {
-                        ((trailing.token == Token::Other && trailing.slice == "@")
-                            || (trailing.token == Token::Raw && trailing.slice == "@@"))
+                        ((trailing.token == Token::Other
+                            && scan.token_slice(trailing) == "@")
+                            || (trailing.token == Token::Raw
+                                && scan.token_slice(trailing) == "@@"))
                             && scan.generated_for(trailing).is_none()
                     }) =>
             {
@@ -11076,7 +11097,7 @@ where
                 {
                     let footnote_head_exact = !in_head
                         || (opener.current().token == Token::RightLink
-                            && opener.token_slice(opener.current()) == "]]]"
+                            && opener.current_slice() == "]]]"
                             && !opener.full_text().inner()
                                 [head_start..opener.current().span_start()]
                                 .ends_with(|ch: char| ch.is_ascii_whitespace()));
@@ -11268,7 +11289,7 @@ where
                 continue;
             }
         }
-        if anchor.advance(scan.current()) {
+        if anchor.advance(scan.current(), scan.full_text().inner()) {
             return true;
         }
 
@@ -11338,7 +11359,7 @@ where
                 continue;
             }
         }
-        if bibcite.advance(scan.current()) {
+        if bibcite.advance(scan.current(), scan.full_text().inner()) {
             return true;
         }
 
@@ -11360,7 +11381,7 @@ where
 }
 
 impl WikidotBibciteOwnerScan {
-    fn advance(&mut self, token: &ExtractedToken<'_>) -> bool {
+    fn advance(&mut self, token: &ExtractedToken, source: &str) -> bool {
         let restart = || {
             if token.token == Token::LeftParentheses {
                 Self::Name
@@ -11373,7 +11394,7 @@ impl WikidotBibciteOwnerScan {
             Self::Search if token.token == Token::LeftParentheses => Self::Name,
             Self::Name
                 if token.token == Token::Identifier
-                    && token.slice.eq_ignore_ascii_case("bibcite") =>
+                    && token.slice_in(source).eq_ignore_ascii_case("bibcite") =>
             {
                 Self::Separator
             }
@@ -11386,7 +11407,7 @@ impl WikidotBibciteOwnerScan {
                 return true;
             }
             Self::Label { nonempty }
-                if token.slice.chars().all(|character| {
+                if token.slice_in(source).chars().all(|character| {
                     character.is_ascii_alphanumeric() || character == '_'
                 }) =>
             {
@@ -11401,7 +11422,7 @@ impl WikidotBibciteOwnerScan {
 }
 
 impl WikidotNamedAnchorOwnerScan {
-    fn advance(&mut self, token: &ExtractedToken<'_>) -> bool {
+    fn advance(&mut self, token: &ExtractedToken, source: &str) -> bool {
         let restart = || {
             if token.token == Token::LeftBlockAnchor {
                 Self::Separator
@@ -11438,7 +11459,7 @@ impl WikidotNamedAnchorOwnerScan {
                 Self::Name {
                     nonempty: nonempty || !token.is_empty(),
                     valid: valid
-                        && token.slice.chars().all(|character| {
+                        && token.slice_in(source).chars().all(|character| {
                             character.is_ascii_alphanumeric()
                                 || matches!(character, '-' | '_')
                         }),
@@ -11474,7 +11495,7 @@ where
             | Token::InputEnd => return Ok(false),
 
             Token::Url | Token::UrlStar
-                if contains_wikidot_code_token(probe.token_slice(probe.current())) =>
+                if contains_wikidot_code_token(probe.current_slice()) =>
             {
                 return Ok(true);
             }
@@ -11542,7 +11563,7 @@ where
                 probe.step()?;
             }
 
-            _ if probe.token_slice(probe.current()).starts_with('`')
+            _ if probe.current_slice().starts_with('`')
                 && backtick_starts_rawold(&probe) =>
             {
                 return Ok(true);
@@ -14684,12 +14705,8 @@ mod targeted_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]
@@ -14915,12 +14932,12 @@ mod targeted_tests {
         }
         let anchor_tok = token(Token::LeftBlockAnchor, "[[#", 0..3);
         let mut state = WikidotNamedAnchorOwnerScan::Separator;
-        assert!(!state.advance(&anchor_tok));
+        assert!(!state.advance(&anchor_tok, "[[#abc"));
         assert!(matches!(state, WikidotNamedAnchorOwnerScan::Separator));
         let mut state = WikidotNamedAnchorOwnerScan::Search;
-        assert!(!state.advance(&anchor_tok));
+        assert!(!state.advance(&anchor_tok, "[[#abc"));
         let name_tok = token(Token::Identifier, "abc", 3..6);
-        assert!(!state.advance(&name_tok));
+        assert!(!state.advance(&name_tok, "[[#abc"));
     }
 
     #[test]
@@ -15039,12 +15056,8 @@ mod targeted_batch4_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]
@@ -15209,12 +15222,8 @@ mod targeted_batch5_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

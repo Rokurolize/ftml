@@ -246,7 +246,7 @@ where
     }
     let name_token = probe.current();
     if name_token.token != Token::Identifier
-        || !name_token.slice.eq_ignore_ascii_case("iftags")
+        || !probe.token_slice(name_token).eq_ignore_ascii_case("iftags")
     {
         return None;
     }
@@ -744,8 +744,7 @@ mod targeted_comment_batch4_tests {
             .iter()
             .find(|token| token.token == Token::LeftBlockEnd)
             .expect("left block end")
-            .span
-            .start;
+            .span_start();
         parser.set_wikidot_iftags_body_end(Some(designated));
         let result = RULE_COMMENT.try_consume(&mut parser);
         assert!(result.is_ok(), "{result:?}");
@@ -779,8 +778,7 @@ mod targeted_comment_batch4_tests {
             .iter()
             .find(|token| token.token == Token::LeftBlockEnd)
             .expect("closer")
-            .span
-            .start;
+            .span_start();
         assert!(parser.has_pending_iftags_end_swallow(closer));
 
         let mut source = "  [!-- c --] \n|| a ||".to_owned();
@@ -805,8 +803,8 @@ mod targeted_comment_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -898,7 +896,7 @@ mod targeted_comment_batch4_more_tests {
             {
                 let mut wrong_closer = base.tokens()[head_start..=closer_right].to_vec();
                 let rel = close_block - head_start;
-                let span = wrong_closer[rel].span.clone();
+                let span = wrong_closer[rel].span();
                 wrong_closer[rel] = tok(Token::Other, "x", span);
                 wrong_closer
             },

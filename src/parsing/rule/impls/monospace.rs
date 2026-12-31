@@ -49,7 +49,7 @@ fn try_consume_fn<'r, 't>(
     assert_step(parser, Token::LeftMonospace)?;
 
     let mut leading_padding = false;
-    if is_wikidot_edge_padding(parser.current()) {
+    if is_wikidot_edge_padding(parser.full_text().inner(), parser.current()) {
         let is_padding_only = parser.next_two_tokens().1 == Some(Token::RightMonospace);
         let keep_for_dash = parser.settings().layout.legacy()
             && !is_padding_only
@@ -184,9 +184,7 @@ fn try_consume_fn<'r, 't>(
         }
         assert_step(parser, Token::RightMonospace)?;
         false
-    } else if parser.current().token == Token::Other
-        && parser.token_slice(parser.current()) == "}"
-    {
+    } else if parser.current().token == Token::Other && parser.current_slice() == "}" {
         elements.push(text!("}"));
         parser.step()?;
         false
@@ -216,7 +214,7 @@ fn try_consume_fn<'r, 't>(
 
     if terminator.token == Token::RightMonospace
         && parser.current().token == Token::Other
-        && parser.token_slice(parser.current()) == "}"
+        && parser.current_slice() == "}"
     {
         elements.push(text!("}"));
         parser.step()?;
@@ -301,7 +299,9 @@ fn try_consume_fn<'r, 't>(
                 | Token::InputEnd
         )
         && !(parser.current().token == Token::LeftMonospace
-            && parser.look_ahead(0).is_some_and(is_wikidot_edge_padding));
+            && parser.look_ahead(0).is_some_and(|token| {
+                is_wikidot_edge_padding(parser.full_text().inner(), token)
+            }));
     if trailing_separator {
         output.push(text!(" "));
     }
@@ -435,10 +435,13 @@ fn is_wikidot_discarded_c0(byte: u8) -> bool {
     )
 }
 
-fn is_wikidot_edge_padding(token: &ExtractedToken<'_>) -> bool {
+fn is_wikidot_edge_padding(source: &str, token: &ExtractedToken) -> bool {
     token.token == Token::Whitespace
         && !token.is_empty()
-        && token.slice.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        && token
+            .slice_in(source)
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
 #[cfg(all(test, feature = "html"))]
@@ -644,25 +647,13 @@ mod tests {
 
     #[test]
     fn edge_padding_accepts_spaces_and_tabs_only() {
-        let spaces = ExtractedToken {
-            token: Token::Whitespace,
-            slice: "   ",
-            span: 0..3,
-        };
-        let tab = ExtractedToken {
-            token: Token::Whitespace,
-            slice: "\t",
-            span: 0..1,
-        };
-        let other = ExtractedToken {
-            token: Token::Identifier,
-            slice: " ",
-            span: 0..1,
-        };
+        let spaces = ExtractedToken::new(Token::Whitespace, "   ", 0..3);
+        let tab = ExtractedToken::new(Token::Whitespace, "\t", 0..1);
+        let other = ExtractedToken::new(Token::Identifier, " ", 0..1);
 
-        assert!(is_wikidot_edge_padding(&spaces));
-        assert!(is_wikidot_edge_padding(&tab));
-        assert!(!is_wikidot_edge_padding(&other));
+        assert!(is_wikidot_edge_padding("   ", &spaces));
+        assert!(is_wikidot_edge_padding("\t", &tab));
+        assert!(!is_wikidot_edge_padding("x", &other));
     }
 
     /// Refcorr39 (`tt-edges`): trailing discarded C0 bytes (`\x0b`) do not block trailing space ejection.
@@ -758,26 +749,10 @@ mod targeted_batch4_tests {
         let source = "{{[[/footnote]]}}";
         let tokenization = crate::tokenize(source);
         let custom = tokenization.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LeftMonospace,
-                slice: "{{",
-                span: 0..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "[[/footnote]]",
-                span: 2..15,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightMonospace,
-                slice: "}}",
-                span: 15..17,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 17..17,
-            },
+            crate::parsing::ExtractedToken::new(Token::LeftMonospace, "{{", 0..2),
+            crate::parsing::ExtractedToken::new(Token::Other, "[[/footnote]]", 2..15),
+            crate::parsing::ExtractedToken::new(Token::RightMonospace, "}}", 15..17),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 17..17),
         ]);
         let mut parser = Parser::new(&custom, &page_info, &settings);
         parser.set_footnote_flag(true);

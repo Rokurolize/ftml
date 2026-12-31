@@ -59,9 +59,7 @@ pub(super) fn try_consume_wikidot_star_anchor<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::NumberedItem
-        || parser.token_slice(parser.current()) != "#"
-    {
+    if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -74,9 +72,7 @@ pub(super) fn try_consume_wikidot_bracket_anchor<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::NumberedItem
-        || parser.token_slice(parser.current()) != "#"
-    {
+    if parser.current().token != Token::NumberedItem || parser.current_slice() != "#" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -290,7 +286,7 @@ where
         match parser.current().token {
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
                 let end = parser.current().span_start();
-                let residual_brackets = parser.token_slice(parser.current()).len() - 1;
+                let residual_brackets = parser.current_slice().len() - 1;
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
@@ -541,12 +537,8 @@ mod targeted_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

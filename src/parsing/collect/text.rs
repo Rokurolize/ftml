@@ -73,7 +73,7 @@ pub fn collect_text_keep<'p, 'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(&'t str, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(&'t str, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -131,7 +131,7 @@ pub fn collect_text_resolved<'p, 'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -189,7 +189,7 @@ pub fn collect_text_resolved_fused<'p, 'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     allow_fused_name_close: bool,
-) -> Result<(Cow<'t, str>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(Cow<'t, str>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -216,7 +216,7 @@ where
 #[derive(Debug)]
 pub struct ResolvedText<'r, 't> {
     pub text: Cow<'t, str>,
-    pub last: &'r ExtractedToken<'t>,
+    pub last: &'r ExtractedToken,
     pub had_segment: bool,
 }
 
@@ -523,8 +523,8 @@ where
 fn try_resolve_fused_straddle_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
     closes: &[ParseCondition],
-    straddle: &'r ExtractedToken<'t>,
-) -> Option<&'r ExtractedToken<'t>>
+    straddle: &'r ExtractedToken,
+) -> Option<&'r ExtractedToken>
 where
     'r: 't,
 {
@@ -568,9 +568,9 @@ where
 
 fn select_fused_close_token<'r, 't>(
     expected: Token,
-    straddle: &'r ExtractedToken<'t>,
-    last: &'r ExtractedToken<'t>,
-) -> &'r ExtractedToken<'t> {
+    straddle: &'r ExtractedToken,
+    last: &'r ExtractedToken,
+) -> &'r ExtractedToken {
     if expected == straddle.token {
         straddle
     } else {
@@ -623,7 +623,7 @@ mod tests {
         .expect("text should collect until the right block token");
 
         assert_eq!(slice, "alpha");
-        assert_eq!(parser.token_slice(parser.current()), "tail");
+        assert_eq!(parser.current_slice(), "tail");
 
         let tokenization = crate::tokenize("]]tail");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -642,7 +642,7 @@ mod tests {
 
         assert_eq!(slice, "");
         assert_eq!(last.token, Token::RightBlock);
-        assert_eq!(parser.token_slice(parser.current()), "tail");
+        assert_eq!(parser.current_slice(), "tail");
 
         let tokenization = crate::tokenize("alpha");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -791,7 +791,7 @@ mod targeted_tests {
         .expect("comment should be elided and block close consumed");
         assert_eq!(text, "alphatail");
         assert_eq!(last.token, Token::RightBlock);
-        assert_eq!(parser.token_slice(parser.current()), "rest");
+        assert_eq!(parser.current_slice(), "rest");
     }
 
     #[test]
@@ -915,16 +915,8 @@ mod targeted_tests {
         let tok_rb = crate::tokenize("]]");
         let base_rb = tok_rb.tokens();
         let synthetic_rb = tok_rb.with_tokens(vec![
-            ExtractedToken {
-                token: Token::RightBracket,
-                slice: "]",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::RightBracket,
-                slice: "]",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::RightBracket, "]", 0..1),
+            ExtractedToken::new(Token::RightBracket, "]", 1..2),
             base_rb.last().expect("input end").clone(),
         ]);
         let mut p_rb = Parser::new(&synthetic_rb, &page_info, &settings);

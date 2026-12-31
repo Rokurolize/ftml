@@ -1969,36 +1969,12 @@ mod coverage_tests {
     fn spaced_paragraph_returns_none_on_zero_width_consume_b50() {
         let base = crate::tokenize("  x");
         let tokens = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: " ",
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: "",
-                span: 2..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 3..3,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Whitespace, " ", 0..1),
+            ExtractedToken::new(Token::LineBreak, " ", 1..2),
+            ExtractedToken::new(Token::Whitespace, "", 2..2),
+            ExtractedToken::new(Token::Identifier, "x", 2..3),
+            ExtractedToken::new(Token::InputEnd, "", 3..3),
         ]);
         let info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

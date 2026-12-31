@@ -28,7 +28,7 @@ const LINE_BREAK_RULES: &[Rule] = &[
 ];
 
 #[inline]
-pub fn get_rules_for_token(current: &ExtractedToken) -> &'static [Rule] {
+pub fn get_rules_for_token(source: &str, current: &ExtractedToken) -> &'static [Rule] {
     match current.token {
         Token::LeftBracket => &[RULE_LINK_SINGLE, RULE_TEXT],
         Token::LeftBracketAnchor => &[RULE_LINK_ANCHOR],
@@ -89,7 +89,9 @@ pub fn get_rules_for_token(current: &ExtractedToken) -> &'static [Rule] {
         Token::TableColumnCenter => &[RULE_TABLE],
         Token::TableColumnTitle => &[RULE_TABLE],
 
-        Token::Identifier if identifier_may_start_wikidot_url(current.slice) => {
+        Token::Identifier
+            if identifier_may_start_wikidot_url(current.slice_in(source)) =>
+        {
             &[RULE_WIKIDOT_SCHEME_URL, RULE_TEXT]
         }
         Token::Identifier => &[RULE_TEXT],
@@ -110,8 +112,10 @@ pub fn get_rules_for_token(current: &ExtractedToken) -> &'static [Rule] {
 
         Token::LeftComment => &[RULE_COMMENT],
 
-        Token::Other if current.slice == "`" => &[RULE_RAWOLD, RULE_ITALICS, RULE_TEXT],
-        Token::Other if current.slice == "&" => &[RULE_ENTITY, RULE_TEXT],
+        Token::Other if current.slice_in(source) == "`" => {
+            &[RULE_RAWOLD, RULE_ITALICS, RULE_TEXT]
+        }
+        Token::Other if current.slice_in(source) == "&" => &[RULE_ENTITY, RULE_TEXT],
         Token::RuntimeText => &[RULE_TEXT],
         Token::Other => &[RULE_ITALICS, RULE_TEXT],
     }
@@ -122,13 +126,9 @@ mod tests {
     use super::*;
 
     fn rule_names_for_token(token: Token) -> Vec<&'static str> {
-        let extracted = ExtractedToken {
-            token,
-            slice: "",
-            span: 0..0,
-        };
+        let extracted = ExtractedToken::new(token, "", 0..0);
 
-        get_rules_for_token(&extracted)
+        get_rules_for_token("", &extracted)
             .iter()
             .map(|rule| rule.name())
             .collect()
@@ -223,13 +223,9 @@ mod tests {
             assert_eq!(rule_names_for_token(token), expected, "{token:?}");
         }
 
-        let backtick = ExtractedToken {
-            token: Token::Other,
-            slice: "`",
-            span: 0..1,
-        };
+        let backtick = ExtractedToken::new(Token::Other, "`", 0..1);
         assert_eq!(
-            get_rules_for_token(&backtick)
+            get_rules_for_token("`", &backtick)
                 .iter()
                 .map(|rule| rule.name())
                 .collect::<Vec<_>>(),

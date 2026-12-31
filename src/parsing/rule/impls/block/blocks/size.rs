@@ -607,9 +607,7 @@ fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
         probe.step().ok()?;
         steps += 1;
     }
-    if probe.current().token == Token::LineBreak
-        && probe.token_slice(probe.current()) != "\\"
-    {
+    if probe.current().token == Token::LineBreak && probe.current_slice() != "\\" {
         probe.step().ok()?;
         steps += 1;
     }

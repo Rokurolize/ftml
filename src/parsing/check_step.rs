@@ -23,7 +23,7 @@ use super::{ExtractedToken, ParseError, ParseErrorKind, Parser, Token};
 pub fn assert_step<'r, 't>(
     parser: &mut Parser<'r, 't>,
     token: Token,
-) -> Result<&'r ExtractedToken<'t>, ParseError> {
+) -> Result<&'r ExtractedToken, ParseError> {
     let current = parser.current();
     assert_eq!(current.token, token, "Opening token isn't {}", token.name());
     parser.step()?;
@@ -34,7 +34,7 @@ pub fn check_step<'r, 't>(
     parser: &mut Parser<'r, 't>,
     token: Token,
     kind: ParseErrorKind,
-) -> Result<&'r ExtractedToken<'t>, ParseError> {
+) -> Result<&'r ExtractedToken, ParseError> {
     let current = parser.current();
     if current.token != token {
         error!("check_step failed: {}", kind.name());

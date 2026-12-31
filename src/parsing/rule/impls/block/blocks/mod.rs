@@ -296,7 +296,11 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
         } else {
             match current.token {
                 crate::parsing::token::Token::RightBlock => false,
-                crate::parsing::token::Token::RightLink if current.slice == "]]]" => true,
+                crate::parsing::token::Token::RightLink
+                    if parser.token_slice(current) == "]]]" =>
+                {
+                    true
+                }
                 crate::parsing::token::Token::RuntimeText
                 | crate::parsing::token::Token::GeneratedPageLink
                 | crate::parsing::token::Token::GeneratedTagLinks => {
@@ -1259,12 +1263,9 @@ mod targeted_block_helpers_extra_tests {
         assert!(!clear_wikidot_space_only_fused_open(&mut parser, 0, "a").unwrap());
 
         let source = "xxx   ]]]]";
-        let tokenization =
-            crate::tokenize(source).with_tokens(vec![crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 0..0,
-            }]);
+        let tokenization = crate::tokenize(source).with_tokens(vec![
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 0..0),
+        ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.note_fused_name_residual(9);
         assert!(clear_wikidot_space_only_fused_open(&mut parser, 0, "a").unwrap());
@@ -1523,16 +1524,8 @@ mod targeted_batch4_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "[!--";
         let tokenization = crate::tokenize(source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LeftComment,
-                slice: "[!--",
-                span: 0..4,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 4..4,
-            },
+            crate::parsing::ExtractedToken::new(Token::LeftComment, "[!--", 0..4),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 4..4),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(scan_single_block_head(&mut parser, |_, _| true).is_err());

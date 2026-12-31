@@ -218,21 +218,9 @@ mod targeted_equation_ref_tests {
         }
         let shape = crate::tokenize("x]]");
         let tokenization = shape.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LeftLink,
-                slice: "[[[",
-                span: 1..4,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 4..6,
-            },
+            crate::parsing::ExtractedToken::new(Token::Other, "x", 0..1),
+            crate::parsing::ExtractedToken::new(Token::LeftLink, "[[[", 1..4),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 4..6),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(wikidot_freelink_head_value(&mut parser).is_none());

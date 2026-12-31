@@ -180,7 +180,8 @@ fn is_break_token(token: Token) -> bool {
 }
 
 fn block_head_is(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     index: usize,
     name: &str,
     closing: bool,
@@ -192,14 +193,15 @@ fn block_head_is(
     };
     tokens.get(index).is_some_and(|token| token.token == open)
         && tokens.get(index + 1).is_some_and(|token| {
-            token.token == Token::Identifier && token.slice.eq_ignore_ascii_case(name)
+            token.token == Token::Identifier
+                && token.slice_in(source).eq_ignore_ascii_case(name)
         })
         && tokens
             .get(index + 2)
             .is_some_and(|token| token.token == Token::RightBlock)
 }
 
-fn skip_breaks(tokens: &[ExtractedToken<'_>], mut index: usize) -> usize {
+fn skip_breaks(tokens: &[ExtractedToken], mut index: usize) -> usize {
     while tokens
         .get(index)
         .is_some_and(|token| is_break_token(token.token))
@@ -230,7 +232,7 @@ fn skip_breaks(tokens: &[ExtractedToken<'_>], mut index: usize) -> usize {
 /// prefix there (and before post-break content) is transparent too: live
 /// keeps the tail break before `</blockquote>` exactly as at page root
 /// (saved-page probes `muse-probe-bqftail-bq-*`).
-fn quote_row_prefix_end(rest: &[ExtractedToken<'_>], mut index: usize) -> Option<usize> {
+fn quote_row_prefix_end(rest: &[ExtractedToken], mut index: usize) -> Option<usize> {
     let mut saw_quote = false;
     loop {
         match rest.get(index) {
@@ -248,15 +250,16 @@ fn quote_row_prefix_end(rest: &[ExtractedToken<'_>], mut index: usize) -> Option
 }
 
 fn classify_tail_gap(
-    current: &ExtractedToken<'_>,
-    rest: &[ExtractedToken<'_>],
+    source: &str,
+    current: &ExtractedToken,
+    rest: &[ExtractedToken],
     close_names: &[&str],
 ) -> Option<SpanListCloseTail> {
     let mut break_seen = false;
     let mut blank_seen = false;
     let mut cursor = 0usize;
     loop {
-        let token: &ExtractedToken<'_> = if cursor == 0 {
+        let token: &ExtractedToken = if cursor == 0 {
             current
         } else {
             rest.get(cursor - 1)?
@@ -270,11 +273,11 @@ fn classify_tail_gap(
                 }
                 if close_names
                     .iter()
-                    .any(|name| block_head_is(rest, cursor - 1, name, true))
+                    .any(|name| block_head_is(source, rest, cursor - 1, name, true))
                     || quote_row_prefix_end(rest, cursor - 1).is_some_and(|after| {
                         close_names
                             .iter()
-                            .any(|name| block_head_is(rest, after, name, true))
+                            .any(|name| block_head_is(source, rest, after, name, true))
                     })
                 {
                     return Some(SpanListCloseTail::Break);
@@ -294,10 +297,10 @@ fn classify_tail_gap(
                     if cursor == 1 {
                         rest.first().is_some_and(|t| {
                             t.token == Token::Identifier
-                                && t.slice.eq_ignore_ascii_case(name)
+                                && t.slice_in(source).eq_ignore_ascii_case(name)
                         }) && rest.get(1).is_some_and(|t| t.token == Token::RightBlock)
                     } else {
-                        block_head_is(rest, cursor - 2, name, true)
+                        block_head_is(source, rest, cursor - 2, name, true)
                     }
                 };
                 if close_names.iter().any(|name| is_close_head(name)) {
@@ -306,7 +309,7 @@ fn classify_tail_gap(
                 return None;
             }
             Token::RuntimeText | Token::Identifier | Token::Raw
-                if !token.slice.trim().is_empty() =>
+                if !token.slice_in(source).trim().is_empty() =>
             {
                 if blank_seen {
                     return None;
@@ -337,14 +340,14 @@ fn classify_tail_gap(
                 let is_list_head = if cursor == 1 {
                     rest.first().is_some_and(|token| {
                         token.token == Token::Identifier
-                            && (token.slice.eq_ignore_ascii_case("ul")
-                                || token.slice.eq_ignore_ascii_case("ol"))
+                            && (token.slice_in(source).eq_ignore_ascii_case("ul")
+                                || token.slice_in(source).eq_ignore_ascii_case("ol"))
                     }) && rest
                         .get(1)
                         .is_some_and(|token| token.token == Token::RightBlock)
                 } else {
-                    block_head_is(rest, cursor - 2, "ul", false)
-                        || block_head_is(rest, cursor - 2, "ol", false)
+                    block_head_is(source, rest, cursor - 2, "ul", false)
+                        || block_head_is(source, rest, cursor - 2, "ol", false)
                 };
                 if is_list_head {
                     if blank_seen {
@@ -379,11 +382,11 @@ fn stamp_tail_marker<'t>(
 /// On the fr73 base `classify_tail_gap` reports list-after-blank as Blank;
 /// this still detects blank gaps with non-list followers (scope close, EOF,
 /// prose), where the sptail keep marks apply.
-fn gap_has_blank(current: &ExtractedToken<'_>, rest: &[ExtractedToken<'_>]) -> bool {
+fn gap_has_blank(current: &ExtractedToken, rest: &[ExtractedToken]) -> bool {
     let mut breaks = 0u8;
     let mut cursor = 0usize;
     loop {
-        let token: &ExtractedToken<'_> = if cursor == 0 {
+        let token: &ExtractedToken = if cursor == 0 {
             current
         } else {
             match rest.get(cursor - 1) {
@@ -456,9 +459,9 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
         return None;
     }
     let tokens = parser.remaining();
-    let list_name = if block_head_is(tokens, 0, "ul", false) {
+    let list_name = if block_head_is(parser.full_text().inner(), tokens, 0, "ul", false) {
         "ul"
-    } else if block_head_is(tokens, 0, "ol", false) {
+    } else if block_head_is(parser.full_text().inner(), tokens, 0, "ol", false) {
         "ol"
     } else {
         return None;
@@ -469,12 +472,12 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     let mut index = skip_breaks(tokens, 3);
     let mut items = 0;
     loop {
-        if !block_head_is(tokens, index, "li", false) {
+        if !block_head_is(parser.full_text().inner(), tokens, index, "li", false) {
             break;
         }
         items += 1;
         index += 3;
-        while !block_head_is(tokens, index, "li", true) {
+        while !block_head_is(parser.full_text().inner(), tokens, index, "li", true) {
             let token = tokens.get(index)?;
             if !is_break_token(token.token) {
                 return None;
@@ -487,7 +490,7 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     if items == 0 {
         return None;
     }
-    if !block_head_is(tokens, index, list_name, true) {
+    if !block_head_is(parser.full_text().inner(), tokens, index, list_name, true) {
         return None;
     }
     let close_right = index + 2;
@@ -901,7 +904,12 @@ pub(super) fn mark_span_list_close_tail<'r, 't>(
     }
     let current = parser.current();
     let rest = parser.remaining();
-    let marker = match classify_tail_gap(current, rest, &["span", "size"]) {
+    let marker = match classify_tail_gap(
+        parser.full_text().inner(),
+        current,
+        rest,
+        &["span", "size"],
+    ) {
         Some(gap) => {
             // The fold gap (pair closer immediately followed by the enclosing
             // scope close) is the pw90 frozen shape: live closes the scope right
@@ -979,7 +987,8 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     let current = parser.current();
     let rest = parser.remaining();
     if !in_anchor_body && !label_straddles {
-        if let Some(gap) = classify_tail_gap(current, rest, &[])
+        if let Some(gap) =
+            classify_tail_gap(parser.full_text().inner(), current, rest, &[])
             && matches!(
                 gap,
                 SpanListCloseTail::Bare
@@ -1001,11 +1010,11 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     let marker = if current.token == Token::LineBreak {
         crate::tree::WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER
     } else if matches!(current.token, Token::RuntimeText | Token::Identifier)
-        && !current.slice.trim().is_empty()
+        && !parser.token_slice(current).trim().is_empty()
         || current.token == Token::Whitespace
             && rest.first().is_some_and(|next| {
                 matches!(next.token, Token::RuntimeText | Token::Identifier)
-                    && !next.slice.trim().is_empty()
+                    && !parser.token_slice(next).trim().is_empty()
             })
     {
         crate::tree::WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER
@@ -1062,7 +1071,8 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             if crossing {
                 let current = parser.current();
                 let rest = parser.remaining();
-                if let Some(gap) = classify_tail_gap(current, rest, &[])
+                if let Some(gap) =
+                    classify_tail_gap(parser.full_text().inner(), current, rest, &[])
                     && matches!(gap, SpanListCloseTail::Bare | SpanListCloseTail::Lead)
                     && let Some(container) =
                         find_stop_at_list_container_mut(&mut elements)
@@ -1102,7 +1112,12 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         let current = parser.current();
         let rest = parser.remaining();
         let (tail_marker, blank_companion) = if post_has_content {
-            match classify_tail_gap(current, rest, &["span", "size", "a"]) {
+            match classify_tail_gap(
+                parser.full_text().inner(),
+                current,
+                rest,
+                &["span", "size", "a"],
+            ) {
                 // Blank gap with post-list content: fr73 stamps no stopped
                 // tail (blank tails only stamp the span family), but the
                 // blank companion still records the gap for the sptail
@@ -1125,15 +1140,19 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             }
         } else {
             (
-                classify_tail_gap(current, rest, &["span", "size", "a"]).and_then(
-                    |tail| {
-                        if matches!(tail, SpanListCloseTail::Blank) {
-                            None
-                        } else {
-                            Some(understrike_tail_marker(tail))
-                        }
-                    },
-                ),
+                classify_tail_gap(
+                    parser.full_text().inner(),
+                    current,
+                    rest,
+                    &["span", "size", "a"],
+                )
+                .and_then(|tail| {
+                    if matches!(tail, SpanListCloseTail::Blank) {
+                        None
+                    } else {
+                        Some(understrike_tail_marker(tail))
+                    }
+                }),
                 None,
             )
         };
@@ -1208,7 +1227,12 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     // `b__[[/span]]` on one line): live closes the enclosing scope right
     // after the post-list segment.
     let (tail_marker, blank_companion) = if post_has_content {
-        match classify_tail_gap(current, rest, &["span", "size", "a"]) {
+        match classify_tail_gap(
+            parser.full_text().inner(),
+            current,
+            rest,
+            &["span", "size", "a"],
+        ) {
             // Blank gap with post-list content: fr73 stamps no stopped
             // tail (blank tails only stamp the span family), but the
             // blank companion still records the gap for the sptail
@@ -1231,7 +1255,13 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         }
     } else {
         (
-            classify_tail_gap(current, rest, &["span", "size", "a"]).and_then(|tail| {
+            classify_tail_gap(
+                parser.full_text().inner(),
+                current,
+                rest,
+                &["span", "size", "a"],
+            )
+            .and_then(|tail| {
                 if matches!(tail, SpanListCloseTail::Blank) {
                     None
                 } else {
@@ -1484,12 +1514,8 @@ mod targeted_bold_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -1508,6 +1534,7 @@ mod targeted_bold_tests {
         let left = tok(Token::LeftBlock, "[[", 0..2);
         assert!(
             classify_tail_gap(
+                "[[ul]]",
                 &left,
                 &[
                     tok(Token::Identifier, "ul", 2..4),
@@ -1520,6 +1547,7 @@ mod targeted_bold_tests {
         let space = tok(Token::Whitespace, " ", 0..1);
         assert!(
             classify_tail_gap(
+                "  [[ul]]",
                 &space,
                 &[
                     tok(Token::Whitespace, " ", 1..2),
@@ -1676,12 +1704,8 @@ mod targeted_batch4_tests {
         }
     }
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn explicit_list() -> Element<'static> {

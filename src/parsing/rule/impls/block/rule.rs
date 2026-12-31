@@ -1700,10 +1700,8 @@ mod targeted_block_rule_residual_tests {
         base.with_tokens(
             specs
                 .iter()
-                .map(|(token, slice, span)| ExtractedToken {
-                    token: *token,
-                    slice,
-                    span: span.clone(),
+                .map(|(token, slice, span)| {
+                    ExtractedToken::new(*token, slice, span.clone())
                 })
                 .collect(),
         )

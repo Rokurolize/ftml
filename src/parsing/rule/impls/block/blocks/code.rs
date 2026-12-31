@@ -748,11 +748,8 @@ mod targeted_code_extra_tests {
     fn code_rejects_whitespace_after_double_bracket_in_legacy() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let tokenization = crate::tokenize("[[ x").with_tokens(vec![ExtractedToken {
-            token: Token::Other,
-            slice: "x",
-            span: 3..4,
-        }]);
+        let tokenization = crate::tokenize("[[ x")
+            .with_tokens(vec![ExtractedToken::new(Token::Other, "x", 3..4)]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(parse_fn(&mut parser, "code", 0, false, false, false).is_err());
     }

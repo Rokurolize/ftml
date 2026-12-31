@@ -53,7 +53,7 @@ pub fn collect_consume_keep<'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut all_elements = Vec::new();
 
     let mut comment_line_break_pending = false;
@@ -91,7 +91,7 @@ pub fn collect_consume_keep<'r, 't>(
             && parser.current().token == Token::LeftComment
             && parser.start_of_line();
         let success = if in_triple_run_preamble {
-            let slice = parser.token_slice(parser.current());
+            let slice = parser.current_slice();
             parser.step()?;
             if let Some(Element::Text(last)) = all_elements.last_mut() {
                 let mut merged = last.to_string();
@@ -192,7 +192,7 @@ pub fn collect_consume_keep_split<'r, 't>(
     't,
     (
         Vec<Element<'t>>,
-        &'r ExtractedToken<'t>,
+        &'r ExtractedToken,
         Option<CollectSplitEscape<'t>>,
     ),
 > {
@@ -210,7 +210,7 @@ pub(crate) fn collect_consume_before_keep_split<'r, 't>(
     't,
     (
         Vec<Element<'t>>,
-        &'r ExtractedToken<'t>,
+        &'r ExtractedToken,
         Option<CollectSplitEscape<'t>>,
     ),
 > {
@@ -231,7 +231,7 @@ fn collect_consume_keep_split_with_terminator<'r, 't>(
     't,
     (
         Vec<Element<'t>>,
-        &'r ExtractedToken<'t>,
+        &'r ExtractedToken,
         Option<CollectSplitEscape<'t>>,
     ),
 > {
@@ -397,7 +397,7 @@ pub fn collect_consume_before<'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut all_elements = Vec::new();
 
     let collection = collect_before(parser, rule, closes, invalids, kind, |parser| {

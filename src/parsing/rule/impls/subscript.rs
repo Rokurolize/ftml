@@ -58,7 +58,7 @@ fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
         }
         if tok.token == Token::Other
             && tok.len() >= 3
-            && tok.slice.bytes().all(|byte| byte == b',')
+            && parser.token_slice(tok).bytes().all(|byte| byte == b',')
         {
             result = true;
             break;
@@ -245,12 +245,8 @@ mod targeted_batch4_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

@@ -417,7 +417,7 @@ fn try_consume_fn<'r, 't>(
                 return success_elements(text!("@@"));
             }
 
-            (Token::Raw, Token::Other) if next_2.slice == "@" => {
+            (Token::Raw, Token::Other) if parser.token_slice(next_2) == "@" => {
                 trace!("Found single-raw (\"@@@@@\"), returning");
                 parser.step_n(3)?;
                 return success_elements(text!("@"));
@@ -442,7 +442,7 @@ fn try_consume_fn<'r, 't>(
             (_, Token::Raw) => {
                 trace!("Found single-element raw, returning");
                 parser.step_n(3)?;
-                return finish_double_at_raw(parser, raw!(next_1.slice));
+                return finish_double_at_raw(parser, raw!(parser.token_slice(next_1)));
             }
 
             _ => {}
@@ -464,9 +464,9 @@ fn try_consume_fn<'r, 't>(
             && generated.is_empty()
             && !crossed_break
             && parser.current_generated().is_none()
-            && let Some(relative_close) = parser.token_slice(parser.current()).find("@@")
+            && let Some(relative_close) = parser.current_slice().find("@@")
         {
-            let url_slice = parser.token_slice(parser.current());
+            let url_slice = parser.current_slice();
             let prefix = parser.full_text().slice_partial(start, parser.current());
             let body = format!("{prefix}{}", &url_slice[..relative_close]);
             let mut tail = &url_slice[relative_close + 2..];
@@ -488,7 +488,7 @@ fn try_consume_fn<'r, 't>(
         let trailing = parser
             .look_ahead(0)
             .filter(|trailing| parser.generated_for(trailing).is_none())
-            .map(|trailing| (trailing.token, trailing.slice));
+            .map(|trailing| (trailing.token, parser.token_slice(trailing)));
         if ending_token == Token::RightRaw
             && matches!(
                 token,
@@ -497,7 +497,7 @@ fn try_consume_fn<'r, 't>(
             && matches!(trailing, Some((Token::Other, "@") | (Token::Raw, "@@")))
         {
             let quote = parser.current();
-            let Some(quote_head) = quote.slice.strip_suffix('>') else {
+            let Some(quote_head) = parser.token_slice(quote).strip_suffix('>') else {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             };
             let content_range = start.span_start()..quote.span_end() - 1;
@@ -613,7 +613,7 @@ where
     let mut candidate = parser.clone();
     let mut run_end = None;
 
-    while !candidate.token_slice(candidate.current()).is_empty()
+    while !candidate.current_slice().is_empty()
         && candidate
             .token_slice(candidate.current())
             .bytes()
@@ -1585,12 +1585,8 @@ mod targeted_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

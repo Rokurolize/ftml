@@ -1721,9 +1721,7 @@ where
                 elements.push(Element::LineBreak);
                 elements.push(Element::LineBreak);
             }
-            _ => elements.push(Element::Text(Cow::Borrowed(
-                fallback.token_slice(fallback.current()),
-            ))),
+            _ => elements.push(Element::Text(Cow::Borrowed(fallback.current_slice()))),
         }
         fallback.step().expect("non-InputEnd token");
         if fallback.current().span_start() <= before {
@@ -1902,9 +1900,7 @@ where
                 elements.push(Element::LineBreak);
                 elements.push(Element::LineBreak);
             }
-            _ => elements.push(Element::Text(Cow::Borrowed(
-                parser.token_slice(parser.current()),
-            ))),
+            _ => elements.push(Element::Text(Cow::Borrowed(parser.current_slice()))),
         }
         parser.step()?;
         if parser.current().span_start() <= before {
@@ -4970,7 +4966,7 @@ mod coverage_tests {
     fn try_recover_line_block_cell_close_rejects_unaligned_closer_end() {
         let source = "[[cell]]x\n* [[/cell]][[/row]][[/table]]";
         let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+            |token, slice: &'static str, span| ExtractedToken::new(token, slice, span);
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::LeftBlock, "[[", 0..2),
             tok(Token::Identifier, "cell", 2..6),
@@ -5004,7 +5000,7 @@ mod coverage_tests {
         let mut tokens = base.tokens().to_vec();
         let gap = tokens
             .iter_mut()
-            .find(|tok| tok.span == (44..45))
+            .find(|tok| tok.span() == (44..45))
             .expect("gap token at byte 44");
         gap.token = Token::Whitespace;
         let custom = base.with_tokens(tokens);
@@ -5025,7 +5021,7 @@ mod coverage_tests {
     fn parse_row_fails_when_paired_closer_byte_not_reached() {
         let source = "[[row]][[cell]]x[[/cell]][[/row]][[/row]]";
         let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+            |token, slice: &'static str, span| ExtractedToken::new(token, slice, span);
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::LeftBlock, "[[", 0..2),
             tok(Token::Identifier, "row", 2..5),

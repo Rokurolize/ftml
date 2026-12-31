@@ -43,7 +43,8 @@ fn try_consume_fn<'r, 't>(
         .is_some_and(|rest| rest.starts_with("\\\n") || rest.starts_with("\\\r\n"))
         || parser.look_ahead(0).is_some_and(|token| {
             matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
-                && (token.slice.starts_with("\\\n") || token.slice.starts_with("\\\r\n"))
+                && (parser.token_slice(token).starts_with("\\\n")
+                    || parser.token_slice(token).starts_with("\\\r\n"))
         });
     if continued {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

@@ -151,7 +151,7 @@ fn iframe_control_separator_precedes_boundary(parser: &Parser<'_, '_>) -> bool {
             | Token::InputEnd => return false,
             Token::DiscardedControl => {
                 return matches!(
-                    token.slice.as_bytes().first().copied(),
+                    parser.token_slice(token).as_bytes().first().copied(),
                     Some(0x0b | 0x0c)
                 );
             }
@@ -584,12 +584,8 @@ mod targeted_batch4_tests {
         kind: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    ) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

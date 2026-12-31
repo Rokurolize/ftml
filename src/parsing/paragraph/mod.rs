@@ -638,12 +638,12 @@ where
             }
             None => {}
         }
-        let terminal_backslash = parser.current().token == Token::LineBreak
-            && parser.token_slice(parser.current()) == "\\";
+        let terminal_backslash =
+            parser.current().token == Token::LineBreak && parser.current_slice() == "\\";
         let complete_raw_line_break = parser.current().token == Token::LineBreak
             && stack.wikidot_complete_raw_line_occupied();
         if parser.current().token == Token::LineBreak
-            && parser.token_slice(parser.current()) == "\\\n"
+            && parser.current_slice() == "\\\n"
             && parser.settings().layout.legacy()
             && wikidot_handle_continued_block_boundary(parser, &mut stack)
         {
@@ -982,7 +982,7 @@ where
                     // consumed as inter-block whitespace without emitting `<br />`.
                     if parser.settings().layout.legacy()
                         && parser.current().token == Token::LineBreak
-                        && parser.token_slice(parser.current()) != "\\"
+                        && parser.current_slice() != "\\"
                         && stack.current_empty()
                         && stack.wikidot_line_break_follows_block()
                         && let Some(after_gap) =
@@ -1010,7 +1010,7 @@ where
                     if parser.settings().layout.legacy()
                         && !parser.discarding_hidden_body()
                         && parser.current().token == Token::LineBreak
-                        && parser.token_slice(parser.current()) != "\\"
+                        && parser.current_slice() != "\\"
                         && let Some(next_token) = parser.look_ahead(0)
                         && next_token.token == Token::LeftBlockEnd
                         && (parser
@@ -1031,7 +1031,7 @@ where
                                 probe.current().token,
                                 Token::LineBreak | Token::ParagraphBreak
                             )
-                            && probe.token_slice(probe.current()) != "\\"
+                            && probe.current_slice() != "\\"
                         {
                             let _ = parser.take_pending_iftags_end_swallow(pos);
                             let _ = probe.step();
@@ -1869,7 +1869,7 @@ where
                 while matches!(
                     parser.current().token,
                     Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-                ) && parser.token_slice(parser.current()) != "\\"
+                ) && parser.current_slice() != "\\"
                 {
                     parser.step()?;
                 }
@@ -1895,7 +1895,7 @@ where
                     && single_line_break
                     && (matches!(parser.current().token, Token::Heading | Token::Quote)
                         || (parser.current().token == Token::TripleDash
-                            && parser.token_slice(parser.current()).len() >= 4
+                            && parser.current_slice().len() >= 4
                             && parser.look_ahead(0).is_some_and(|token| {
                                 matches!(
                                     token.token,
@@ -2469,14 +2469,14 @@ fn wikidot_previous_line_has_no_trailing_space(parser: &Parser<'_, '_>) -> bool 
 fn wikidot_empty_raw_line_kind(
     parser: &Parser<'_, '_>,
 ) -> Option<WikidotEmptyRawLineKind> {
-    let token_at = |offset: usize| -> Option<&ExtractedToken<'_>> {
+    let token_at = |offset: usize| -> Option<&ExtractedToken> {
         if offset == 0 {
             Some(parser.current())
         } else {
             parser.look_ahead(offset - 1)
         }
     };
-    let boundary = |token: Option<&ExtractedToken<'_>>| {
+    let boundary = |token: Option<&ExtractedToken>| {
         token.is_some_and(|token| {
             matches!(
                 token.token,
@@ -2513,7 +2513,9 @@ fn wikidot_empty_raw_line_kind(
     let mut sep = first_end;
     let mut saw_space = false;
     while let Some(token) = token_at(sep) {
-        if token.token == Token::Whitespace && token.slice.bytes().all(|b| b == b' ') {
+        if token.token == Token::Whitespace
+            && parser.token_slice(token).bytes().all(|b| b == b' ')
+        {
             saw_space = true;
             sep += 1;
         } else if token.token == Token::LeftComment {
@@ -2610,7 +2612,7 @@ fn wikidot_footnote_opener_at(window: TokenWindow<'_, '_>, index: usize) -> bool
     ) && matches!(
         window.get(index + 1),
         Some(token) if token.token == Token::Identifier
-            && token.slice.eq_ignore_ascii_case("footnote")
+            && window.token_slice(token).eq_ignore_ascii_case("footnote")
     )
 }
 
@@ -3087,8 +3089,8 @@ mod targeted_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn container(
@@ -3489,11 +3491,11 @@ mod coverage_batch5_paragraph_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
-    fn close_tokens(text: &str) -> Vec<ExtractedToken<'_>> {
+    fn close_tokens(text: &str) -> Vec<ExtractedToken> {
         vec![
             tok(Token::LeftBlockEnd, &text[0..3], 0..3),
             tok(Token::Other, &text[3..5], 3..5),

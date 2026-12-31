@@ -780,7 +780,7 @@ where
                     saw_text = true;
                 }
                 tail.push(Element::Text(std::borrow::Cow::Borrowed(
-                    probe.token_slice(probe.current()),
+                    probe.current_slice(),
                 )));
                 probe.step().ok()?;
             }
@@ -1190,7 +1190,7 @@ where
     let mut probe = parser.clone();
     let mut depth = 0usize;
     while probe.current().token == Token::Quote {
-        depth += probe.token_slice(probe.current()).len();
+        depth += probe.current_slice().len();
         probe.step().ok()?;
         probe.get_optional_space().ok()?;
     }
@@ -1326,8 +1326,7 @@ where
             )
         })
         .expect("tokenization always ends with input-end")
-        .span
-        .end;
+        .span_end();
     let mut elements = Vec::new();
     let mut paragraph_safe = true;
     loop {
@@ -1734,11 +1733,10 @@ fn tab_title_unit_end<'r, 't>(
     }
     let end = probe.current().span_start();
     let mut terminator = false;
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .take_while(|token| token.span_start() < end)
-            .collect();
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .take_while(|token| token.span_start() < end)
+        .collect();
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LineBreak | Token::ParagraphBreak => return false,
@@ -1748,7 +1746,9 @@ fn tab_title_unit_end<'r, 't>(
                 }
             }
             Token::LeftBlockEnd => {
-                let name = tokens.get(index + 1).map_or("", |next| next.slice);
+                let name = tokens
+                    .get(index + 1)
+                    .map_or("", |next| parser.token_slice(next));
                 if name.eq_ignore_ascii_case("tab")
                     || name.eq_ignore_ascii_case("tabview")
                     || name.eq_ignore_ascii_case("tabs")
@@ -1839,12 +1839,13 @@ where
     if remaining.first().map(|token| token.token) == Some(Token::Whitespace) {
         cursor += 1;
     }
-    let raw = remaining.get(cursor - 1)?.slice;
+    let raw = parser.token_slice(remaining.get(cursor - 1)?);
     let name = raw.strip_suffix('_').unwrap_or(raw);
     get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
 
 fn tab_title_token_block_kind(
+    source: &str,
     tokens: &[&crate::parsing::ExtractedToken],
     index: usize,
     layout: crate::layout::Layout,
@@ -1853,7 +1854,7 @@ fn tab_title_token_block_kind(
     if tokens.get(cursor).map(|token| token.token) == Some(Token::Whitespace) {
         cursor += 1;
     }
-    let raw = tokens.get(cursor)?.slice;
+    let raw = tokens.get(cursor)?.slice_in(source);
     let name = raw.strip_suffix('_').unwrap_or(raw);
     get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
 }
@@ -1869,11 +1870,12 @@ where
     if tab_title_head_block_kind(parser, layout) != Some(rule_kind) {
         return None;
     }
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .collect();
-    if tab_title_token_block_kind(&tokens, 0, layout) != Some(rule_kind) {
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .collect();
+    if tab_title_token_block_kind(parser.full_text().inner(), &tokens, 0, layout)
+        != Some(rule_kind)
+    {
         unreachable!("tab_title_head_block_kind already matched rule_kind");
     }
     let mut depth = 0_usize;
@@ -1886,12 +1888,23 @@ where
                 return None;
             }
             Token::LeftBlock | Token::LeftBlockStar => {
-                if tab_title_token_block_kind(&tokens, index, layout) == Some(rule_kind) {
+                if tab_title_token_block_kind(
+                    parser.full_text().inner(),
+                    &tokens,
+                    index,
+                    layout,
+                ) == Some(rule_kind)
+                {
                     depth += 1;
                 }
             }
             Token::LeftBlockEnd => {
-                let kind = tab_title_token_block_kind(&tokens, index, layout);
+                let kind = tab_title_token_block_kind(
+                    parser.full_text().inner(),
+                    &tokens,
+                    index,
+                    layout,
+                );
                 if matches!(kind, Some(BlockKind::Tab | BlockKind::TabView)) {
                     return None;
                 }
@@ -2049,13 +2062,12 @@ where
         Some(BlockKind::Footnote | BlockKind::FootnoteBlock) => {}
         _ => return TabTitleFootnote::NotFootnote,
     }
-    let tokens: Vec<&crate::parsing::ExtractedToken<'t>> =
-        std::iter::once(parser.current())
-            .chain(parser.remaining())
-            .collect();
-    match tab_title_token_block_kind(&tokens, 0, layout) {
+    let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .collect();
+    match tab_title_token_block_kind(parser.full_text().inner(), &tokens, 0, layout) {
         Some(BlockKind::Footnote) => {
-            if !tab_title_footnote_closes(&tokens, layout) {
+            if !tab_title_footnote_closes(parser.full_text().inner(), &tokens, layout) {
                 return TabTitleFootnote::NotFootnote;
             }
             let footnote_count = parser.footnote_count();
@@ -2112,7 +2124,7 @@ where
 
 fn tab_title_footnoteblock_probe<'r, 't>(
     parser: &Parser<'r, 't>,
-    tokens: &[&crate::parsing::ExtractedToken<'t>],
+    tokens: &[&crate::parsing::ExtractedToken],
 ) -> Option<Parser<'r, 't>>
 where
     'r: 't,
@@ -2182,19 +2194,22 @@ where
 }
 
 fn tab_title_footnote_closes(
+    source: &str,
     tokens: &[&crate::parsing::ExtractedToken],
     layout: crate::layout::Layout,
 ) -> bool {
     let mut depth = 0_usize;
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
-            Token::LeftBlock => match tab_title_token_block_kind(tokens, index, layout) {
-                Some(BlockKind::Footnote) => depth += 1,
-                Some(BlockKind::Tab | BlockKind::TabView) => return false,
-                _ => {}
-            },
+            Token::LeftBlock => {
+                match tab_title_token_block_kind(source, tokens, index, layout) {
+                    Some(BlockKind::Footnote) => depth += 1,
+                    Some(BlockKind::Tab | BlockKind::TabView) => return false,
+                    _ => {}
+                }
+            }
             Token::LeftBlockEnd => {
-                match tab_title_token_block_kind(tokens, index, layout) {
+                match tab_title_token_block_kind(source, tokens, index, layout) {
                     Some(BlockKind::Footnote) => {
                         if depth <= 1 {
                             return true;
@@ -3406,7 +3421,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 tab_title_head_block_kind(&parser, Layout::Wikidot),
-                tab_title_token_block_kind(&tokens, 0, Layout::Wikidot),
+                tab_title_token_block_kind(source, &tokens, 0, Layout::Wikidot),
                 "mismatch for {source:?}",
             );
         }
@@ -4609,8 +4624,8 @@ mod targeted_tabs_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             let tokens: Vec<_> = tokenization.tokens().iter().collect();
-            let _ = tab_title_footnote_closes(&tokens, Layout::Wikidot);
-            let _ = tab_title_footnote_closes(&tokens, Layout::Wikijump);
+            let _ = tab_title_footnote_closes(source, &tokens, Layout::Wikidot);
+            let _ = tab_title_footnote_closes(source, &tokens, Layout::Wikijump);
             while parser.current().token != Token::InputEnd {
                 let _ = wikidot_tabview_body_starts_with_tab_head(&parser);
                 let _ = div_closer_line(&parser);
@@ -4777,8 +4792,8 @@ mod targeted_tabs_batch4_tests {
 
         let tokenization = crate::tokenize("x");
         let tokens: Vec<_> = tokenization.tokens().iter().collect();
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikidot));
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikijump));
+        assert!(!tab_title_footnote_closes("x", &tokens, Layout::Wikidot));
+        assert!(!tab_title_footnote_closes("x", &tokens, Layout::Wikijump));
 
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -4870,26 +4885,14 @@ mod targeted_tabs_batch4_tests {
         }
         assert!(tab_title_scoped_block_unit(&parser, BlockKind::Span).is_some());
 
-        let tokens: Vec<&crate::parsing::ExtractedToken<'_>> = Vec::new();
-        assert!(!tab_title_footnote_closes(&tokens, Layout::Wikidot));
+        let tokens: Vec<&crate::parsing::ExtractedToken> = Vec::new();
+        assert!(!tab_title_footnote_closes("", &tokens, Layout::Wikidot));
 
         let base = crate::tokenize("x");
         let tokenization = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::GeneratedPageLink,
-                slice: "x",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 1..1,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::GeneratedPageLink, "x", 0..1),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 1..1),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step().expect("generated token");
@@ -4965,8 +4968,8 @@ mod targeted_tabs_batch4_more_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn custom_from_token<'a>(
@@ -4980,7 +4983,7 @@ mod targeted_tabs_batch4_more_tests {
             .iter()
             .position(|token| token.token == wanted)
             .expect("wanted token");
-        let tokens: Vec<ExtractedToken<'a>> = base.tokens()[start..]
+        let tokens: Vec<ExtractedToken> = base.tokens()[start..]
             .iter()
             .take_while(|token| {
                 token.token != Token::InputEnd
@@ -5176,8 +5179,8 @@ mod targeted_tabs_batch5_tests {
         token: Token,
         slice: &'a str,
         span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    ) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -5542,8 +5545,8 @@ mod targeted_tabs_batch5_tests {
             .tokens()
             .iter()
             .map(|token| {
-                if token.slice == "@@" {
-                    tok(Token::Whitespace, token.slice, token.span.clone())
+                if token.slice_in(source) == "@@" {
+                    tok(Token::Whitespace, token.slice_in(source), token.span())
                 } else {
                     token.clone()
                 }
@@ -5701,16 +5704,16 @@ mod targeted_tabs_batch5_tests {
         for tok in base.tokens() {
             if tok.span_start() >= end_brackets && tok.span_end() <= end_brackets + 4 {
                 if tok.span_start() == end_brackets {
-                    tokens.push(crate::parsing::ExtractedToken {
-                        token: Token::RightLink,
-                        slice: &source[end_brackets..end_brackets + 3],
-                        span: end_brackets..end_brackets + 3,
-                    });
-                    tokens.push(crate::parsing::ExtractedToken {
-                        token: Token::RightBracket,
-                        slice: &source[end_brackets + 3..end_brackets + 4],
-                        span: end_brackets + 3..end_brackets + 4,
-                    });
+                    tokens.push(crate::parsing::ExtractedToken::new(
+                        Token::RightLink,
+                        &source[end_brackets..end_brackets + 3],
+                        end_brackets..end_brackets + 3,
+                    ));
+                    tokens.push(crate::parsing::ExtractedToken::new(
+                        Token::RightBracket,
+                        &source[end_brackets + 3..end_brackets + 4],
+                        end_brackets + 3..end_brackets + 4,
+                    ));
                 }
                 continue;
             }

@@ -991,9 +991,9 @@ pub struct Parser<'r, 't> {
     settings: &'r WikitextSettings,
     user_info: UserInfoResolverRef<'r>,
 
-    current: &'r ExtractedToken<'t>,
-    remaining: &'r [ExtractedToken<'t>],
-    tokens: &'r [ExtractedToken<'t>],
+    current: &'r ExtractedToken,
+    remaining: &'r [ExtractedToken],
+    tokens: &'r [ExtractedToken],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -1252,7 +1252,7 @@ fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usiz
 }
 
 fn triple_run_close_events(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     token: Token,
     delimiter: u8,
     bytes: &[u8],
@@ -1290,7 +1290,9 @@ fn triple_run_close_events(
         for following in &tokens[index..] {
             if following.span_start() != run_end
                 || following.is_empty()
-                || !following.slice.bytes().all(|byte| byte == delimiter)
+                || !bytes[following.span()]
+                    .iter()
+                    .all(|&byte| byte == delimiter)
             {
                 break;
             }
@@ -3616,7 +3618,7 @@ impl<'r, 't> Parser<'r, 't> {
                 | Token::InputEnd
                 | Token::LeftBlock
                 | Token::LeftBlockEnd => return None,
-                _ => name.push_str(token.slice),
+                _ => name.push_str(self.token_slice(token)),
             }
             scan += 1;
         }
@@ -3690,8 +3692,13 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub(crate) fn token_slice(&self, token: &ExtractedToken<'t>) -> &'t str {
+    pub(crate) fn token_slice(&self, token: &ExtractedToken) -> &'t str {
         token.slice_in(self.full_text.inner())
+    }
+
+    #[inline]
+    pub(crate) fn current_slice(&self) -> &'t str {
+        self.token_slice(self.current)
     }
 
     pub(crate) fn wikidot_size_opener_scan(
@@ -3719,7 +3726,7 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub(crate) fn generated_for(
         &self,
-        token: &ExtractedToken<'_>,
+        token: &ExtractedToken,
     ) -> Option<&GeneratedInput> {
         match token.token {
             Token::GeneratedPageLink | Token::GeneratedTagLinks => self
@@ -4013,7 +4020,7 @@ impl<'r, 't> Parser<'r, 't> {
                 return Ok(Some(QuoteBodyLineStatus::Boundary));
             }
 
-            let physical_depth = prepared.token_slice(prepared.current()).len();
+            let physical_depth = prepared.current_slice().len();
             if physical_depth < remaining_depth {
                 remaining_depth -= physical_depth;
                 prepared.step()?;
@@ -7201,14 +7208,15 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some(),
             ParseCondition::PaddedSplitClose(delimiter) => {
                 self.current.token == Token::Whitespace
-                    && TokenWindow::from_slice(self.remaining()).is_some_and(|window| {
-                        split_delimiter_end(
-                            window,
-                            SegmentCtx::from_parser(self),
-                            delimiter,
-                        )
-                        .is_some()
-                    })
+                    && TokenWindow::from_slice(self.remaining(), self.full_text().inner())
+                        .is_some_and(|window| {
+                            split_delimiter_end(
+                                window,
+                                SegmentCtx::from_parser(self),
+                                delimiter,
+                            )
+                            .is_some()
+                        })
             }
             ParseCondition::TripleRunClose {
                 token,
@@ -7237,7 +7245,7 @@ impl<'r, 't> Parser<'r, 't> {
         f(&mut self.clone()).unwrap_or(false)
     }
 
-    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken<'t>>
+    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken>
     where
         F: FnOnce(&mut Parser<'r, 't>) -> Result<bool, ParseError>,
     {
@@ -7252,12 +7260,12 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn current(&self) -> &'r ExtractedToken<'t> {
+    pub fn current(&self) -> &'r ExtractedToken {
         self.current
     }
 
     #[inline]
-    pub fn remaining(&self) -> &'r [ExtractedToken<'t>] {
+    pub fn remaining(&self) -> &'r [ExtractedToken] {
         self.remaining
     }
 
@@ -7275,7 +7283,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken<'t>]) -> bool {
+    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken]) -> bool {
         ptr::eq(self.remaining, old_remaining)
     }
 
@@ -7299,7 +7307,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn step(&mut self) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    pub fn step(&mut self) -> Result<&'r ExtractedToken, ParseError> {
         crate::work::record_work(1);
         self.boundary.start_of_line = token_starts_line(self.current.token);
 
@@ -7329,7 +7337,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken<'t>> {
+    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken> {
         self.remaining.get(offset)
     }
 
@@ -7337,7 +7345,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn look_ahead_err(
         &self,
         offset: usize,
-    ) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    ) -> Result<&'r ExtractedToken, ParseError> {
         self.look_ahead(offset)
             .ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))
     }
@@ -7362,7 +7370,7 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Result<&'t str, ParseError> {
         let current = self.current();
         if current.token == token {
-            let text = current.slice;
+            let text = self.token_slice(current);
             self.step()?;
             Ok(text)
         } else {
@@ -8033,7 +8041,7 @@ fn quote_body_cursor_helpers_cover_split_residual_boundary_and_cache_states() {
         parser.prepare_quote_body_line().unwrap(),
         QuoteBodyLineStatus::Prepared
     );
-    assert_eq!(parser.token_slice(parser.current()), "body");
+    assert_eq!(parser.current_slice(), "body");
     assert!(parser.quote_body_close_allowed_here());
     assert_eq!(parser.native_blockquote_depths(1), (1, 3));
     assert_eq!(
@@ -8334,7 +8342,7 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
         .get_optional_spaces_any()
         .expect("all optional spacing tokens should be consumed");
     assert_eq!(parser.current().token, Token::Identifier);
-    assert_eq!(parser.token_slice(parser.current()), "tail");
+    assert_eq!(parser.current_slice(), "tail");
 
     parser.step().expect("input end should follow identifier");
     assert_eq!(parser.next_two_tokens(), (Token::InputEnd, None));
@@ -9386,16 +9394,8 @@ mod targeted_batch3d_tests {
         let settings = settings_for(Layout::Wikidot);
         let base = crate::tokenize("[[");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = simple_parser(&tokenization, &page_info, &settings);

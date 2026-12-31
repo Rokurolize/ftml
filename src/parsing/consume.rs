@@ -64,9 +64,9 @@ pub(crate) fn vertical_control_literal_span(
     }) {
         return None;
     }
-    let is_vertical_control = |body: &ExtractedToken<'_>| {
+    let is_vertical_control = |body: &ExtractedToken| {
         body.token == Token::DiscardedControl
-            && matches!(body.slice, "\u{000b}" | "\u{000c}")
+            && matches!(parser.token_slice(body), "\u{000b}" | "\u{000c}")
     };
     if !tokens.first().is_some_and(is_vertical_control)
         && !tokens.get(close_index - 1).is_some_and(is_vertical_control)
@@ -75,8 +75,8 @@ pub(crate) fn vertical_control_literal_span(
     }
     let source = parser.full_text().inner();
     let bytes = source.as_bytes();
-    let open = &parser.current().span;
-    let close = &tokens[close_index].span;
+    let open = parser.current().span();
+    let close = tokens[close_index].span();
     let delimiter = *bytes.get(open.start)?;
     if bytes.get(open.end) == Some(&delimiter) || bytes.get(close.end) == Some(&delimiter)
     {
@@ -194,19 +194,21 @@ where
     let closer = parser.current();
     let dollar_math_closer = closer.token == Token::RightMath
         && closer.span_start() + 1 == close
-        && closer.slice.starts_with("$]");
+        && parser.token_slice(closer).starts_with("$]");
     let closer_start = if dollar_math_closer {
         close
     } else {
         closer.span_start()
     };
-    if closer_start != close || (!dollar_math_closer && !closer.slice.starts_with(']')) {
+    if closer_start != close
+        || (!dollar_math_closer && !parser.token_slice(closer).starts_with(']'))
+    {
         return Ok(None);
     }
     let residual_closer = if dollar_math_closer {
         "]"
     } else {
-        &closer.slice[1..]
+        &parser.token_slice(closer)[1..]
     };
     parser.step()?;
 
@@ -470,10 +472,10 @@ where
         attempt.step()?;
     }
     let closer = attempt.current();
-    if closer.span_start() != close || !closer.slice.starts_with(']') {
+    if closer.span_start() != close || !parser.token_slice(closer).starts_with(']') {
         return Ok(None);
     }
-    let residual_closer = &closer.slice[1..];
+    let residual_closer = &parser.token_slice(closer)[1..];
     attempt.step()?;
     parser.update(&attempt);
 
@@ -624,10 +626,10 @@ where
         attempt.step()?;
     }
     let closer = attempt.current();
-    if closer.span_start() != close || !closer.slice.starts_with(']') {
+    if closer.span_start() != close || !parser.token_slice(closer).starts_with(']') {
         return Ok(None);
     }
-    let residual_closer = &closer.slice[1..];
+    let residual_closer = &parser.token_slice(closer)[1..];
     attempt.step()?;
     parser.update(&attempt);
 
@@ -1120,7 +1122,7 @@ enum RenderInteriorNext {
 fn render_interior_next_token<'a>(
     parser: &'a Parser<'_, '_>,
     index: usize,
-) -> Option<&'a crate::parsing::ExtractedToken<'a>> {
+) -> Option<&'a crate::parsing::ExtractedToken> {
     if index == 0 {
         Some(parser.current())
     } else {
@@ -1141,8 +1143,9 @@ fn render_interior_next_line_shape(parser: &Parser<'_, '_>) -> RenderInteriorNex
                 return RenderInteriorNext::Blank;
             }
             Token::LeftBlock | Token::LeftBlockStar
-                if render_interior_next_token(parser, index)
-                    .is_some_and(|name| is_inline_block_name(name.slice)) =>
+                if render_interior_next_token(parser, index).is_some_and(|name| {
+                    is_inline_block_name(parser.token_slice(name))
+                }) =>
             {
                 return RenderInteriorNext::Plain;
             }
@@ -1337,7 +1340,7 @@ where
     }
     let closes_scored_span = parser.wikidot_span_alias_close_is_scored(start);
     parser.update(&probe);
-    let literal = parser.token_slice(parser.current());
+    let literal = parser.current_slice();
     parser.step()?;
     parser.leave_wikidot_span_body(closes_scored_span);
     Ok(Some(text!(literal).into()))
@@ -2479,14 +2482,14 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         | Token::EscapedBackslash => true,
 
         Token::Other => {
-            if parser.token_slice(parser.current()) == "/"
+            if parser.current_slice() == "/"
                 && parser.look_ahead(0).is_some_and(|token| {
                     matches!(token.token, Token::LeftBlock | Token::LeftComment)
                 })
             {
                 return false;
             }
-            parser.settings().layout.legacy() || parser.token_slice(parser.current()) != "&"
+            parser.settings().layout.legacy() || parser.current_slice() != "&"
         }
 
         Token::Whitespace => {
@@ -2518,7 +2521,9 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
                         && parser.remaining().split_first().is_some_and(
                             |(first, rest)| {
                                 crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
-                                    first, rest,
+                                    parser.full_text().inner(),
+                                    first,
+                                    rest,
                                 )
                             },
                         )))
@@ -2529,7 +2534,9 @@ fn can_consume_as_text_token<'r, 't>(parser: &Parser<'r, 't>) -> bool {
                 && !(parser.settings().layout.legacy()
                     && parser.remaining().split_first().is_some_and(|(first, rest)| {
                         crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
-                            first, rest,
+                            parser.full_text().inner(),
+                            first,
+                            rest,
                         )
                     }))
         }
@@ -2568,7 +2575,7 @@ where
     'r: 't,
 {
     if parser.current().token == Token::Other
-        && parser.token_slice(parser.current()) == "`"
+        && parser.current_slice() == "`"
         && backtick_starts_rawold(parser)
     {
         let output = RULE_RAWOLD.try_consume(parser)?;
@@ -2578,19 +2585,16 @@ where
         return Ok(Some(elements));
     }
     if parser.settings().layout.legacy()
-        && parser.token_slice(parser.current()) == "\u{fffd}"
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.token == Token::LineBreak && token.slice == "\\")
+        && parser.current_slice() == "\u{fffd}"
+        && parser.look_ahead(0).is_some_and(|token| {
+            token.token == Token::LineBreak && parser.token_slice(token) == "\\"
+        })
     {
         parser.step()?;
         return Ok(Some(Elements::None));
     }
     if parser.current().token == Token::DiscardedControl {
-        let is_vtff = matches!(
-            parser.token_slice(parser.current()),
-            "\u{000b}" | "\u{000c}"
-        );
+        let is_vtff = matches!(parser.current_slice(), "\u{000b}" | "\u{000c}");
         parser.step()?;
         if is_vtff || !parser.settings().layout.legacy() {
             return Ok(Some(Elements::None));
@@ -2625,7 +2629,7 @@ where
     }
 
     let token = parser.current().token;
-    let slice = parser.token_slice(parser.current());
+    let slice = parser.current_slice();
     let multi_space_typography_boundary =
         wikidot_multispace_needs_typography_boundary(parser);
     let trailing_whitespace = token == Token::Whitespace
@@ -2762,6 +2766,7 @@ fn glued_comment_follower_offset(parser: &Parser<'_, '_>) -> Option<usize> {
             Some(Token::LeftComment) => {
                 let window = crate::parsing::collect::TokenWindow::from_slice(
                     &remaining[index..],
+                    parser.full_text().inner(),
                 )?;
                 index += crate::parsing::collect::comment_bridge_end(window)?;
             }
@@ -2781,7 +2786,7 @@ where
         return Ok(None);
     }
     if parser.settings().layout.legacy()
-        && parser.token_slice(parser.current()) != "\\"
+        && parser.current_slice() != "\\"
         && parser
             .look_ahead(0)
             .is_some_and(|token| token.token == Token::InputEnd)
@@ -2790,7 +2795,7 @@ where
         return Ok(Some(ParseSuccess::new(Elements::None, Vec::new(), true)));
     }
     if parser.settings().layout.legacy()
-        && parser.token_slice(parser.current()) != "\\"
+        && parser.current_slice() != "\\"
         && let Some(next_token) = parser.look_ahead(0)
         && next_token.token == Token::LeftBlockEnd
         && parser.has_pending_iftags_end_swallow(next_token.span_start())
@@ -2843,7 +2848,7 @@ where
         || (starts_block && !upcoming_block_ends_with_single_bracket(parser))
     {
         if parser.settings().layout.legacy()
-            && parser.token_slice(parser.current()) != "\\"
+            && parser.current_slice() != "\\"
             && follower == Some(Token::LeftBlock)
         {
             if wikidot_upcoming_scored_explicit_list(parser) {
@@ -3225,10 +3230,10 @@ where
     }
 
     let element = match parser.current().token {
-        Token::Email => Element::Email(cow!(parser.token_slice(parser.current()))),
+        Token::Email => Element::Email(cow!(parser.current_slice())),
 
         Token::Variable => {
-            let slice = parser.token_slice(parser.current());
+            let slice = parser.current_slice();
             let variable = slice
                 .strip_prefix("{$")
                 .and_then(|inner| inner.strip_suffix('}'))
@@ -3464,7 +3469,7 @@ fn try_consume_discarded_row_closer<'r, 't>(
                 | Token::LeftBlockStar
                 | Token::LeftBlockEnd
         ) {
-            let slice = parser.token_slice(parser.current());
+            let slice = parser.current_slice();
             if !slice.is_empty() {
                 tail.push(text!(slice));
             }
@@ -3996,9 +4001,9 @@ fn try_consume_wikidot_inline_marker<'r, 't>(
                 .ends_with(['\u{000b}', '\u{000c}'])
                 || source[marker.span_end()..].starts_with(['\u{000b}', '\u{000c}']);
             match (beside_vertical_space, marker.token) {
-                (false, _) => text!(marker.slice),
+                (false, _) => text!(parser.token_slice(marker)),
                 (true, Token::DoubleDash) => Element::LiteralText(cow!("\u{2014}")),
-                (true, _) => Element::LiteralText(cow!(marker.slice)),
+                (true, _) => Element::LiteralText(cow!(parser.token_slice(marker))),
             }
         }
         InlineMarkerRole::Removed => {
@@ -4045,8 +4050,8 @@ fn try_consume_bibliography_split_closer<'r, 't>(
     )))
 }
 
-fn comma_run_len(token: &ExtractedToken<'_>) -> Option<usize> {
-    let slice = token.slice;
+fn comma_run_len(parser: &Parser<'_, '_>, token: &ExtractedToken) -> Option<usize> {
+    let slice = parser.token_slice(token);
     if token.token == Token::Other
         && slice.len() >= 3
         && slice.bytes().all(|byte| byte == b',')
@@ -4068,7 +4073,7 @@ fn has_later_comma_run(parser: &Parser<'_, '_>) -> bool {
         ) {
             return false;
         }
-        if comma_run_len(token).is_some() {
+        if comma_run_len(parser, token).is_some() {
             return true;
         }
     }
@@ -4118,7 +4123,9 @@ fn has_later_comma_close(parser: &Parser<'_, '_>) -> bool {
         if is_comma_run_barrier(probe.current().token) {
             return false;
         }
-        if comma_run_len(probe.current()).is_some() || subscript_close_ahead(&probe) {
+        if comma_run_len(&probe, probe.current()).is_some()
+            || subscript_close_ahead(&probe)
+        {
             return true;
         }
     }
@@ -4131,7 +4138,7 @@ fn try_consume_comma_run_subscript<'r, 't>(
     if !parser.settings().layout.legacy() || parser.wikidot_in_comma_run_body() {
         return miss();
     }
-    let run_len = comma_run_len(parser.current());
+    let run_len = comma_run_len(parser, parser.current());
     let bare_marker = run_len.is_none()
         && parser.current().token == Token::Subscript
         && matches!(
@@ -4222,7 +4229,7 @@ fn try_consume_comma_run_subscript<'r, 't>(
             {
                 break false;
             }
-            if comma_run_len(parser.current()).is_some()
+            if comma_run_len(parser, parser.current()).is_some()
                 || subscript_close_ahead(parser)
                 || matches!(
                     parser.current().token,
@@ -4231,13 +4238,13 @@ fn try_consume_comma_run_subscript<'r, 't>(
             {
                 break true;
             }
-            let mark = parser.current().span.clone();
+            let mark = parser.current().span();
             match consume(parser) {
                 Ok(consumed) => {
                     span_paragraph_safe &= consumed.paragraph_safe;
                     span_errors.extend(consumed.errors);
                     extend_consumed(&mut body, consumed.item);
-                    if parser.current().span == mark {
+                    if parser.current().span() == mark {
                         break false;
                     }
                 }
@@ -4253,7 +4260,8 @@ fn try_consume_comma_run_subscript<'r, 't>(
             if start > 0 {
                 let preceding = parser.full_text().inner().as_bytes()[start - 1];
                 if matches!(preceding, b' ' | b'\t') {
-                    if comma_run_len(parser.current()).is_some_and(|len| len >= 3) {
+                    if comma_run_len(parser, parser.current()).is_some_and(|len| len >= 3)
+                    {
                         body.push(text!(","));
                         consumed_commas = 3;
                     } else {
@@ -4270,13 +4278,10 @@ fn try_consume_comma_run_subscript<'r, 't>(
 
         let tail: Option<&'t str> = if !valid_close {
             None
-        } else if let Some(run_len) = comma_run_len(parser.current()) {
+        } else if let Some(run_len) = comma_run_len(parser, parser.current()) {
             // Live re-pairs each leftover quad as an empty subscript.
             let tail_len = (run_len - consumed_commas) % 4;
-            Some(
-                &parser.token_slice(parser.current())
-                    [consumed_commas..consumed_commas + tail_len],
-            )
+            Some(&parser.current_slice()[consumed_commas..consumed_commas + tail_len])
         } else if subscript_close_ahead(parser) {
             Some("")
         } else {
@@ -4593,7 +4598,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
             parser.current().span_start(),
         )
     {
-        let literal = parser.token_slice(parser.current());
+        let literal = parser.current_slice();
         parser.step()?;
         parser.depth_decrement();
         return ok!(text!(literal));
@@ -4617,7 +4622,7 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     let mut all_errors = Vec::new();
     let current = parser.current();
 
-    for &rule in get_rules_for_token(current) {
+    for &rule in get_rules_for_token(parser.full_text().inner(), current) {
         if rule.name() == "delayed-conditional"
             && parser.generated_until_right_block().is_empty()
         {
@@ -4731,12 +4736,12 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
             .get(.."[[ bibliography]]".len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[[ bibliography]]"))
     {
-        Element::Text(Cow::Owned(format!("\n\n{}", current.slice)))
+        Element::Text(Cow::Owned(format!("\n\n{}", parser.token_slice(current))))
     } else if let Some((close_index, literal)) = vertical_literal {
         parser.step_n(close_index + 1)?;
         Element::Text(Cow::Owned(literal))
     } else {
-        text!(current.slice)
+        text!(parser.token_slice(current))
     };
     parser.step()?;
 
@@ -4829,7 +4834,7 @@ mod tests {
         assert_eq!(error.kind(), ParseErrorKind::EndOfInput);
 
         let mut tokens = base.tokens()[..2].to_vec();
-        tokens[1].span = 0..source.len();
+        tokens[1] = ExtractedToken::new(Token::LeftBlock, source, 0..source.len());
         let tokenization = base.with_tokens(tokens);
         let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
         let error = try_consume_isolated_malformed_list_run(&mut parser)
@@ -5435,8 +5440,7 @@ mod tests {
         let next_start = parser
             .look_ahead(0)
             .expect("closer token should follow line break")
-            .span
-            .start;
+            .span_start();
         parser.push_pending_iftags_end_swallow(next_start);
         let result = try_consume_line_break(&mut parser)
             .expect("pending swallow should not error")
@@ -5514,36 +5518,12 @@ mod tests {
         let source = "[[#a b]";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockAnchor,
-                slice: "[[#",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "a",
-                span: 3..4,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 4..5,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "b",
-                span: 5..6,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 6..7,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockAnchor, "[[#", 0..3),
+            ExtractedToken::new(Token::Identifier, "a", 3..4),
+            ExtractedToken::new(Token::Whitespace, " ", 4..5),
+            ExtractedToken::new(Token::Identifier, "b", 5..6),
+            ExtractedToken::new(Token::Other, "x", 6..7),
         ];
         let tokenization = base.with_tokens(tokens);
         let page_info = PageInfo::dummy();
@@ -5556,21 +5536,9 @@ mod tests {
 
         let base = crate::tokenize("abc");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "abc",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 3..3,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "abc", 0..3),
+            ExtractedToken::new(Token::InputEnd, "", 3..3),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
@@ -5582,31 +5550,11 @@ mod tests {
         let source = "[[/ div]] ab]";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "[[/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::RuntimeText,
-                slice: "div",
-                span: 4..7,
-            },
-            ExtractedToken {
-                token: Token::RightBracket,
-                slice: "]",
-                span: 7..8,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: source.len()..source.len(),
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "[[/", 0..3),
+            ExtractedToken::new(Token::RuntimeText, "div", 4..7),
+            ExtractedToken::new(Token::RightBracket, "]", 7..8),
+            ExtractedToken::new(Token::InputEnd, "", source.len()..source.len()),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
@@ -5692,8 +5640,7 @@ mod tests {
         let next_start = parser
             .look_ahead(0)
             .expect("closer token should follow line break")
-            .span
-            .start;
+            .span_start();
         parser.push_pending_iftags_end_swallow(next_start);
         let _ = try_consume_line_break(&mut parser)
             .expect("fallthrough pending swallow should not error");
@@ -5728,46 +5675,14 @@ mod tests {
         let source = "[[/span]] label]";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "[[/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "span",
-                span: 3..7,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 7..9,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 9..10,
-            },
-            ExtractedToken {
-                token: Token::RuntimeText,
-                slice: "label",
-                span: 10..15,
-            },
-            ExtractedToken {
-                token: Token::RightBracket,
-                slice: "]",
-                span: 15..16,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 16..16,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "[[/", 0..3),
+            ExtractedToken::new(Token::Identifier, "span", 3..7),
+            ExtractedToken::new(Token::RightBlock, "]]", 7..9),
+            ExtractedToken::new(Token::Whitespace, " ", 9..10),
+            ExtractedToken::new(Token::RuntimeText, "label", 10..15),
+            ExtractedToken::new(Token::RightBracket, "]", 15..16),
+            ExtractedToken::new(Token::InputEnd, "", 16..16),
         ];
         let tokenization = base.with_tokens(tokens);
         let page_info = PageInfo::dummy();
@@ -5821,21 +5736,9 @@ mod tests {
 
         let base = crate::tokenize("a\n");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "a",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Identifier, "a", 0..1),
+            ExtractedToken::new(Token::LineBreak, "\n", 1..2),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
@@ -5960,21 +5863,9 @@ mod tests {
 
         let base = crate::tokenize("\u{5b}\u{5b}/ ");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 3..4,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            ExtractedToken::new(Token::Whitespace, " ", 3..4),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = parser_at(&tokenization, &page_info, &settings, 1);
@@ -6047,41 +5938,13 @@ mod tests {
         let source = "\u{5b}\u{5b}/li]]\n\n\n";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "li",
-                span: 3..5,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 5..7,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 7..8,
-            },
-            ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: "\n\n",
-                span: 8..10,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 10..10,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            ExtractedToken::new(Token::Identifier, "li", 3..5),
+            ExtractedToken::new(Token::RightBlock, "]]", 5..7),
+            ExtractedToken::new(Token::LineBreak, "\n", 7..8),
+            ExtractedToken::new(Token::ParagraphBreak, "\n\n", 8..10),
+            ExtractedToken::new(Token::InputEnd, "", 10..10),
         ];
         let tokenization = base.with_tokens(tokens);
         let page_info = PageInfo::dummy();
@@ -6139,66 +6002,18 @@ mod tests {
         let source = "* item\n\u{5b}\u{5b}/li]] x";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::BulletItem,
-                slice: "*",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "item",
-                span: 2..6,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 6..7,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 7..10,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "li",
-                span: 10..12,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 12..14,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 14..15,
-            },
-            ExtractedToken {
-                token: Token::GeneratedPageLink,
-                slice: "",
-                span: 15..15,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 15..16,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 16..16,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::BulletItem, "*", 0..1),
+            ExtractedToken::new(Token::Whitespace, " ", 1..2),
+            ExtractedToken::new(Token::Identifier, "item", 2..6),
+            ExtractedToken::new(Token::LineBreak, "\n", 6..7),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 7..10),
+            ExtractedToken::new(Token::Identifier, "li", 10..12),
+            ExtractedToken::new(Token::RightBlock, "]]", 12..14),
+            ExtractedToken::new(Token::Whitespace, " ", 14..15),
+            ExtractedToken::new(Token::GeneratedPageLink, "", 15..15),
+            ExtractedToken::new(Token::Identifier, "x", 15..16),
+            ExtractedToken::new(Token::InputEnd, "", 16..16),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -6248,31 +6063,11 @@ mod tests {
         let source = ",,,x,,,";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: &source[0..3],
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: &source[4..5],
-                span: 4..5,
-            },
-            ExtractedToken {
-                token: Token::Other,
-                slice: &source[4..7],
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 7..7,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Other, &source[0..3], 0..3),
+            ExtractedToken::new(Token::Identifier, &source[4..5], 4..5),
+            ExtractedToken::new(Token::Other, &source[4..7], 0..3),
+            ExtractedToken::new(Token::InputEnd, "", 7..7),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -6297,36 +6092,12 @@ mod tests {
         let source = "\u{5b}\u{5b}/span]]x";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "span",
-                span: 3..7,
-            },
-            ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 7..9,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 10..10,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            ExtractedToken::new(Token::Identifier, "span", 3..7),
+            ExtractedToken::new(Token::RightBlock, "]]", 7..9),
+            ExtractedToken::new(Token::Identifier, "x", 0..1),
+            ExtractedToken::new(Token::InputEnd, "", 10..10),
         ];
         let tokenization = base.with_tokens(tokens);
         let page_info = PageInfo::dummy();
@@ -6343,21 +6114,9 @@ mod tests {
         let source = "\u{5b}\u{5b}/bibliography]]";
         let base = crate::tokenize(source);
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "\u{5b}\u{5b}/",
-                span: 0..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "bibliography",
-                span: 3..15,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            ExtractedToken::new(Token::Identifier, "bibliography", 3..15),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);

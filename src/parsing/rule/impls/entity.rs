@@ -37,7 +37,7 @@ fn try_consume_fn<'r, 't>(
     debug!("Trying to parse an HTML entity in text");
 
     let ampersand = parser.current();
-    if parser.settings().layout.legacy() || ampersand.slice != "&" {
+    if parser.settings().layout.legacy() || parser.token_slice(ampersand) != "&" {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -58,7 +58,7 @@ fn try_consume_fn<'r, 't>(
     if !adjacent
         || body[body_len - 1].token != Token::Identifier
         || semicolon.token != Token::Other
-        || semicolon.slice != ";"
+        || parser.token_slice(semicolon) != ";"
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

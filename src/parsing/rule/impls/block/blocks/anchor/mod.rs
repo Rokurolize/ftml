@@ -460,7 +460,7 @@ fn parse_fn<'r, 't>(
                         Token::BulletItem | Token::NumberedItem
                     )
                 {
-                    trailing_marker = Some(parser.token_slice(parser.current()));
+                    trailing_marker = Some(parser.current_slice());
                     parser.step()?;
                     parser.clear_start_of_line();
                 }

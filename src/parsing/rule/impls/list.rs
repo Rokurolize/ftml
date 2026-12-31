@@ -989,7 +989,7 @@ where
         return Err(parser.make_err(ParseErrorKind::ListDepthExceeded));
     }
 
-    let marker = sub_parser.token_slice(sub_parser.current());
+    let marker = sub_parser.current_slice();
     let Some(list_type) = get_list_type(sub_parser.current().token) else {
         return Ok(ListItemStep::End);
     };
@@ -1010,7 +1010,7 @@ where
         });
     let mut leading_underscore_break = false;
     if lone_underscore_break {
-        if sub_parser.token_slice(sub_parser.current()) == " " {
+        if sub_parser.current_slice() == " " {
             return Ok(ListItemStep::End);
         }
         leading_underscore_break = true;
@@ -1750,7 +1750,7 @@ where
     while close.current().token == Token::Whitespace {
         close.step()?;
     }
-    if close.token_slice(close.current()) == "\\"
+    if close.current_slice() == "\\"
         && close.look_ahead(0).is_some_and(|tok| {
             matches!(tok.token, Token::LineBreak | Token::ParagraphBreak)
         })
@@ -2282,9 +2282,7 @@ pub(crate) fn list_item_marker_here(parser: &Parser) -> Option<ListType> {
     let list_type = get_list_type(parser.current().token)?;
     let mut step = parser.clone();
     step.step().ok()?;
-    if step.current().token != Token::Whitespace
-        || step.token_slice(step.current()).len() != 1
-    {
+    if step.current().token != Token::Whitespace || step.current_slice().len() != 1 {
         return None;
     }
     Some(list_type)
@@ -2562,7 +2560,7 @@ fn advance_wikidot_quoted_list_continuation<'r, 't>(
         probe.step_n(2)?;
     }
     if probe.current().token != Token::Quote
-        || probe.token_slice(probe.current()).len() != required_depth
+        || probe.current_slice().len() != required_depth
     {
         return Ok(false);
     }
@@ -2588,7 +2586,7 @@ fn consume_matching_quote_prefix<'r, 't>(
 ) -> Result<bool, ParseError> {
     let mut probe = parser.clone();
     if probe.current().token != Token::Quote
-        || probe.token_slice(probe.current()).len() != required_depth
+        || probe.current_slice().len() != required_depth
     {
         return Ok(false);
     }
@@ -3974,7 +3972,7 @@ mod tests {
             .expect_err("an indented first item must remain literal");
         assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
         assert_eq!(parser.current().token, Token::Whitespace);
-        assert_eq!(parser.token_slice(parser.current()), " ");
+        assert_eq!(parser.current_slice(), " ");
     }
 
     #[test]
@@ -4053,7 +4051,7 @@ mod tests {
             .expect_err("missing post-bullet whitespace should not produce a list");
         assert_eq!(error.kind(), ParseErrorKind::RuleFailed);
         assert_eq!(parser.current().token, Token::BulletItem);
-        assert_eq!(parser.token_slice(parser.current()), "*");
+        assert_eq!(parser.current_slice(), "*");
 
         let tokenization = crate::tokenize("* \n* item");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -4098,7 +4096,7 @@ mod tests {
                 )
         ));
         assert_eq!(parser.current().token, Token::BulletItem);
-        assert_eq!(parser.token_slice(parser.current()), "*");
+        assert_eq!(parser.current_slice(), "*");
     }
 
     #[test]
@@ -5052,7 +5050,7 @@ mod tests {
                 )
         ));
         assert_eq!(parser.current().token, Token::BulletItem);
-        assert_eq!(parser.token_slice(parser.current()), "*");
+        assert_eq!(parser.current_slice(), "*");
 
         let tokenization = crate::tokenize("* first\n* second");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -5759,31 +5757,11 @@ mod tests {
 
         let control_source = "* \x01\n";
         let control_tokens = crate::tokenize(control_source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::BulletItem,
-                slice: "*",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 3..4,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 4..4,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::BulletItem, "*", 0..1),
+            crate::parsing::ExtractedToken::new(Token::Whitespace, " ", 1..2),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 3..4),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 4..4),
         ]);
         let mut control_parser = Parser::new(&control_tokens, &page_info, &settings);
         control_parser.step().unwrap();
@@ -5804,46 +5782,14 @@ mod tests {
 
         let heading_source = "\n+ h\n\n";
         let heading_tokens = crate::tokenize(heading_source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Heading,
-                slice: "+",
-                span: 1..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 2..3,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "h",
-                span: 3..4,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 4..5,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 5..6,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 6..6,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 0..1),
+            crate::parsing::ExtractedToken::new(Token::Heading, "+", 1..2),
+            crate::parsing::ExtractedToken::new(Token::Whitespace, " ", 2..3),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "h", 3..4),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 4..5),
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 5..6),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 6..6),
         ]);
         let mut heading_parser = Parser::new(&heading_tokens, &page_info, &settings);
         heading_parser.step().unwrap();
@@ -5873,7 +5819,7 @@ mod tests {
             .iter()
             .cloned()
             .map(|mut tok| {
-                if tok.token == Token::LineBreak && tok.slice == "\\\n" {
+                if tok.token == Token::LineBreak && tok.slice_in(source) == "\\\n" {
                     tok.token = Token::Whitespace;
                 }
                 tok

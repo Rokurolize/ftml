@@ -942,7 +942,7 @@ fn typography_owner_ranges(text: &str) -> Vec<Range<usize>> {
     ranges.extend(wikidot_block_attribute_ranges(text));
     ranges.extend(inline_math_ranges_from_tokens(tokens));
     ranges.extend(wikidot_local_link_separator_ranges(text));
-    collect_link_ranges(tokens, &mut ranges, false);
+    collect_link_ranges(text, tokens, &mut ranges, false);
     super::merge_sorted_ranges(ranges)
 }
 
@@ -1046,7 +1046,7 @@ fn typography_protected_ranges_uncached(text: &str, wikidot: bool) -> Vec<Range<
 }
 
 fn inline_math_ranges_from_tokens(
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    tokens: &[crate::parsing::ExtractedToken],
 ) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut start = None;
@@ -1980,7 +1980,7 @@ fn wikidot_angle_quote_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<
 fn wikidot_angle_quote_protected_ranges_impl(
     text: &str,
     wikidot: bool,
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    tokens: &[crate::parsing::ExtractedToken],
     math_ranges: &[Range<usize>],
 ) -> Vec<Range<usize>> {
     let mut ranges = LiteralRegionIndex::for_typography(text).ranges().to_vec();
@@ -2000,7 +2000,7 @@ fn wikidot_angle_quote_protected_ranges_impl(
         }
     }
 
-    collect_link_ranges(tokens, &mut ranges, wikidot);
+    collect_link_ranges(text, tokens, &mut ranges, wikidot);
     ranges = super::merge_sorted_ranges(ranges);
     let literal_ranges = ranges.clone();
     collect_math_ranges(tokens, text, &literal_ranges, &mut ranges, wikidot);
@@ -2008,7 +2008,8 @@ fn wikidot_angle_quote_protected_ranges_impl(
 }
 
 fn collect_link_ranges(
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    text: &str,
+    tokens: &[crate::parsing::ExtractedToken],
     ranges: &mut Vec<Range<usize>>,
     wikidot: bool,
 ) {
@@ -2046,8 +2047,9 @@ fn collect_link_ranges(
             Token::LeftBracketStar
                 if tokens.get(index + 1).is_some_and(|next| {
                     next.token == Token::Url
-                        || ((next.slice.starts_with('/') || next.slice.starts_with('#'))
-                            && !next.slice.contains(['\'', '"']))
+                        || ((next.slice_in(text).starts_with('/')
+                            || next.slice_in(text).starts_with('#'))
+                            && !next.slice_in(text).contains(['\'', '"']))
                 }) || wikidot_colon_target_after(tokens, index) =>
             {
                 single_start = Some(token.span_start());
@@ -2055,8 +2057,8 @@ fn collect_link_ranges(
             Token::LeftBracket
                 if tokens.get(index + 1).is_some_and(|next| {
                     next.token == Token::Url
-                        || (next.slice.starts_with('/')
-                            && !next.slice.contains(['\'', '"']))
+                        || (next.slice_in(text).starts_with('/')
+                            && !next.slice_in(text).contains(['\'', '"']))
                 }) || wikidot_colon_target_after(tokens, index) =>
             {
                 single_start = Some(token.span_start());
@@ -2076,7 +2078,7 @@ fn collect_link_ranges(
 }
 
 fn wikidot_colon_target_after(
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    tokens: &[crate::parsing::ExtractedToken],
     opener: usize,
 ) -> bool {
     let mut previous_end = tokens[opener].span_end();
@@ -2103,7 +2105,7 @@ fn wikidot_colon_target_after(
 }
 
 fn collect_math_ranges(
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    tokens: &[crate::parsing::ExtractedToken],
     text: &str,
     existing: &[Range<usize>],
     ranges: &mut Vec<Range<usize>>,
@@ -2127,7 +2129,7 @@ fn collect_math_ranges(
         if token.token == Token::LeftBlock
             && active.is_none()
             && !index_in_ranges(existing, token.span_start())
-            && block_name_after(tokens, index + 1)
+            && block_name_after(text, tokens, index + 1)
                 .is_some_and(|name| name.eq_ignore_ascii_case("math"))
             && (!wikidot
                 || (math_opener_owns_its_line_start(text, token.span_start())
@@ -2136,7 +2138,7 @@ fn collect_math_ranges(
             active = Some(token.span_start());
         } else if token.token == Token::LeftBlockEnd
             && active.is_some()
-            && block_name_after(tokens, index + 1)
+            && block_name_after(text, tokens, index + 1)
                 .is_some_and(|name| name.eq_ignore_ascii_case("math"))
             && let Some(close_index) = next_right_block[index]
         {
@@ -2156,7 +2158,7 @@ fn math_opener_owns_its_line_start(text: &str, opener: usize) -> bool {
 }
 
 fn math_head_protects(
-    tokens: &[crate::parsing::ExtractedToken<'_>],
+    tokens: &[crate::parsing::ExtractedToken],
     opener: usize,
     text: &str,
     next_right_block: &[Option<usize>],
@@ -2227,7 +2229,8 @@ fn math_head_chunks(head: &str) -> Vec<&str> {
 }
 
 fn block_name_after<'t>(
-    tokens: &[crate::parsing::ExtractedToken<'t>],
+    source: &'t str,
+    tokens: &[crate::parsing::ExtractedToken],
     mut index: usize,
 ) -> Option<&'t str> {
     while tokens.get(index)?.token == Token::Whitespace {
@@ -2235,7 +2238,7 @@ fn block_name_after<'t>(
         index += 1;
     }
     let token = tokens.get(index)?;
-    (token.token == Token::Identifier).then_some(token.slice)
+    (token.token == Token::Identifier).then_some(token.slice_in(source))
 }
 
 fn replace_wikidot_ellipsis_outside_literals(text: &mut String, buffer: &mut String) {
@@ -3207,44 +3210,20 @@ mod targeted_typography_edge_tests {
     #[test]
     fn colon_target_and_math_head_helpers_cover_early_returns() {
         let gap_tokens = [
-            ExtractedToken {
-                token: Token::LeftBracket,
-                slice: "[",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "a",
-                span: 2..3,
-            },
+            ExtractedToken::new(Token::LeftBracket, "[", 0..1),
+            ExtractedToken::new(Token::Identifier, "a", 2..3),
         ];
         assert!(!wikidot_colon_target_after(&gap_tokens, 0));
 
         let plain_tokens = [
-            ExtractedToken {
-                token: Token::LeftBracket,
-                slice: "[",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "a",
-                span: 1..2,
-            },
+            ExtractedToken::new(Token::LeftBracket, "[", 0..1),
+            ExtractedToken::new(Token::Identifier, "a", 1..2),
         ];
         assert!(!wikidot_colon_target_after(&plain_tokens, 0));
 
         let whitespace_tokens = [
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: "  ",
-                span: 2..4,
-            },
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
+            ExtractedToken::new(Token::Whitespace, "  ", 2..4),
         ];
         assert!(math_head_protects(
             &whitespace_tokens,
@@ -3254,16 +3233,8 @@ mod targeted_typography_edge_tests {
         ));
 
         let colon_tokens = [
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::Colon,
-                slice: ":",
-                span: 2..3,
-            },
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
+            ExtractedToken::new(Token::Colon, ":", 2..3),
         ];
         assert!(math_head_protects(
             &colon_tokens,

@@ -2315,16 +2315,8 @@ mod targeted_lookahead_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "\n ";
         let tokenization = crate::tokenize(source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LineBreak,
-                slice: "\n",
-                span: 0..1,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 1..2,
-            },
+            crate::parsing::ExtractedToken::new(Token::LineBreak, "\n", 0..1),
+            crate::parsing::ExtractedToken::new(Token::Whitespace, " ", 1..2),
         ]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!wikidot_next_line_starts_native_list(&parser));
@@ -2337,16 +2329,8 @@ mod targeted_lookahead_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "a\n\n[[a_]][!--";
         let tokenization = crate::tokenize(source).with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::LeftComment,
-                slice: "[!--",
-                span: 9..13,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 13..13,
-            },
+            crate::parsing::ExtractedToken::new(Token::LeftComment, "[!--", 9..13),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 13..13),
         ]);
         let mut parser = Parser::new_with_recursion_limit_and_user_info(
             &tokenization,

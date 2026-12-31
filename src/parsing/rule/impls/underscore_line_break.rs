@@ -227,7 +227,7 @@ where
 {
     match parser.current().token {
         Token::TripleDash => {
-            parser.token_slice(parser.current()).len() >= 4
+            parser.current_slice().len() >= 4
                 && parser.look_ahead(0).is_some_and(|token| {
                     matches!(
                         token.token,
@@ -405,7 +405,7 @@ fn strip_same_depth_quote_prefix<'r, 't>(
     };
     let mut skipped_bare_empty = false;
     while parser.current().token == Token::Quote
-        && parser.token_slice(parser.current()).len() == active_depth
+        && parser.current_slice().len() == active_depth
     {
         if let Some(outcome) = quoted_pre_break_line_rule(parser) {
             return Ok(outcome);
@@ -441,7 +441,7 @@ fn strip_same_depth_quote_prefix<'r, 't>(
 
 fn quoted_pre_break_line_rule(parser: &Parser<'_, '_>) -> Option<QuotePrefixStrip> {
     let space = parser.look_ahead(0)?;
-    if space.token != Token::Whitespace || space.slice != " " {
+    if space.token != Token::Whitespace || parser.token_slice(space) != " " {
         return None;
     }
     let marker = parser.look_ahead(1)?;
@@ -514,7 +514,7 @@ fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
 #[inline(never)]
 fn wikidot_current_is_valid_hr(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::TripleDash
-        && parser.token_slice(parser.current()).len() >= 4
+        && parser.current_slice().len() >= 4
         && parser.look_ahead(0).is_some_and(|token| {
             matches!(
                 token.token,
@@ -1219,12 +1219,8 @@ mod targeted_underscore_break_tests {
     use crate::parsing::{ExtractedToken, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn token(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]

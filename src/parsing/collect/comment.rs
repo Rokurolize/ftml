@@ -164,7 +164,7 @@ pub(crate) fn collect_comment_elided_keep<'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     link_memo: Option<LinkTargetScanMemo>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -179,7 +179,7 @@ pub(crate) fn collect_comment_elided_keep_forbidding_raw<'r, 't>(
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -207,7 +207,7 @@ pub(crate) fn collect_comment_elided_keep_from<'r, 't>(
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
     link_memo: Option<LinkTargetScanMemo>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -274,7 +274,7 @@ fn collect_comment_elided_keep_from_inner<'r, 't>(
     link_memo: Option<LinkTargetScanMemo>,
     raw_in_range: RawInRange,
     traversed: &mut Vec<usize>,
-) -> Result<(CommentElidedText<'t>, &'r ExtractedToken<'t>), ParseError>
+) -> Result<(CommentElidedText<'t>, &'r ExtractedToken), ParseError>
 where
     'r: 't,
 {
@@ -485,8 +485,8 @@ pub(crate) fn comment_closer_token_count_at(
         current.token,
         Token::RuntimeText | Token::GeneratedPageLink | Token::GeneratedTagLinks
     );
-    let trailing_hyphens = current
-        .slice
+    let trailing_hyphens = window
+        .token_slice(current)
         .bytes()
         .rev()
         .take_while(|byte| *byte == b'-')
@@ -494,9 +494,9 @@ pub(crate) fn comment_closer_token_count_at(
     if !current_is_inert
         && trailing_hyphens >= 2
         && trailing_hyphens < current.len()
-        && window
-            .get(start + 1)
-            .is_some_and(|token| token.token == Token::RightBracket && token.slice == "]")
+        && window.get(start + 1).is_some_and(|token| {
+            token.token == Token::RightBracket && window.token_slice(token) == "]"
+        })
     {
         return Some(2);
     }
@@ -512,7 +512,8 @@ pub(crate) fn comment_closer_token_count_at(
             return None;
         }
 
-        if !token.is_empty() && token.slice.bytes().all(|byte| byte == b'-') {
+        if !token.is_empty() && window.token_slice(token).bytes().all(|byte| byte == b'-')
+        {
             hyphens += token.len();
             index += 1;
             continue;
@@ -520,7 +521,7 @@ pub(crate) fn comment_closer_token_count_at(
 
         return (hyphens >= 2
             && token.token == Token::RightBracket
-            && token.slice == "]")
+            && window.token_slice(token) == "]")
             .then_some(index - start + 1);
     }
 }
@@ -535,7 +536,7 @@ pub(crate) fn elide_comments_from_literal<'t>(text: &'t str) -> Cow<'t, str> {
     let mut index = 0;
     while index < tokens.len() {
         let comment_end = if tokens[index].token == Token::LeftComment {
-            TokenWindow::from_slice(&tokens[index..])
+            TokenWindow::from_slice(&tokens[index..], text)
                 .and_then(comment_bridge_end)
                 .map(|count| tokens[index + count - 1].span_end())
         } else {
@@ -744,7 +745,9 @@ mod tests {
             .position(|token| token.token == Token::Identifier)
             .expect("identifier token should exist");
         assert_eq!(
-            comment_bridge_end(TokenWindow::from_slice(&tokens[start..]).unwrap()),
+            comment_bridge_end(
+                TokenWindow::from_slice(&tokens[start..], "tail").unwrap()
+            ),
             None
         );
         let tokenization = crate::tokenize("[!--x--]tail");
@@ -754,8 +757,10 @@ mod tests {
             .position(|token| token.token == Token::LeftComment)
             .expect("comment token should exist");
         assert!(
-            comment_bridge_end(TokenWindow::from_slice(&tokens[start..]).unwrap())
-                .is_some()
+            comment_bridge_end(
+                TokenWindow::from_slice(&tokens[start..], "[!--x--]tail").unwrap()
+            )
+            .is_some()
         );
     }
 
@@ -764,25 +769,17 @@ mod tests {
         let page_info = PageInfo::dummy();
         let settings = wikidot_settings();
         let base = crate::tokenize("@@x");
-        let custom = base.with_tokens(vec![crate::parsing::ExtractedToken {
-            token: Token::Raw,
-            slice: "@@",
-            span: 0..2,
-        }]);
+        let custom = base.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::Raw,
+            "@@",
+            0..2,
+        )]);
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(!closed_raw_span_at(&parser));
 
         let custom = base.with_tokens(vec![
-            crate::parsing::ExtractedToken {
-                token: Token::Raw,
-                slice: "@@",
-                span: 0..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Other,
-                slice: "x",
-                span: 2..3,
-            },
+            crate::parsing::ExtractedToken::new(Token::Raw, "@@", 0..2),
+            crate::parsing::ExtractedToken::new(Token::Other, "x", 2..3),
         ]);
         let parser = Parser::new(&custom, &page_info, &settings);
         assert!(!closed_raw_span_at(&parser));

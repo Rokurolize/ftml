@@ -1989,7 +1989,7 @@ fn take_simple_row_line_suffix<'r, 't>(
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => break,
             Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => break,
             _ => {
-                let slice = parser.token_slice(parser.current());
+                let slice = parser.current_slice();
                 suffix.push(text!(slice));
                 parser.step()?;
             }
@@ -3115,7 +3115,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
             }
             continue;
         }
-        let slice = parser.token_slice(parser.current());
+        let slice = parser.current_slice();
         tail_elements.push(text!(slice));
         parser.step()?;
     }
@@ -3228,7 +3228,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
                     }
                     continue;
                 }
-                let slice = parser.token_slice(parser.current());
+                let slice = parser.current_slice();
                 item_els.push(text!(slice));
                 parser.step()?;
             }
@@ -3716,7 +3716,7 @@ fn try_consume_inner_with<'r, 't>(
                 parser.current().span_start(),
             ))
     {
-        let literal = parser.token_slice(parser.current());
+        let literal = parser.current_slice();
         parser.step()?;
         return ok!(text!(literal));
     }
@@ -3738,7 +3738,7 @@ fn try_consume_inner_with<'r, 't>(
 
     if parser.settings().layout.legacy()
         && parser.current().token == Token::TableColumn
-        && parser.token_slice(parser.current()) == "||"
+        && parser.current_slice() == "||"
     {
         let pipe = parser.current().span_start();
         if let Some(plan) = legacy_unclosed_row(parser.full_text().inner(), pipe) {
@@ -3806,7 +3806,7 @@ fn try_consume_inner_with<'r, 't>(
                     early_closed_spans += spans;
                     early_closed_sizes += sizes;
                     early_closed_anchors += anchors;
-                    let run_len = parser.token_slice(parser.current()).len();
+                    let run_len = parser.current_slice().len();
                     elements.extend(
                         (run_len > 2)
                             .then(|| Element::Text(Cow::Owned("-".repeat(run_len - 2)))),
@@ -3819,7 +3819,7 @@ fn try_consume_inner_with<'r, 't>(
 
                 if parser.settings().layout.legacy()
                     && parser.current().token == Token::Other
-                    && parser.token_slice(parser.current()).len() >= 3
+                    && parser.current_slice().len() >= 3
                     && parser
                         .token_slice(parser.current())
                         .bytes()
@@ -3833,7 +3833,7 @@ fn try_consume_inner_with<'r, 't>(
                     early_closed_spans += spans;
                     early_closed_sizes += sizes;
                     early_closed_anchors += anchors;
-                    let run_len = parser.token_slice(parser.current()).len();
+                    let run_len = parser.current_slice().len();
                     elements.push(Element::Text(Cow::Owned(",".repeat(run_len - 2))));
                     parser.step()?;
                     pending_inline_closers &=
@@ -3881,7 +3881,8 @@ fn try_consume_inner_with<'r, 't>(
                 for delimiter in [SplitDelimiter::Bold, SplitDelimiter::Italics] {
                     let bit = Parser::wikidot_simple_table_split_closer_bit(delimiter);
                     if pending_inline_closers & bit == 0
-                        || !delimiter.is_half(parser.current())
+                        || !delimiter
+                            .is_half(parser.current(), parser.full_text().inner())
                     {
                         continue;
                     }
@@ -4105,8 +4106,8 @@ fn try_consume_inner_with<'r, 't>(
                     {
                         let has_marker_space =
                             cell_start.header || cell_start.align.is_some();
-                        let extra_lead_space = !has_marker_space
-                            || parser.token_slice(parser.current()).len() > 1;
+                        let extra_lead_space =
+                            !has_marker_space || parser.current_slice().len() > 1;
                         if extra_lead_space
                             && (matches!(next, Token::DoubleDash | Token::Subscript)
                                 || (parser.settings().layout.legacy()
@@ -4364,7 +4365,7 @@ fn try_consume_inner_with<'r, 't>(
                         let comment = parser.current().token == Token::LeftComment;
                         let row_block_byte = parser.current().span_start();
                         let consumed = if table_block_head_crosses_line(parser) {
-                            let literal = parser.token_slice(parser.current());
+                            let literal = parser.current_slice();
                             parser.step()?;
                             ok!(text!(literal))
                         } else {
@@ -4968,7 +4969,7 @@ fn parse_cell_start<'r, 't>(
 
             _ if span > 0
                 && parser.settings().layout.legacy()
-                && parser.token_slice(parser.current()) == "<"
+                && parser.current_slice() == "<"
                 && {
                     let mut lookahead = parser.clone();
                     lookahead.step().is_ok()
@@ -5008,7 +5009,7 @@ fn take_repeated_cell_marker<'r, 't>(
 ) -> Result<Option<&'t str>, ParseError> {
     let mut marker_end = marker_start + 1;
     let mut repeated = false;
-    while !parser.token_slice(parser.current()).is_empty()
+    while !parser.current_slice().is_empty()
         && parser
             .token_slice(parser.current())
             .bytes()
@@ -6025,7 +6026,7 @@ mod coverage_tests {
         let base = crate::tokenize(embed_anchor_src);
         let mut tokens = base.tokens().to_vec();
         for tok in &mut tokens {
-            if tok.span == (6..8) {
+            if tok.span() == (6..8) {
                 tok.token = Token::Identifier;
             }
         }
@@ -6073,7 +6074,7 @@ mod coverage_tests {
 
         let mut toks_a_bad = base_a.tokens().to_vec();
         for tok in &mut toks_a_bad {
-            if tok.span == (6..8) {
+            if tok.span() == (6..8) {
                 tok.token = Token::Identifier;
             }
         }
@@ -6103,7 +6104,7 @@ mod coverage_tests {
         let mut tokens = base.tokens().to_vec();
         let x_tok = tokens
             .iter_mut()
-            .find(|tok| tok.slice == "X")
+            .find(|tok| tok.slice_in(source) == "X")
             .expect("X token");
         x_tok.token = Token::LineBreak;
         let col_tok = tokens
@@ -6370,7 +6371,7 @@ mod corpus_coverage_tests {
 
         let source = "|| ";
         let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+            |token, slice: &'static str, span| ExtractedToken::new(token, slice, span);
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::TableColumn, "||", 0..2),
             tok(Token::Whitespace, " ", 2..3),

@@ -4,6 +4,6 @@
 
 „first” and „second”
 
-,, and ,,quote''
+,, and „quote”
 
 „sub,, and ”x''

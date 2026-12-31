@@ -235,7 +235,7 @@
                     },
                     {
                         "element": "text",
-                        "data": ",,"
+                        "data": "„"
                     },
                     {
                         "element": "text",
@@ -243,11 +243,7 @@
                     },
                     {
                         "element": "text",
-                        "data": "'"
-                    },
-                    {
-                        "element": "text",
-                        "data": "'"
+                        "data": "”"
                     }
                 ]
             }

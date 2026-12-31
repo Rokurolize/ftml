@@ -75,7 +75,7 @@ fn parse_fn<'r, 't>(
     } else {
         arguments.to_attribute_map(parser.settings())
     };
-    let element = Element::Iframe { url, attributes };
+    let element = Element::Iframe { url: Box::new(url), attributes };
 
     ok!(parser.settings().layout.legacy(); element)
 }

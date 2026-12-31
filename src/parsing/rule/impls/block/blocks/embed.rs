@@ -64,7 +64,7 @@ fn parse_fn<'r, 't>(
     let (name, mut arguments) = parser.get_head_name_map(&BLOCK_EMBED, in_head)?;
     let embed = build_embed(parser, &name, &mut arguments)?;
 
-    ok!(Element::Embed(embed))
+    ok!(Element::Embed(Box::new(embed)))
 }
 
 pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
@@ -108,15 +108,15 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
         body
     };
     match wikidot_embed_body(&body) {
-        WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(embed)),
+        WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(Box::new(embed))),
         WikidotEmbedBody::Suppressed => {
             if suppressed_keeps_paragraph {
                 ok!(
                     true;
-                    Element::Embed(Embed::Iframe {
+                    Element::Embed(Box::new(Embed::Iframe {
                         url: Cow::Borrowed(""),
                         html: Cow::Borrowed(""),
-                    })
+                    }))
                 )
             } else {
                 ok!(false; Elements::None)
@@ -125,11 +125,11 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
         WikidotEmbedBody::NoMatch => {
             let mut attributes = AttributeMap::new();
             attributes.insert("class", cow!("error-block"));
-            let element = Element::Container(Container::new(
+            let element = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("Sorry, no match for the embedded content.")],
                 attributes,
-            ));
+            )));
 
             ok!(false; element)
         }

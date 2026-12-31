@@ -325,7 +325,7 @@ fn wikidot_tabview_failed_content_gate(items: &[TabViewItem]) -> bool {
                     joined.push('[');
                     wikidot_failed_tab_push_link_target(&mut joined, link);
                     joined.push(' ');
-                    match label {
+                    match label.as_ref() {
                         LinkLabel::Text(text)
                         | LinkLabel::TextPreservingNul(text)
                         | LinkLabel::Slug(text)
@@ -572,7 +572,7 @@ fn prose_line<'t>(content: Vec<Element<'t>>) -> Vec<Element<'t>> {
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                inline.extend(Vec::<Element<'t>>::from(container));
+                inline.extend(Vec::<Element<'t>>::from(*container));
             }
             other => inline.push(other),
         }
@@ -595,7 +595,7 @@ fn tabview_tail_element<'t>(mut tail: Vec<Element<'t>>) -> Element<'t> {
     }
     let mut attributes = AttributeMap::new();
     attributes.insert_raw(cow!(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER), cow!(""));
-    Element::Container(Container::new(ContainerType::Div, tail, attributes))
+    Element::Container(Box::new(Container::new(ContainerType::Div, tail, attributes)))
 }
 
 fn wikidot_tab_starts_with_scored_anchor(source: &str, start: usize) -> bool {
@@ -686,14 +686,14 @@ fn normalize_wikidot_tab_leading_scored_anchor<'t>(
         let Element::Container(container) = elements.remove(0) else {
             unreachable!("first_is_single_anchor_para verified container");
         };
-        let inner = Vec::<Element<'t>>::from(container);
+        let inner = Vec::<Element<'t>>::from(*container);
         elements.splice(0..0, inner);
     } else if matches!(
         &elements[1],
         Element::Container(container) if container.ctype() == ContainerType::Paragraph
     ) && let Element::Container(first) = elements.remove(0)
     {
-        let inner = Vec::<Element<'t>>::from(first);
+        let inner = Vec::<Element<'t>>::from(*first);
         let Some(Element::Container(second)) = elements.first_mut() else {
             unreachable!("elements[1] verified paragraph container");
         };
@@ -1397,11 +1397,11 @@ fn form_quote_scan_segment<'t>(
     stack.pop_line_break();
     let mut formed = stack.into_elements();
     for _ in 0..wrap_depth {
-        formed = vec![Element::Container(Container::new(
+        formed = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             formed,
             AttributeMap::new(),
-        ))];
+        )))];
     }
     formed
 }
@@ -1423,11 +1423,11 @@ fn empty_blockquote_nest<'t>(nesting: usize) -> Vec<Element<'t>> {
     for _ in 0..nesting {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_EMPTY_QUOTE_MARKER, cow!(""));
-        inner = vec![Element::Container(Container::new(
+        inner = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             inner,
             attributes,
-        ))];
+        )))];
     }
     inner
 }
@@ -1501,7 +1501,7 @@ fn wikidot_split_tab_panel_element<'t>(
         cow!(crate::tree::WIKIDOT_TAB_PANEL_MARKER),
         std::borrow::Cow::Owned(index.to_string()),
     );
-    Element::Container(Container::new(ContainerType::Div, elements, attributes))
+    Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)))
 }
 
 fn quote_scan_segment_open_depth(segment: &[Element]) -> usize {
@@ -3102,11 +3102,11 @@ fn parse_tab<'r, 't>(
             if leftover_gap.is_some() {
                 elements.insert(
                     0,
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![text],
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
             } else {
                 elements.insert(0, text);
@@ -3129,11 +3129,11 @@ fn parse_tab<'r, 't>(
             elements.splice(
                 0..0,
                 (!elements.is_empty()).then(|| {
-                    Element::Container(Container::new(
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![Element::LineBreak],
                         AttributeMap::new(),
-                    ))
+                    )))
                 }),
             );
         }
@@ -3795,8 +3795,8 @@ body
     fn gate_link<'t>(link: LinkLocation<'t>, label: LinkLabel<'t>) -> Element<'t> {
         Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link,
-            label,
+            link: Box::new(link),
+            label: Box::new(label),
             target: None,
         }
     }
@@ -4080,37 +4080,37 @@ body
             std::num::NonZeroU32::new(2).unwrap()
         )));
         assert!(!element_is_plain_prose(&Element::HorizontalRule));
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ));
+        )));
         assert!(element_is_plain_prose(&paragraph));
-        let paragraph_with_rule = Element::Container(Container::new(
+        let paragraph_with_rule = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::HorizontalRule],
             AttributeMap::new(),
-        ));
+        )));
         assert!(!element_is_plain_prose(&paragraph_with_rule));
-        let div = Element::Container(Container::new(
+        let div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ));
+        )));
         assert!(!element_is_plain_prose(&div));
 
         assert!(prose_line(Vec::new()).is_empty());
         assert!(prose_line(vec![Element::LineBreak]).is_empty());
         let line = prose_line(vec![Element::Text(std::borrow::Cow::Borrowed("a"))]);
         assert_eq!(line.len(), 2);
-        let line = prose_line(vec![Element::Container(Container::new(
+        let line = prose_line(vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(std::borrow::Cow::Borrowed("a")),
                 Element::LineBreak,
             ],
             AttributeMap::new(),
-        ))]);
+        )))]);
         assert_eq!(line.len(), 2);
     }
 
@@ -4182,18 +4182,18 @@ body
             ContainerType::Div,
             ContainerType::Blockquote,
         ] {
-            let element = Element::Container(Container::new(
+            let element = Element::Container(Box::new(Container::new(
                 ctype,
                 Vec::new(),
                 AttributeMap::new(),
-            ));
+            )));
             assert!(wikidot_tab_scored_anchor_unwraps_before(&element));
         }
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         assert!(!wikidot_tab_scored_anchor_unwraps_before(&paragraph));
         assert!(!wikidot_tab_scored_anchor_unwraps_before(&Element::Text(
             std::borrow::Cow::Borrowed("a")
@@ -4205,7 +4205,7 @@ body
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
         };
         assert!(is_single_scored_anchor_elements(&[anchor]));
         assert!(!is_single_scored_anchor_elements(&[]));
@@ -4271,11 +4271,11 @@ body
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 2);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 1);
         assert!(matches!(
@@ -4290,15 +4290,15 @@ body
             ))]),
             0
         );
-        let nested = vec![Element::Container(Container::new(
+        let nested = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 vec![Element::Text(std::borrow::Cow::Borrowed("a"))],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ))];
+        )))];
         assert_eq!(quote_scan_segment_open_depth(&nested), 2);
 
         assert_eq!(quote_scan_open_depth(&[]), 0);
@@ -4402,14 +4402,14 @@ body
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(std::borrow::Cow::Borrowed("a")),
                 Element::LineBreak,
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
         assert!(matches!(
@@ -4417,19 +4417,19 @@ body
             Element::Container(container) if container.elements().len() == 1
         ));
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert!(elements.is_empty());
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_wikidot_quote_tab_body_break(&mut elements);
         assert_eq!(elements.len(), 1);
     }
@@ -4454,11 +4454,11 @@ body
             Element::Text(std::borrow::Cow::Borrowed("a")),
             Element::Text(std::borrow::Cow::Borrowed("b")),
         ]));
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::HorizontalRule],
             AttributeMap::new(),
-        ));
+        )));
         assert!(tab_title_single_construct(&[paragraph]));
     }
 
@@ -4519,18 +4519,18 @@ mod targeted_tabs_tests {
 
         let mut elements = vec![Element::Text(Cow::Borrowed("tail"))];
         eject_collapsible_row_suffix_paragraph(&mut elements);
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(Cow::Borrowed("||")),
                 Element::Text(Cow::Borrowed("x")),
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         let tail = eject_collapsible_row_suffix_paragraph(&mut elements);
         assert!(tail.is_some());
         assert!(elements.is_empty());
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::Text(Cow::Borrowed("x")),
@@ -4538,7 +4538,7 @@ mod targeted_tabs_tests {
                 Element::Text(Cow::Borrowed("y")),
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         assert!(eject_collapsible_row_suffix_paragraph(&mut elements).is_some());
 
         let mut elements = vec![Element::Text(Cow::Borrowed("x"))];
@@ -4546,15 +4546,15 @@ mod targeted_tabs_tests {
         assert!(
             matches!(elements.last(), Some(Element::Container(c)) if c.ctype() == ContainerType::Blockquote)
         );
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
 
         let mut units: Vec<QuoteEscapedUnit<'static>> = Vec::new();
@@ -4733,27 +4733,27 @@ mod targeted_tabs_batch4_tests {
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
         };
-        let first = Element::Container(Container::new(
+        let first = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![anchor.clone()],
             AttributeMap::new(),
-        ));
-        let second = Element::Container(Container::new(
+        )));
+        let second = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![first.clone(), second];
         normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
         assert!(matches!(elements.first(), Some(Element::Anchor { .. })));
 
-        let second = Element::Container(Container::new(
+        let second = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut elements = vec![first, second];
         normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
         assert_eq!(elements.len(), 1);
@@ -5626,11 +5626,11 @@ mod targeted_tabs_batch5_tests {
         parser.set_native_blockquote_depth(Some(1));
         parser.install_quote_body_cursor_with_literal_residuals(1);
         parser.push_quote_escaped_unit(QuoteEscapedUnit::Elements(
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 AttributeMap::new(),
-            ))],
+            )))],
             false,
         ));
         let success = parse_tabview(&mut parser, "tabview", opener, false, false, false)
@@ -5642,11 +5642,11 @@ mod targeted_tabs_batch5_tests {
 
     #[test]
     fn tabs_append_blockquote_tail_nested() {
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             Vec::new(),
             AttributeMap::new(),
-        ))];
+        )))];
         append_blockquote_tail(&mut elements, 1);
         assert_eq!(elements.len(), 1);
     }

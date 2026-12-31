@@ -398,7 +398,7 @@ fn finish_gallery<'r, 't>(
                     &generated,
                 ))
             } else {
-                Element::Gallery(Gallery::new_cow(
+                Element::Gallery(Box::new(Gallery::new_cow(
                     gallery_stored_source(
                         source,
                         opener_start,
@@ -410,7 +410,7 @@ fn finish_gallery<'r, 't>(
                     ),
                     arguments,
                     GallerySelection::Explicit(entries),
-                ))
+                )))
             };
             if residual_close_bracket && wikidot {
                 parser.mark_wikidot_mixed_paragraph_ownership();
@@ -434,7 +434,7 @@ fn finish_gallery<'r, 't>(
         entries_consumed = consume_fused_gallery_entries(parser, source, head_end);
     }
 
-    let gallery = Element::Gallery(Gallery::new_cow(
+    let gallery = Element::Gallery(Box::new(Gallery::new_cow(
         gallery_stored_source(
             source,
             opener_start,
@@ -446,7 +446,7 @@ fn finish_gallery<'r, 't>(
         ),
         arguments,
         GallerySelection::CurrentPageFiles,
-    ));
+    )));
     let channel_residual = parser
         .fused_name_residual()
         .is_some_and(|position| position > opener_start && position <= head_end);

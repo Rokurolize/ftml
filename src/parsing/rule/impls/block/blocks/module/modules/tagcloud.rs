@@ -58,7 +58,10 @@ mod tests {
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
         let element = tree.elements.first().expect("tagcloud element");
-        let Element::Module(Module::TagCloud { arguments }) = element else {
+        let Element::Module(module) = element else {
+            return Vec::new();
+        };
+        let Module::TagCloud { arguments } = module.as_ref() else {
             return Vec::new();
         };
 

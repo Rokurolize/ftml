@@ -71,7 +71,7 @@ where
         (ContainerType::Superscript, Token::Superscript)
     };
     Ok(Some(CellCrossingScript {
-        element: Element::Container(Container::new(ctype, body, AttributeMap::new())),
+        element: Element::Container(Box::new(Container::new(ctype, body, AttributeMap::new()))),
         closer,
         errors,
     }))

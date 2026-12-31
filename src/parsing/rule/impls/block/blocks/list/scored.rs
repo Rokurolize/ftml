@@ -193,7 +193,7 @@ pub(super) fn collapse_wikidot_scored_div_li_blank_breaks<'t>(
                     if prev_was_simple_table
                         && container.ctype() == ContainerType::Paragraph =>
                 {
-                    out.extend(Vec::from(container));
+                    out.extend(Vec::from(*container));
                     prev_was_simple_table = false;
                 }
                 other => {
@@ -233,11 +233,11 @@ pub(super) fn collapse_wikidot_scored_div_li_blank_breaks<'t>(
         && out[pos..].iter().any(|el| !el.is_whitespace())
     {
         let tail = out.split_off(pos);
-        out.push(Element::Container(Container::new(
+        out.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail,
             AttributeMap::new(),
-        )));
+        ))));
     }
     *elements = out;
 }
@@ -293,7 +293,7 @@ pub(super) fn wrap_wikidot_malformed_scored_items(
         }
         let paragraph =
             Container::new(ContainerType::Paragraph, line, AttributeMap::new());
-        elements.push(Element::Container(paragraph));
+        elements.push(Element::Container(Box::new(paragraph)));
     }
 }
 
@@ -559,11 +559,11 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
                             group_elements.extend(dl_item.value_elements);
                         }
                         if group_index + 1 < def_groups.len() {
-                            out.push(Element::Container(Container::new(
+                            out.push(Element::Container(Box::new(Container::new(
                                 ContainerType::Paragraph,
                                 group_elements,
                                 AttributeMap::new(),
-                            )));
+                            ))));
                         } else {
                             out.extend(group_elements);
                         }
@@ -583,7 +583,7 @@ pub(super) fn neutralize_wikidot_scored_block_boundary_deflist<'t>(
             }
             out.push(el);
         }
-        *elements = out;
+        **elements = out;
     }
 }
 
@@ -620,7 +620,7 @@ pub(super) fn unwrap_wikidot_scored_li_paragraphs<'t>(elements: &mut Vec<Element
     let Some(Element::Container(container)) = elements.pop() else {
         unreachable!();
     };
-    let mut tail = Vec::from(container);
+    let mut tail = Vec::from(*container);
     neutralize_wikidot_unmatched_double_dash(elements);
     neutralize_wikidot_unmatched_double_dash(&mut tail);
     elements.extend(tail);
@@ -1503,10 +1503,10 @@ mod scored_deflist_tests {
     fn reconcile_nested_scored_strips_literal_li_close() {
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("a[[/li]]b")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("a[[/li]]b")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1564,14 +1564,14 @@ mod scored_deflist_tests {
         let tokenization = crate::tokenize(source);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         let mut items = vec![ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 text!("x"),
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![text!("tail")],
                     AttributeMap::new(),
-                )),
-            ],
+                ))),
+            ]),
             attributes: AttributeMap::new(),
         }];
         apply_wikidot_scored_trailing_unwrap(
@@ -1599,15 +1599,15 @@ mod scored_deflist_tests {
     fn neutralize_unterminated_explicit_item_shapes() {
         let mut items = vec![
             ListItem::Elements {
-                elements: vec![
+                elements: Box::new(vec![
                     text!("next"),
                     Element::LineBreak,
                     Element::DefinitionList(vec![dl_item("a", "b")]),
-                ],
+                ]),
                 attributes: AttributeMap::new(),
             },
             ListItem::Elements {
-                elements: vec![text!("tail")],
+                elements: Box::new(vec![text!("tail")]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -1624,15 +1624,15 @@ mod scored_deflist_tests {
 
         let mut crossed = vec![
             ListItem::Elements {
-                elements: vec![
+                elements: Box::new(vec![
                     text!("a"),
                     Element::LineBreak,
                     Element::DefinitionList(vec![dl_item("x", "y")]),
-                ],
+                ]),
                 attributes: AttributeMap::new(),
             },
             ListItem::Elements {
-                elements: vec![text!("b")],
+                elements: Box::new(vec![text!("b")]),
                 attributes: AttributeMap::new(),
             },
         ];

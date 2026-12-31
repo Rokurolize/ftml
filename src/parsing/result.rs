@@ -282,7 +282,7 @@ mod tests {
 
         let item = Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![text!("item")],
+            elements: Box::new(vec![text!("item")]),
         }));
 
         let rejected =

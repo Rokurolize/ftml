@@ -265,7 +265,7 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
             &Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
@@ -329,7 +329,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: false,
             }],
             ..SyntaxTree::default()
@@ -363,7 +363,7 @@ mod tests {
         }
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("Éclair"),
+                name: Box::new(cow!("Éclair")),
                 show_avatar: false,
             }],
             ..SyntaxTree::default()
@@ -384,7 +384,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: true,
             }],
             ..SyntaxTree::default()
@@ -426,7 +426,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tree = SyntaxTree {
             elements: vec![Element::User {
-                name: cow!("SYSTEM"),
+                name: Box::new(cow!("SYSTEM")),
                 show_avatar: true,
             }],
             ..SyntaxTree::default()

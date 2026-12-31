@@ -29,7 +29,7 @@ pub const RULE_BIBCITE: Rule = Rule {
 
 fn bibliography_cite(label: Cow<'_, str>) -> Element<'_> {
     Element::BibliographyCite {
-        label,
+        label: Box::new(label),
         brackets: false,
         inline: true,
     }
@@ -188,7 +188,7 @@ mod tests {
                     brackets,
                     inline,
                 },
-            ] if label == "alpha" && !brackets && *inline
+            ] if label.as_ref() == "alpha" && !brackets && *inline
         ));
     }
 

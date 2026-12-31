@@ -783,7 +783,7 @@ mod targeted_math_helpers_tests {
         let open = [
             Element::Text(cow!("pre")),
             Element::Anchor {
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 target: Some(AnchorTarget::NewTab),
             },

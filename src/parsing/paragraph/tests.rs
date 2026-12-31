@@ -109,11 +109,11 @@ fn utf8_multibyte_paragraph_helpers_do_not_panic() {
 }
 
 fn paragraph<'t>(elements: Vec<Element<'t>>) -> Element<'t> {
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         elements,
         AttributeMap::new(),
-    ))
+    )))
 }
 
 #[test]
@@ -600,7 +600,7 @@ fn image(alignment: Option<FloatAlignment>) -> Element<'static> {
 }
 
 fn simple_table() -> Element<'static> {
-    Element::Table(Table {
+    Element::Table(Box::new(Table {
         table_type: TableType::Simple,
         attributes: AttributeMap::new(),
         rows: vec![TableRow {
@@ -613,14 +613,14 @@ fn simple_table() -> Element<'static> {
                 elements: vec![text!("c")],
             }],
         }],
-    })
+    }))
 }
 
 fn explicit_list() -> Element<'static> {
     Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::new(),
-        items: Vec::new(),
+        items: Box::new(Vec::new()),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
         wikidot_unclosed: false,

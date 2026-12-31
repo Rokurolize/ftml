@@ -123,7 +123,7 @@ where
             }
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter_mut() {
                 match item {
                     ListItem::Elements { elements, .. } => {
                         rewrite_elements(elements, apply_typography, classify)?;
@@ -306,10 +306,11 @@ impl SeamEdit {
 
 fn last_element_is_url_owner(elements: &[Element<'_>]) -> bool {
     match elements.last() {
-        Some(Element::Link {
-            link: crate::tree::LinkLocation::Url(_),
-            ..
-        }) => true,
+        Some(Element::Link { link, .. })
+            if matches!(link.as_ref(), crate::tree::LinkLocation::Url(_)) =>
+        {
+            true
+        }
         Some(Element::Text(text)) => dash_run_is_url_owned(text, text.len()),
         _ => false,
     }
@@ -528,8 +529,8 @@ mod targeted_seam_tests {
         ))]));
         assert!(last_element_is_url_owner(&[Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link: crate::tree::LinkLocation::Url(Cow::Borrowed("https://example.test")),
-            label: crate::tree::LinkLabel::Text(Cow::Borrowed("x")),
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed("https://example.test"))),
+            label: Box::new(crate::tree::LinkLabel::Text(Cow::Borrowed("x"))),
             target: None,
         }]));
         assert!(!last_element_is_url_owner(&[]));

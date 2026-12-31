@@ -210,7 +210,7 @@ fn parse_fn<'r, 't>(
     let element = Element::TableOfContents {
         align,
         attributes,
-        wikidot_label_spans: Vec::new(),
+        wikidot_label_spans: Box::new(Vec::new()),
     };
     if parser.settings().layout.legacy()
         && let Some(clear_float) = legacy_toc_suffix_clear_float(parser)

@@ -316,11 +316,11 @@ fn parse_note_block<'r, 't>(
         None
     };
 
-    let element = Element::Container(Container::new(
+    let element = Element::Container(Box::new(Container::new(
         ContainerType::Note,
         elements,
         arguments.to_attribute_map(parser.settings()),
-    ));
+    )));
 
     if let Some((sibling_elements, extra_errors)) = crossed_sibling_li_list {
         let mut errors = errors;
@@ -439,7 +439,7 @@ fn parse_note_block<'r, 't>(
                     if remainder.is_empty() && at_eof {
                         output.push(Element::List {
                             ltype: ListType::Bullet,
-                            items: Vec::new(),
+                            items: Box::new(Vec::new()),
                             attributes: AttributeMap::new(),
                             wikidot_explicit_block: false,
                             wikidot_marker_head_spawn: false,
@@ -579,7 +579,7 @@ fn wikidot_crossed_item_text(elements: &[Element<'_>], out: &mut String) {
                 wikidot_crossed_item_text(container.elements(), out);
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             wikidot_crossed_item_text(elements, out);
@@ -817,11 +817,11 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
             if para.iter().any(|el| matches!(el, Element::Table(_))) {
                 output.extend(para);
             } else {
-                output.push(Element::Container(Container::new(
+                output.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     para,
                     AttributeMap::new(),
-                )));
+                ))));
             }
         }
         current.extend(tail_elements);
@@ -842,11 +842,11 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
             tail.push(text!(" "));
         }
         tail.push(Element::Text(std::borrow::Cow::Borrowed(closer_text)));
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail,
             AttributeMap::new(),
-        )));
+        ))));
         Ok(Some((output, errors)))
     } else {
         let mut output = Vec::with_capacity(current.len() + tail_elements.len() + 2);
@@ -858,11 +858,11 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
             .last()
             .is_some_and(|element| !element.paragraph_safe())
         {
-            output.push(Element::Container(Container::new(
+            output.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![closer],
                 AttributeMap::new(),
-            )));
+            ))));
         } else {
             output.push(closer);
         }
@@ -932,7 +932,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         }
         items.push(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: item_elements,
+            elements: Box::new(item_elements),
         });
     }
 
@@ -1019,10 +1019,10 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
         tail_elements.push(Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: none_attrs,
-                elements: vec![text!(closer_text)],
-            }],
+                elements: Box::new(vec![text!(closer_text)]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -1042,7 +1042,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
             vec![Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items,
+                items: Box::new(items),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
@@ -1058,14 +1058,14 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
     );
     items.push(ListItem::Elements {
         attributes: none_attrs,
-        elements: vec![text!(closer_text)],
+        elements: Box::new(vec![text!(closer_text)]),
     });
 
     Ok(Some((
         vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -1452,10 +1452,10 @@ mod tests {
 
         let nested = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Borrowed("b"))],
-            }],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("b"))]),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1463,15 +1463,15 @@ mod tests {
         };
         let elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![
+            items: Box::new(vec![
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(Cow::Borrowed("a"))],
+                    elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
                 },
                 ListItem::SubList {
                     element: Box::new(nested),
                 },
-            ],
+            ]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1490,10 +1490,10 @@ mod tests {
         let sublist_items = vec![ListItem::SubList {
             element: Box::new(Element::List {
                 ltype: ListType::Bullet,
-                items: vec![ListItem::Elements {
+                items: Box::new(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(Cow::Borrowed("[[div]]"))],
-                }],
+                    elements: Box::new(vec![Element::Text(Cow::Borrowed("[[div]]"))]),
+                }]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -1506,7 +1506,7 @@ mod tests {
         ));
         let opener_items = vec![ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![Element::Text(Cow::Borrowed("x [[div]] y"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("x [[div]] y"))]),
         }];
         assert!(super::wikidot_crossed_item_has_literal_block_opener(
             &opener_items,
@@ -1615,10 +1615,10 @@ mod tests {
         }
         let body = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Borrowed("[[note"))],
-            }],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("[[note"))]),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1645,7 +1645,7 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let body = vec![Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1752,10 +1752,10 @@ mod targeted_batch4_tests {
         }
         let body = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("[[note]]")],
-            }],
+                elements: Box::new(vec![text!("[[note]]")]),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1793,10 +1793,10 @@ mod targeted_batch4_tests {
             }
             let body = vec![Element::List {
                 ltype: ListType::Bullet,
-                items: vec![ListItem::Elements {
+                items: Box::new(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("[[div]]")],
-                }],
+                    elements: Box::new(vec![text!("[[div]]")]),
+                }]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -1821,7 +1821,7 @@ mod targeted_batch4_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let body = vec![Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1859,10 +1859,10 @@ mod targeted_batch5_tests {
     fn explicit_list_body() -> Vec<Element<'static>> {
         vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: Vec::new(),
-            }],
+                elements: Box::new(Vec::new()),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,

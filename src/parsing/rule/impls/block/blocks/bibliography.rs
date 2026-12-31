@@ -329,11 +329,11 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
                 preceding.push(element);
             }
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             preceding,
             AttributeMap::new(),
-        )));
+        ))));
         for (position, code) in codes.into_iter().enumerate() {
             output.push(text!("\n"));
             output.push(code);
@@ -356,11 +356,11 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
                 following.push(element);
             }
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             following,
             AttributeMap::new(),
-        )));
+        ))));
         index = cursor + 1;
     }
     *elements = output;
@@ -427,7 +427,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -436,7 +436,7 @@ fn parse_fn<'r, 't>(
         let index = parser.push_bibliography(bibliography);
         while parser.current().token != Token::InputEnd && parser.step().is_ok() {}
         return ok!(
-            Element::BibliographyBlock { index, title, hide },
+            Element::BibliographyBlock { index, title: title.map(Box::new), hide },
             Vec::new()
         );
     }
@@ -455,7 +455,7 @@ fn parse_fn<'r, 't>(
             let Element::Container(container) = first else {
                 unreachable!();
             };
-            elements.splice(0..0, Vec::from(container));
+            elements.splice(0..0, Vec::from(*container));
         }
         let line_start = source[..opener_start]
             .rfind('\n')
@@ -514,11 +514,11 @@ fn parse_fn<'r, 't>(
                 }
                 elements.push(Element::Text(cow!(&source[closer_start..closer_end])));
             } else {
-                elements.push(Element::Container(Container::new(
+                elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![Element::Text(cow!(&source[closer_start..closer_end]))],
                     AttributeMap::new(),
-                )));
+                ))));
             }
         }
         return ok!(false; elements, errors);
@@ -698,7 +698,7 @@ fn parse_fn<'r, 't>(
         bibliography.add_residual(Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -773,7 +773,7 @@ fn parse_fn<'r, 't>(
     }
 
     let index = parser.push_bibliography(bibliography);
-    let block = Element::BibliographyBlock { index, title, hide };
+    let block = Element::BibliographyBlock { index, title: title.map(Box::new), hide };
     let frames = if wikidot_candidate {
         wikidot_crossed_frames(parser, body_start)
     } else {
@@ -890,7 +890,7 @@ where
             let mut attributes = AttributeMap::new();
             attributes.insert("class", Cow::Borrowed("bibitem"));
             attributes.insert("id", Cow::Owned(format!("bibitem-{citation}")));
-            Element::Container(Container::new(ContainerType::Div, contents, attributes))
+            Element::Container(Box::new(Container::new(ContainerType::Div, contents, attributes)))
         })
         .collect()
 }
@@ -924,14 +924,22 @@ fn rebuild_bibliography_residual_bracket_links<'t>(elements: &mut Vec<Element<'t
         );
         let Some(Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(target),
-            label: LinkLabel::Url,
+            link,
+            label,
             ..
         }) = elements.get(index + 1)
         else {
             index += 1;
             continue;
         };
+        let LinkLocation::Url(target) = link.as_ref() else {
+            index += 1;
+            continue;
+        };
+        if !matches!(label.as_ref(), LinkLabel::Url) {
+            index += 1;
+            continue;
+        }
         if !bracket_open {
             index += 1;
             continue;
@@ -963,8 +971,8 @@ fn rebuild_bibliography_residual_bracket_links<'t>(elements: &mut Vec<Element<'t
         };
         let link = Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Owned(target)),
-            label: LinkLabel::Text(Cow::Owned(label.to_owned())),
+            link: Box::new(LinkLocation::Url(Cow::Owned(target))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(label.to_owned()))),
             target: None,
         };
         elements.splice(index..=close, [link]);
@@ -999,11 +1007,11 @@ fn convert_nested_bibliography_items<'t>(
                 let mut attributes = AttributeMap::new();
                 attributes.insert("class", Cow::Borrowed("bibitem"));
                 attributes.insert("id", Cow::Owned(format!("bibitem-{citation}")));
-                output.push(Element::Container(Container::new(
+                output.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     contents,
                     attributes,
-                )));
+                ))));
             }
         }
         *children = output;
@@ -1084,8 +1092,8 @@ fn wikidot_crossed_bibliography_residual<'t>(
         text!("[ "),
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Borrowed(target)),
-            label: LinkLabel::Text(Cow::Borrowed(label)),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed(target))),
+            label: Box::new(LinkLabel::Text(Cow::Borrowed(label))),
             target: None,
         },
         text!("]"),
@@ -1423,7 +1431,7 @@ mod tests {
             &tree.elements[0],
             Element::BibliographyBlock { index, title, hide }
                 if *index == 0
-                    && title.as_deref() == Some("Works")
+                    && title.as_deref().map(Cow::as_ref) == Some("Works")
                     && *hide
         ));
 
@@ -1940,8 +1948,8 @@ mod tests {
     fn bibliography_bracket_link_and_nested_item_helpers_cover_empty_values() {
         let link = Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(cow!("https://example.com")),
-            label: LinkLabel::Url,
+            link: Box::new(LinkLocation::Url(cow!("https://example.com"))),
+            label: Box::new(LinkLabel::Url),
             target: None,
         };
         let mut elements = vec![text!("["), link, text!("label]x")];
@@ -1953,19 +1961,19 @@ mod tests {
             key_elements: Vec::new(),
             value_elements: Vec::new(),
         };
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::DefinitionList(vec![item.clone()])],
             AttributeMap::new(),
-        ));
+        )));
         let mut bibliography = Bibliography::new();
         convert_nested_bibliography_items(&mut element, &mut bibliography);
         item.value_elements.push(text!("value"));
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![Element::DefinitionList(vec![item])],
             AttributeMap::new(),
-        ));
+        )));
         convert_nested_bibliography_items(&mut element, &mut bibliography);
         assert_eq!(bibliography.slice().len(), 2);
     }

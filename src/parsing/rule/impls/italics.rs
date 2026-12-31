@@ -282,16 +282,16 @@ fn collect_ambiguous_crossed_bold_italics<'r, 't>(
     )?;
     assert_step(parser, Token::Bold)?;
 
-    let bold = Element::Container(Container::new(
+    let bold = Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         vec![text!(source)],
         AttributeMap::new(),
-    ));
-    let italics = Element::Container(Container::new(
+    )));
+    let italics = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![bold],
         AttributeMap::new(),
-    ));
+    )));
     success_elements(italics)
 }
 
@@ -364,11 +364,11 @@ fn collect_crossed_bold_italics<'r, 't>(
 
     let (inner, errors, paragraph_safe) = inner.into();
     let elements = inner.into_iter().collect();
-    let outer = Element::Container(Container::new(
+    let outer = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         elements,
         AttributeMap::new(),
-    ));
+    )));
 
     Ok(ParseSuccess::new(outer.into(), errors, paragraph_safe))
 }

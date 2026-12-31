@@ -595,7 +595,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 inline.push(Element::LineBreak);
             }
             let anchor = Element::Anchor {
-                elements: inline,
+                elements: Box::new(inline),
                 attributes,
                 target,
             };
@@ -620,7 +620,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
         WikidotScoredAnchorBlockKind::VoidBlockOnly => {
             let mut out = Vec::with_capacity(body_elements.len() + 2);
             out.push(Element::Anchor {
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes,
                 target,
             });
@@ -702,7 +702,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                     out.push(text!(" "));
                 }
                 out.push(Element::Anchor {
-                    elements: Vec::new(),
+                    elements: Box::new(Vec::new()),
                     attributes: attributes.clone(),
                     target,
                 });
@@ -734,7 +734,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                     return;
                 }
                 let wrapped = Element::Anchor {
-                    elements: std::mem::take(pending),
+                    elements: Box::new(std::mem::take(pending)),
                     attributes: attributes.clone(),
                     target,
                 };
@@ -744,11 +744,11 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                         parser.record_wikidot_crossed_ol_anchor_bare();
                     }
                 } else {
-                    out.push(Element::Container(Container::new(
+                    out.push(Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![wrapped],
                         AttributeMap::new(),
-                    )));
+                    ))));
                 }
             };
             for element in body_elements {
@@ -792,15 +792,15 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                             "style",
                             std::borrow::Cow::Borrowed(cf.wd_html_style()),
                         );
-                        out.push(Element::Container(Container::new(
+                        out.push(Element::Container(Box::new(Container::new(
                             ContainerType::Div,
                             vec![Element::Anchor {
-                                elements: Vec::new(),
+                                elements: Box::new(Vec::new()),
                                 attributes: attributes.clone(),
                                 target,
                             }],
                             div_attrs,
-                        )));
+                        ))));
                     }
                     Element::Container(mut container)
                         if matches!(container.ctype(), ContainerType::Header(_)) =>
@@ -828,7 +828,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                                 AttributeMap::new(),
                             );
                             container.elements_mut().push(Element::Anchor {
-                                elements: vec![Element::Container(label)],
+                                elements: Box::new(vec![Element::Container(Box::new(label))]),
                                 attributes: attributes.clone(),
                                 target,
                             });
@@ -851,7 +851,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             if saw_void_block && !pending_inline.is_empty() {
                 let mut p_elems = vec![Element::Anchor {
-                    elements: std::mem::take(&mut pending_inline),
+                    elements: Box::new(std::mem::take(&mut pending_inline)),
                     attributes: attributes.clone(),
                     target,
                 }];
@@ -879,11 +879,11 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                         }
                     }
                 }
-                out.push(Element::Container(Container::new(
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     p_elems,
                     AttributeMap::new(),
-                )));
+                ))));
             } else {
                 flush_inline(
                     &mut pending_inline,
@@ -934,7 +934,7 @@ where
 {
     let mut out = Vec::with_capacity(body_elements.len() + 3);
     out.push(Element::Anchor {
-        elements: Vec::new(),
+        elements: Box::new(Vec::new()),
         attributes,
         target,
     });
@@ -951,11 +951,11 @@ where
                 pending_inline.pop();
             }
             if !pending_inline.is_empty() {
-                out.push(Element::Container(Container::new(
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     std::mem::take(&mut pending_inline),
                     AttributeMap::new(),
-                )));
+                ))));
             }
             out.push(element);
         } else {
@@ -1003,11 +1003,11 @@ where
                 }
             }
         }
-        out.push(Element::Container(Container::new(
+        out.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             pending_inline,
             AttributeMap::new(),
-        )));
+        ))));
     }
     ok!(false; Elements::Multiple(out), errors)
 }

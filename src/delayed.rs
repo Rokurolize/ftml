@@ -825,7 +825,7 @@ pub fn parse_delayed_list<'t>(
                 Element::Container(container)
                     if container.ctype() == crate::tree::ContainerType::Paragraph =>
                 {
-                    container.into()
+                    (*container).into()
                 }
                 element => vec![element],
             })
@@ -910,7 +910,7 @@ fn resolve_elements(
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             resolve_elements(elements, bindings, resolved_occurrences)?;
@@ -1221,8 +1221,8 @@ fn resolve_delayed(
             let Some((first, remaining)) = tags.split_first() else {
                 return Ok(vec![Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(Cow::Owned(url.to_string())),
-                    label: LinkLabel::Text(Cow::Borrowed("")),
+                    link: Box::new(LinkLocation::Url(Cow::Owned(url.to_string()))),
+                    label: Box::new(LinkLabel::Text(Cow::Borrowed(""))),
                     target: None,
                 }]);
             };
@@ -1242,8 +1242,8 @@ fn resolve_delayed(
             Ok(vec![
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(Cow::Owned(url.to_string())),
-                    label: LinkLabel::Text(Cow::Owned(label)),
+                    link: Box::new(LinkLocation::Url(Cow::Owned(url.to_string()))),
+                    label: Box::new(LinkLabel::Text(Cow::Owned(label))),
                     target: None,
                 },
                 Element::Text(Cow::Owned(trailing)),
@@ -1348,8 +1348,8 @@ fn resolve_active(
     match value {
         GeneratedValue::PageLink { page, label } => Ok(vec![Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(page.clone()),
-            label: LinkLabel::Text(Cow::Owned(label.to_string())),
+            link: Box::new(LinkLocation::Page(page.clone())),
+            label: Box::new(LinkLabel::Text(Cow::Owned(label.to_string()))),
             target: None,
         }]),
         GeneratedValue::TagLinks { tags, separator } => {
@@ -1360,11 +1360,11 @@ fn resolve_active(
                 }
                 output.push(Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only(format!(
+                    link: Box::new(LinkLocation::Page(PageRef::page_only(format!(
                         "system:page-tags/tag/{}",
                         tag.tag
-                    ))),
-                    label: LinkLabel::Text(Cow::Owned(tag.tag.to_string())),
+                    )))),
+                    label: Box::new(LinkLabel::Text(Cow::Owned(tag.tag.to_string()))),
                     target: None,
                 });
             }
@@ -1445,7 +1445,7 @@ mod targeted_delayed_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1454,7 +1454,7 @@ mod targeted_delayed_tests {
     }
 
     fn table() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
@@ -1467,7 +1467,7 @@ mod targeted_delayed_tests {
                     elements: Vec::new(),
                 }],
             }],
-        })
+        }))
     }
 
     fn all_shape_elements() -> Vec<Element<'static>> {
@@ -1502,7 +1502,7 @@ mod targeted_delayed_tests {
                 element: Box::new(Element::Text(Cow::Borrowed("x"))),
             }]),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
@@ -1807,9 +1807,9 @@ mod targeted_delayed_core_tests {
         ));
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(subtree),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1873,11 +1873,11 @@ mod targeted_delayed_core_tests {
             paragraph_safe: true,
             variables: crate::tree::VariableMap::new(),
             location: crate::data::PageRef::page_only("x"),
-            elements: vec![Element::Container(Container::new(
+            elements: vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::Delayed(runtime())],
                 AttributeMap::new(),
-            ))],
+            )))],
         }));
         assert!(elements_contain_delayed(std::slice::from_ref(
             &nested_include

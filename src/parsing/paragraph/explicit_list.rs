@@ -1096,11 +1096,11 @@ mod tests {
     use super::*;
 
     fn div_container() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             Vec::new(),
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1134,14 +1134,14 @@ mod tests {
     fn starts_with_block_recognises_heading_and_rule_items() {
         // An item starting with a heading or a horizontal rule keeps the
         // pre-list lead bare, like code/div items (opus-med-1 cc/size/li).
-        let heading = Element::Container(Container::new(
+        let heading = Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: true,
             }),
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         assert!(explicit_list_element_starts_with_block(&heading));
         assert!(explicit_list_element_starts_with_block(
             &Element::HorizontalRule
@@ -1165,7 +1165,7 @@ mod tests {
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![div_container()],
+            elements: Box::new(vec![div_container()]),
         };
         assert!(explicit_list_element_starts_with_block(&anchor));
     }
@@ -1175,13 +1175,13 @@ mod tests {
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![deflist_element()],
+            elements: Box::new(vec![deflist_element()]),
         };
         assert!(explicit_list_element_holds_deflist(&anchor));
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![Element::Text(std::borrow::Cow::Borrowed("x"))],
+            elements: Box::new(vec![Element::Text(std::borrow::Cow::Borrowed("x"))]),
         };
         assert!(!explicit_list_element_holds_deflist(&anchor));
     }
@@ -1198,7 +1198,7 @@ mod tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1208,16 +1208,16 @@ mod tests {
     fn item_element(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn blockquote_element(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1293,7 +1293,7 @@ mod tests {
         let anchored = explicit_list_element(vec![item_element(vec![Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![deflist_element()],
+            elements: Box::new(vec![deflist_element()]),
         }])]);
         assert!(explicit_list_element_deflist_dissolves_lead(&anchored));
     }
@@ -1303,7 +1303,7 @@ mod tests {
         attributes.insert("style", std::borrow::Cow::Borrowed("list-style: none"));
         ListItem::Elements {
             attributes,
-            elements,
+            elements: Box::new(elements),
         }
     }
 

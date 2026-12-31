@@ -239,7 +239,7 @@ fn parse_fn<'r, 't>(
         );
     }
     let element = Element::Html {
-        contents: stored_html.clone(),
+        contents: Box::new(stored_html.clone()),
         attributes,
     };
     parser.push_html_block(stored_html);

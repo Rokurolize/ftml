@@ -590,10 +590,8 @@ fn collect_page_references(
     seen: &mut HashSet<PageRef>,
 ) {
     for element in elements {
-        if let Element::Link {
-            link: LinkLocation::Page(page),
-            ..
-        } = element
+        if let Element::Link { link, .. } = element
+            && let LinkLocation::Page(page) = link.as_ref()
             && seen.insert(page.clone())
         {
             references.push(page.clone());
@@ -631,29 +629,29 @@ mod deep_stack_tests {
     use std::borrow::Cow;
 
     fn deep_container_tree(depth: usize) -> SyntaxTree<'static> {
-        let leaf = Element::Container(Container::new(
+        let leaf = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![
                 Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only("deep-page")),
-                    label: LinkLabel::Slug(Cow::Borrowed("deep-page")),
+                    link: Box::new(LinkLocation::Page(PageRef::page_only("deep-page"))),
+                    label: Box::new(LinkLabel::Slug(Cow::Borrowed("deep-page"))),
                     target: None,
                 },
                 Element::User {
-                    name: Cow::Borrowed("deep-user"),
+                    name: Box::new(Cow::Borrowed("deep-user")),
                     show_avatar: false,
                 },
             ],
             AttributeMap::new(),
-        ));
+        )));
         let mut element = leaf;
         for _ in 0..depth {
-            element = Element::Container(Container::new(
+            element = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![element],
                 AttributeMap::new(),
-            ));
+            )));
         }
         SyntaxTree {
             elements: vec![element],
@@ -663,22 +661,22 @@ mod deep_stack_tests {
     }
 
     fn deep_list_tree(depth: usize) -> SyntaxTree<'static> {
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![
                 Element::Link {
                     ltype: LinkType::Page,
-                    link: LinkLocation::Page(PageRef::page_only("deep-page")),
-                    label: LinkLabel::Slug(Cow::Borrowed("deep-page")),
+                    link: Box::new(LinkLocation::Page(PageRef::page_only("deep-page"))),
+                    label: Box::new(LinkLabel::Slug(Cow::Borrowed("deep-page"))),
                     target: None,
                 },
                 Element::User {
-                    name: Cow::Borrowed("deep-user"),
+                    name: Box::new(Cow::Borrowed("deep-user")),
                     show_avatar: false,
                 },
             ],
             AttributeMap::new(),
-        ));
+        )));
         for _ in 0..depth {
             element = Element::List {
                 ltype: ListType::Bullet,
@@ -686,9 +684,9 @@ mod deep_stack_tests {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(element),
-                }],
+                }]),
             };
         }
         SyntaxTree {
@@ -774,8 +772,8 @@ fn page_references_collect_nested_rendered_locations_once() {
     fn page_link(page: PageRef) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(page),
-            label: LinkLabel::Slug(cow!("label")),
+            link: Box::new(LinkLocation::Page(page)),
+            label: Box::new(LinkLabel::Slug(cow!("label"))),
             target: None,
         }
     }
@@ -790,16 +788,16 @@ fn page_references_collect_nested_rendered_locations_once() {
 
     let tree = SyntaxTree {
         elements: vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![page_link(nested.clone())],
                 AttributeMap::new(),
-            )),
+            ))),
             page_link(nested.clone()),
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(cow!("https://example.com")),
-                label: LinkLabel::Text(cow!("external")),
+                link: Box::new(LinkLocation::Url(cow!("https://example.com"))),
+                label: Box::new(LinkLabel::Text(cow!("external"))),
                 target: None,
             },
         ],
@@ -815,18 +813,18 @@ fn page_references_collect_nested_rendered_locations_once() {
 fn user_references_collect_nested_names_once() {
     fn user(name: &'static str) -> Element<'static> {
         Element::User {
-            name: cow!(name),
+            name: Box::new(cow!(name)),
             show_avatar: false,
         }
     }
 
     let tree = SyntaxTree {
         elements: vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![user("SYSTEM")],
                 AttributeMap::new(),
-            )),
+            ))),
             user("SYSTEM"),
         ],
         footnotes: vec![vec![user("account-name")]],
@@ -876,7 +874,7 @@ mod targeted_tests {
         bibliography.add(
             cow!("ref"),
             vec![Element::User {
-                name: cow!("ResolvedUser"),
+                name: Box::new(cow!("ResolvedUser")),
                 show_avatar: false,
             }],
         );

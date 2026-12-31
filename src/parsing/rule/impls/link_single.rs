@@ -295,8 +295,8 @@ fn try_consume_link<'r, 't>(
         )?;
         return success_elements(Element::Link {
             ltype: LinkType::Interwiki,
-            link: LinkLocation::Url(Cow::Owned(expanded)),
-            label: LinkLabel::Text(trim_cow(label)),
+            link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+            label: Box::new(LinkLabel::Text(trim_cow(label))),
             target,
         });
     }
@@ -336,8 +336,8 @@ fn try_consume_link<'r, 't>(
 
     let element = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Text(trim_cow(label)),
+        link: Box::new(LinkLocation::Url(url)),
+        label: Box::new(LinkLabel::Text(trim_cow(label))),
         target,
     };
 
@@ -456,10 +456,9 @@ where
         debug_assert!(!label.is_empty());
         parser.update(&advanced);
         let element = Element::EmailDescribed {
-            email,
-            label: Cow::Owned(label),
-            claimed_placeholder: None,
-            newline_placeholders: placeholders,
+            email: Box::new(email),
+            label: Box::new(Cow::Owned(label)),
+            details: crate::tree::EmailDescriptionDetails::new(None, placeholders),
         };
         return Some(if residual_closer.is_empty() {
             Elements::Single(element)
@@ -485,10 +484,9 @@ where
 
     parser.update(&attempt);
     let element = Element::EmailDescribed {
-        email,
-        label,
-        claimed_placeholder: None,
-        newline_placeholders,
+        email: Box::new(email),
+        label: Box::new(label),
+        details: crate::tree::EmailDescriptionDetails::new(None, newline_placeholders),
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
@@ -9607,10 +9605,12 @@ where
     let index = wikidot_claimed_placeholder_index(parser, claim_start, claimed_raw);
     parser.update(&attempt);
     let element = Element::EmailDescribed {
-        email,
-        label,
-        claimed_placeholder: Some(index),
-        newline_placeholders: Vec::new(),
+        email: Box::new(email),
+        label: Box::new(label),
+        details: crate::tree::EmailDescriptionDetails::new(
+            Some(u32::try_from(index).expect("claimed placeholder index fits in u32")),
+            Vec::new(),
+        ),
     };
     if residual_closer.is_empty() {
         Some(Elements::Single(element))
@@ -9739,8 +9739,8 @@ where
     parser.update(&attempt);
     let link = Element::Link {
         ltype: LinkType::Interwiki,
-        link: LinkLocation::Url(Cow::Owned(expanded)),
-        label: LinkLabel::Text(label),
+        link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+        label: Box::new(LinkLabel::Text(label)),
         target: None,
     };
     if last.token == Token::RightBracket {
@@ -10420,8 +10420,8 @@ where
             }
             Element::Link {
                 ltype: LinkType::Interwiki,
-                link: LinkLocation::Url(Cow::Owned(expanded)),
-                label: LinkLabel::Text(label),
+                link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
+                label: Box::new(LinkLabel::Text(label)),
                 target,
             }
         }
@@ -10437,8 +10437,8 @@ where
             }
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(url),
-                label: LinkLabel::Text(label),
+                link: Box::new(LinkLocation::Url(url)),
+                label: Box::new(LinkLabel::Text(label)),
                 target,
             }
         }

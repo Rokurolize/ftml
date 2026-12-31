@@ -78,17 +78,51 @@ impl From<FootnoteRef> for usize {
     }
 }
 
+fn usize_slice_is_empty(values: &[usize]) -> bool {
+    values.is_empty()
+}
+
+fn boxed_vec_is_empty<T>(values: &[T]) -> bool {
+    values.is_empty()
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub struct EmailDescriptionDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claimed_placeholder: Option<u32>,
+    #[serde(default, skip_serializing_if = "usize_slice_is_empty")]
+    pub newline_placeholders: Box<[usize]>,
+}
+
+impl EmailDescriptionDetails {
+    pub fn new(
+        claimed_placeholder: Option<u32>,
+        newline_placeholders: Vec<usize>,
+    ) -> Box<Self> {
+        Box::new(Self {
+            claimed_placeholder,
+            newline_placeholders: newline_placeholders.into_boxed_slice(),
+        })
+    }
+
+    pub fn empty() -> Box<Self> {
+        Self::new(None, Vec::new())
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "element", content = "data")]
+#[allow(clippy::box_collection)]
 pub enum Element<'t> {
-    Container(Container<'t>),
+    Container(Box<Container<'t>>),
 
     /// A Wikidot module being invoked, along with its arguments.
     ///
     /// These modules require some kind of processing by backend software,
     /// so are represented in module forum rather than as elements to be
     /// directly rendered.
-    Module(Module<'t>),
+    Module(Box<Module<'t>>),
 
     Text(Cow<'t, str>),
 
@@ -121,12 +155,10 @@ pub enum Element<'t> {
 
     #[serde(rename_all = "kebab-case")]
     EmailDescribed {
-        email: Cow<'t, str>,
-        label: Cow<'t, str>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        claimed_placeholder: Option<usize>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        newline_placeholders: Vec<usize>,
+        email: Box<Cow<'t, str>>,
+        label: Box<Cow<'t, str>>,
+        #[serde(flatten)]
+        details: Box<EmailDescriptionDetails>,
     },
 
     #[serde(skip)]
@@ -139,17 +171,17 @@ pub enum Element<'t> {
     /// the legacy hidden div.
     ContentSeparator,
 
-    Table(Table<'t>),
+    Table(Box<Table<'t>>),
 
     TabView(Vec<TabViewItem<'t>>),
 
-    StandaloneButton(StandaloneButton<'t>),
+    StandaloneButton(Box<StandaloneButton<'t>>),
 
     SocialButtons(SocialButtons),
 
-    EmbedVideo(EmbedVideo<'t>),
+    EmbedVideo(Box<EmbedVideo<'t>>),
 
-    Gallery(Gallery<'t>),
+    Gallery(Box<Gallery<'t>>),
 
     /// An element representing an arbitrary anchor.
     ///
@@ -158,7 +190,7 @@ pub enum Element<'t> {
     Anchor {
         target: Option<AnchorTarget>,
         attributes: AttributeMap<'t>,
-        elements: Vec<Element<'t>>,
+        elements: Box<Vec<Element<'t>>>,
     },
 
     AnchorName(Cow<'t, str>),
@@ -174,14 +206,14 @@ pub enum Element<'t> {
     Link {
         #[serde(rename = "type")]
         ltype: LinkType,
-        link: LinkLocation<'t>,
-        label: LinkLabel<'t>,
+        link: Box<LinkLocation<'t>>,
+        label: Box<LinkLabel<'t>>,
         target: Option<AnchorTarget>,
     },
 
     FileLink {
-        file: Cow<'t, str>,
-        label: Cow<'t, str>,
+        file: Box<Cow<'t, str>>,
+        label: Box<Cow<'t, str>>,
     },
 
     /// An element representing an image and its associated metadata.
@@ -199,7 +231,7 @@ pub enum Element<'t> {
         #[serde(rename = "type")]
         ltype: ListType,
         attributes: AttributeMap<'t>,
-        items: Vec<ListItem<'t>>,
+        items: Box<Vec<ListItem<'t>>>,
         #[serde(skip)]
         wikidot_explicit_block: bool,
         #[serde(skip)]
@@ -211,7 +243,7 @@ pub enum Element<'t> {
     DefinitionList(Vec<DefinitionListItem<'t>>),
 
     RadioButton {
-        name: Cow<'t, str>,
+        name: Box<Cow<'t, str>>,
         checked: bool,
         attributes: AttributeMap<'t>,
     },
@@ -234,8 +266,8 @@ pub enum Element<'t> {
         /// Span/size scopes crossing a floated table of contents wrap its
         /// action bar and title in live Wikidot. Renderer-owned
         /// compatibility wrappers, not authored attributes.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        wikidot_label_spans: Vec<AttributeMap<'t>>,
+        #[serde(default, skip_serializing_if = "boxed_vec_is_empty")]
+        wikidot_label_spans: Box<Vec<AttributeMap<'t>>>,
     },
 
     /// A footnote reference.
@@ -257,10 +289,10 @@ pub enum Element<'t> {
     /// If a `[[footnoteblock]]` is not added somewhere in the content of the page,
     /// then it is automatically appended to the end of the syntax tree.
     FootnoteBlock {
-        title: Option<Cow<'t, str>>,
+        title: Option<Box<Cow<'t, str>>>,
         hide: bool,
         #[serde(skip)]
-        wikidot_wrappers: Vec<BibliographyScopeWrapper<'t>>,
+        wikidot_wrappers: Box<Vec<BibliographyScopeWrapper<'t>>>,
         #[serde(skip)]
         wikidot_inline_suffix: bool,
         #[serde(skip)]
@@ -274,7 +306,7 @@ pub enum Element<'t> {
     /// The `brackets` field tells whether the resultant HTML should be surrounded
     /// in `[..]`, which is not very easily possible when using `[[bibcite ...]]`.
     BibliographyCite {
-        label: Cow<'t, str>,
+        label: Box<Cow<'t, str>>,
         brackets: bool,
         inline: bool,
     },
@@ -284,19 +316,19 @@ pub enum Element<'t> {
     /// The `index` field is the zero-indexed value of which bibliography block this is.
     BibliographyBlock {
         index: usize,
-        title: Option<Cow<'t, str>>,
+        title: Option<Box<Cow<'t, str>>>,
         hide: bool,
     },
 
     #[serde(rename_all = "kebab-case")]
     User {
-        name: Cow<'t, str>,
+        name: Box<Cow<'t, str>>,
         show_avatar: bool,
     },
 
     Date {
-        value: DateItem,
-        format: Option<Cow<'t, str>>,
+        value: Box<DateItem>,
+        format: Option<Box<Cow<'t, str>>>,
         hover: bool,
     },
 
@@ -313,15 +345,15 @@ pub enum Element<'t> {
 
     EquationReference(Cow<'t, str>),
 
-    Embed(Embed<'t>),
+    Embed(Box<Embed<'t>>),
 
     Html {
-        contents: Cow<'t, str>,
+        contents: Box<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
     },
 
     Iframe {
-        url: Cow<'t, str>,
+        url: Box<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
     },
 
@@ -577,7 +609,7 @@ impl<'t> Element<'t> {
             Element::Include(include) => visit(&include.elements),
             Element::WikidotBlockFrame(frame) => visit(&frame.children),
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => visit(elements),
                         ListItem::SubList { element } => {
@@ -653,7 +685,7 @@ impl<'t> Element<'t> {
             Element::Include(include) => visit(&mut include.elements),
             Element::WikidotBlockFrame(frame) => visit(&mut frame.children),
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     match item {
                         ListItem::Elements { elements, .. } => visit(elements),
                         ListItem::SubList { element } => {
@@ -804,8 +836,12 @@ impl<'t> Element<'t> {
 
     pub(crate) fn to_owned_on_current_stack(&self) -> Element<'static> {
         match self {
-            Element::Container(container) => Element::Container(container.to_owned()),
-            Element::Module(module) => Element::Module(module.to_owned()),
+            Element::Container(container) => {
+                Element::Container(Box::new(container.as_ref().to_owned()))
+            }
+            Element::Module(module) => {
+                Element::Module(Box::new(module.as_ref().to_owned()))
+            }
             Element::Text(text) => Element::Text(string_to_owned(text)),
             Element::LiteralText(text) => Element::LiteralText(string_to_owned(text)),
             Element::Raw(text) => Element::Raw(string_to_owned(text)),
@@ -816,28 +852,28 @@ impl<'t> Element<'t> {
             Element::EmailDescribed {
                 email,
                 label,
-                claimed_placeholder,
-                newline_placeholders,
+                details,
             } => Element::EmailDescribed {
-                email: string_to_owned(email),
-                label: string_to_owned(label),
-                claimed_placeholder: *claimed_placeholder,
-                newline_placeholders: newline_placeholders.clone(),
+                email: Box::new(string_to_owned(email)),
+                label: Box::new(string_to_owned(label)),
+                details: details.clone(),
             },
             Element::Delayed(delayed) => Element::Delayed(delayed.to_owned()),
             Element::ContentSeparator => Element::ContentSeparator,
-            Element::Table(table) => Element::Table(table.to_owned()),
+            Element::Table(table) => Element::Table(Box::new(table.as_ref().to_owned())),
             Element::TabView(tabs) => {
                 Element::TabView(tabs.iter().map(|item| item.to_owned()).collect())
             }
             Element::StandaloneButton(button) => {
-                Element::StandaloneButton(button.to_owned())
+                Element::StandaloneButton(Box::new(button.as_ref().to_owned()))
             }
             Element::SocialButtons(social) => Element::SocialButtons(social.clone()),
             Element::EmbedVideo(embed_video) => {
-                Element::EmbedVideo(embed_video.to_owned())
+                Element::EmbedVideo(Box::new(embed_video.as_ref().to_owned()))
             }
-            Element::Gallery(gallery) => Element::Gallery(gallery.to_owned()),
+            Element::Gallery(gallery) => {
+                Element::Gallery(Box::new(gallery.as_ref().to_owned()))
+            }
             Element::Anchor {
                 target,
                 attributes,
@@ -845,7 +881,7 @@ impl<'t> Element<'t> {
             } => Element::Anchor {
                 target: *target,
                 attributes: attributes.to_owned(),
-                elements: elements_to_owned(elements),
+                elements: Box::new(elements_to_owned(elements)),
             },
             Element::AnchorName(name) => Element::AnchorName(string_to_owned(name)),
             Element::Link {
@@ -855,13 +891,13 @@ impl<'t> Element<'t> {
                 target,
             } => Element::Link {
                 ltype: *ltype,
-                link: link.to_owned(),
-                label: label.to_owned(),
+                link: Box::new(link.as_ref().to_owned()),
+                label: Box::new(label.as_ref().to_owned()),
                 target: *target,
             },
             Element::FileLink { file, label } => Element::FileLink {
-                file: string_to_owned(file),
-                label: string_to_owned(label),
+                file: Box::new(string_to_owned(file)),
+                label: Box::new(string_to_owned(label)),
             },
             Element::List {
                 ltype,
@@ -873,7 +909,7 @@ impl<'t> Element<'t> {
             } => Element::List {
                 ltype: *ltype,
                 attributes: attributes.to_owned(),
-                items: list_items_to_owned(items),
+                items: Box::new(list_items_to_owned(items)),
                 wikidot_explicit_block: *wikidot_explicit_block,
                 wikidot_unclosed: *wikidot_unclosed,
                 wikidot_marker_head_spawn: *wikidot_marker_head_spawn,
@@ -903,7 +939,7 @@ impl<'t> Element<'t> {
                 checked,
                 attributes,
             } => Element::RadioButton {
-                name: string_to_owned(name),
+                name: Box::new(string_to_owned(name)),
                 checked: *checked,
                 attributes: attributes.to_owned(),
             },
@@ -957,10 +993,12 @@ impl<'t> Element<'t> {
             } => Element::TableOfContents {
                 align: *align,
                 attributes: attributes.to_owned(),
-                wikidot_label_spans: wikidot_label_spans
-                    .iter()
-                    .map(|spans| spans.to_owned())
-                    .collect(),
+                wikidot_label_spans: Box::new(
+                    wikidot_label_spans
+                        .iter()
+                        .map(|spans| spans.to_owned())
+                        .collect(),
+                ),
             },
             Element::Footnote(reference) => Element::Footnote(*reference),
             Element::FootnoteBlock {
@@ -971,12 +1009,14 @@ impl<'t> Element<'t> {
                 wikidot_inline_prefix,
                 wikidot_tail_attached,
             } => Element::FootnoteBlock {
-                title: option_string_to_owned(title),
+                title: title.as_ref().map(|title| Box::new(string_to_owned(title))),
                 hide: *hide,
-                wikidot_wrappers: wikidot_wrappers
-                    .iter()
-                    .map(BibliographyScopeWrapper::to_owned)
-                    .collect(),
+                wikidot_wrappers: Box::new(
+                    wikidot_wrappers
+                        .iter()
+                        .map(BibliographyScopeWrapper::to_owned)
+                        .collect(),
+                ),
                 wikidot_inline_suffix: *wikidot_inline_suffix,
                 wikidot_inline_prefix: *wikidot_inline_prefix,
                 wikidot_tail_attached: *wikidot_tail_attached,
@@ -986,19 +1026,19 @@ impl<'t> Element<'t> {
                 brackets,
                 inline,
             } => Element::BibliographyCite {
-                label: string_to_owned(label),
+                label: Box::new(string_to_owned(label)),
                 brackets: *brackets,
                 inline: *inline,
             },
             Element::BibliographyBlock { index, title, hide } => {
                 Element::BibliographyBlock {
                     index: *index,
-                    title: option_string_to_owned(title),
+                    title: title.as_ref().map(|title| Box::new(string_to_owned(title))),
                     hide: *hide,
                 }
             }
             Element::User { name, show_avatar } => Element::User {
-                name: string_to_owned(name),
+                name: Box::new(string_to_owned(name)),
                 show_avatar: *show_avatar,
             },
             Element::Date {
@@ -1006,8 +1046,10 @@ impl<'t> Element<'t> {
                 format,
                 hover,
             } => Element::Date {
-                value: *value,
-                format: option_string_to_owned(format),
+                value: Box::new(**value),
+                format: format
+                    .as_ref()
+                    .map(|format| Box::new(string_to_owned(format))),
                 hover: *hover,
             },
             Element::Color(color) => Element::Color(Box::new(ColorElement {
@@ -1040,16 +1082,16 @@ impl<'t> Element<'t> {
             Element::EquationReference(name) => {
                 Element::EquationReference(string_to_owned(name))
             }
-            Element::Embed(embed) => Element::Embed(embed.to_owned()),
+            Element::Embed(embed) => Element::Embed(Box::new(embed.as_ref().to_owned())),
             Element::Html {
                 contents,
                 attributes,
             } => Element::Html {
-                contents: string_to_owned(contents),
+                contents: Box::new(string_to_owned(contents)),
                 attributes: attributes.to_owned(),
             },
             Element::Iframe { url, attributes } => Element::Iframe {
-                url: string_to_owned(url),
+                url: Box::new(string_to_owned(url)),
                 attributes: attributes.to_owned(),
             },
             Element::Include(include) => Element::Include(Box::new(IncludeElement {
@@ -1108,7 +1150,10 @@ mod tests {
         eprintln!("Tab: {}", size_of::<crate::tree::Tab<'static>>());
         eprintln!("RubyText: {}", size_of::<crate::tree::RubyText<'static>>());
         eprintln!("Cow<str>: {}", size_of::<Cow<'static, str>>());
-        assert!(size_of::<Element<'static>>() <= 112);
+        assert!(size_of::<Element<'static>>() <= 32);
+        assert!(size_of::<PartialElement<'static>>() <= 24);
+        assert!(size_of::<AttributeMap<'static>>() <= 8);
+        assert!(size_of::<DelayedElement<'static>>() <= 24);
     }
 
     #[test]
@@ -1134,6 +1179,171 @@ mod tests {
                 attributes: AttributeMap::new(),
             }))
         );
+    }
+
+    #[test]
+    fn newly_boxed_elements_preserve_serde_shape() {
+        let email_empty = Element::EmailDescribed {
+            email: Box::new(cow!("a@example.com")),
+            label: Box::new(cow!("mail")),
+            details: EmailDescriptionDetails::empty(),
+        };
+        let email_empty_val = serde_json::to_value(&email_empty).unwrap();
+        assert_eq!(
+            email_empty_val,
+            serde_json::json!({
+                "element": "email-described",
+                "data": {"email": "a@example.com", "label": "mail"}
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Element<'static>>(email_empty_val).unwrap(),
+            email_empty
+        );
+
+        let email_full = Element::EmailDescribed {
+            email: Box::new(cow!("a@example.com")),
+            label: Box::new(cow!("mail")),
+            details: EmailDescriptionDetails::new(Some(2), vec![4, 8]),
+        };
+        let email_full_val = serde_json::to_value(&email_full).unwrap();
+        assert_eq!(
+            email_full_val,
+            serde_json::json!({
+                "element": "email-described",
+                "data": {
+                    "email": "a@example.com",
+                    "label": "mail",
+                    "claimed-placeholder": 2,
+                    "newline-placeholders": [4, 8],
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Element<'static>>(email_full_val).unwrap(),
+            email_full
+        );
+
+        let toc_empty = Element::TableOfContents {
+            attributes: AttributeMap::new(),
+            align: None,
+            wikidot_label_spans: Box::new(Vec::new()),
+        };
+        let toc_empty_val = serde_json::to_value(&toc_empty).unwrap();
+        assert_eq!(
+            toc_empty_val,
+            serde_json::json!({
+                "element": "table-of-contents",
+                "data": {"attributes": {}, "align": null}
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Element<'static>>(toc_empty_val).unwrap(),
+            toc_empty
+        );
+
+        let mut span_attr = AttributeMap::new();
+        span_attr.insert("class", cow!("x"));
+        let toc_spans = Element::TableOfContents {
+            attributes: AttributeMap::new(),
+            align: Some(Alignment::Right),
+            wikidot_label_spans: Box::new(vec![span_attr]),
+        };
+        let toc_spans_val = serde_json::to_value(&toc_spans).unwrap();
+        assert_eq!(
+            toc_spans_val,
+            serde_json::json!({
+                "element": "table-of-contents",
+                "data": {
+                    "attributes": {},
+                    "align": "right",
+                    "wikidot_label_spans": [{"class": "x"}],
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Element<'static>>(toc_spans_val).unwrap(),
+            toc_spans
+        );
+
+        let elements = [
+            Element::Container(Box::new(Container::new(
+                crate::tree::ContainerType::Paragraph,
+                vec![Element::Text(cow!("p"))],
+                AttributeMap::new(),
+            ))),
+            Element::List {
+                ltype: ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: Box::new(vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Text(cow!("li"))]),
+                }]),
+                wikidot_explicit_block: false,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+            Element::Link {
+                ltype: LinkType::Direct,
+                link: Box::new(LinkLocation::Url(cow!("https://example.com"))),
+                label: Box::new(LinkLabel::Text(cow!("ex"))),
+                target: None,
+            },
+            Element::FileLink {
+                file: Box::new(cow!("f.txt")),
+                label: Box::new(cow!("file")),
+            },
+            Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![Element::Text(cow!("a"))]),
+            },
+            Element::FootnoteBlock {
+                title: Some(Box::new(cow!("Notes"))),
+                hide: false,
+                wikidot_wrappers: Box::new(Vec::new()),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+            },
+            Element::BibliographyCite {
+                label: Box::new(cow!("ref1")),
+                brackets: true,
+                inline: false,
+            },
+            Element::BibliographyBlock {
+                index: 0,
+                title: Some(Box::new(cow!("Bib"))),
+                hide: false,
+            },
+            Element::User {
+                name: Box::new(cow!("alice")),
+                show_avatar: true,
+            },
+            Element::Date {
+                value: Box::new(DateItem::Timestamp(1_700_000_000)),
+                format: Some(Box::new(cow!("%Y"))),
+                hover: false,
+            },
+            Element::Html {
+                contents: Box::new(cow!("<b>hi</b>")),
+                attributes: AttributeMap::new(),
+            },
+            Element::Iframe {
+                url: Box::new(cow!("https://example.com")),
+                attributes: AttributeMap::new(),
+            },
+            Element::RadioButton {
+                name: Box::new(cow!("opt")),
+                checked: true,
+                attributes: AttributeMap::new(),
+            },
+        ];
+        for element in elements {
+            let value = serde_json::to_value(&element).unwrap();
+            let back: Element<'static> = serde_json::from_value(value).unwrap();
+            assert_eq!(back, element);
+        }
     }
 
     #[test]
@@ -1283,10 +1493,9 @@ mod targeted_tests {
         let mut angle = Element::AngleRaw(cow!("angle"));
         exercise(&mut angle);
         let mut described = Element::EmailDescribed {
-            email: cow!("a@b.example"),
-            label: cow!("label"),
-            claimed_placeholder: Some(1),
-            newline_placeholders: Vec::new(),
+            email: Box::new(cow!("a@b.example")),
+            label: Box::new(cow!("label")),
+            details: EmailDescriptionDetails::new(Some(1), Vec::new()),
         };
         exercise(&mut described);
         let mut separated = Element::ContentSeparator;
@@ -1330,11 +1539,11 @@ mod targeted_tests {
             attributes: AttributeMap::new(),
             cells: vec![cell.clone()],
         };
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: crate::tree::TableType::Simple,
             attributes: AttributeMap::new(),
             rows: vec![row.clone()],
-        });
+        }));
         let frame = Element::WikidotBlockFrame(Box::new(WikidotBlockFrameElement {
             attributes: AttributeMap::new(),
             children: vec![Element::Text(cow!("frame"))],
@@ -1348,9 +1557,9 @@ mod targeted_tests {
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::Text(cow!("sub"))),
-            }],
+            }]),
         };
         let definition_list =
             Element::DefinitionList(vec![crate::tree::DefinitionListItem {
@@ -1361,7 +1570,7 @@ mod targeted_tests {
         let partials = vec![
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(cow!("partial"))],
+                elements: Box::new(vec![Element::Text(cow!("partial"))]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(cow!("partial-sub"))),

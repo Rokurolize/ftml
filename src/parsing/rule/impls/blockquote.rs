@@ -187,11 +187,11 @@ fn build_flat_split_segments<'t>(
         let batch = std::mem::take(bare);
         if fresh && batch.iter().all(Element::paragraph_safe) {
             segments.push((
-                vec![Element::Container(Container::new(
+                vec![Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     batch,
                     AttributeMap::new(),
-                ))],
+                )))],
                 false,
             ));
         } else {
@@ -690,7 +690,7 @@ fn append_prose_to_tab_segment<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                inline.extend(Vec::<Element<'t>>::from(container));
+                inline.extend(Vec::<Element<'t>>::from(*container));
             }
             other => inline.push(other),
         }
@@ -963,7 +963,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
                     vec![Element::Text(std::borrow::Cow::Owned(body))]
                 };
                 pending.push(ListItem::Elements {
-                    elements: item_elements,
+                    elements: Box::new(item_elements),
                     attributes: AttributeMap::new(),
                 });
                 idx += 1;
@@ -982,7 +982,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
             if !pending.is_empty() {
                 out.push(Element::List {
                     ltype: ListType::Bullet,
-                    items: std::mem::take(&mut pending),
+                    items: Box::new(std::mem::take(&mut pending)),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -995,7 +995,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
         if !pending.is_empty() {
             out.push(Element::List {
                 ltype: ListType::Bullet,
-                items: pending,
+                items: Box::new(pending),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -1038,7 +1038,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
                 let mut item_attributes = AttributeMap::new();
                 item_attributes.insert("style", cow!("list-style: none"));
                 items.push(ListItem::Elements {
-                    elements: vec![Element::LineBreak],
+                    elements: Box::new(vec![Element::LineBreak]),
                     attributes: item_attributes,
                 });
             }
@@ -1179,7 +1179,7 @@ where
             vec![Element::Text(std::borrow::Cow::Owned(li_body))]
         };
         let item = ListItem::Elements {
-            elements: item_elements,
+            elements: Box::new(item_elements),
             attributes: AttributeMap::new(),
         };
         if let Some((last_depth, last_items)) = groups.last_mut()
@@ -1219,7 +1219,7 @@ where
         };
         let mut row_elements = vec![Element::List {
             ltype: group_ltype,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1269,13 +1269,13 @@ fn ordered_boundary_close_shell(closed: bool, scored: bool) -> Element<'static> 
         let mut item_attributes = AttributeMap::new();
         item_attributes.insert("style", cow!("list-style: none"));
         vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
+            elements: Box::new(vec![Element::LineBreak]),
             attributes: item_attributes,
         }]
     };
     Element::List {
         ltype: ListType::Bullet,
-        items,
+        items: Box::new(items),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -3017,10 +3017,10 @@ fn try_emit_unquoted_close_tail<'r, 't>(
         item_attributes.insert("style", cow!("list-style: none"));
         elements.push(Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: tail_elements,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(tail_elements),
                 attributes: item_attributes,
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -3392,11 +3392,11 @@ fn form_quote_row_unit<'t>(
     stack.pop_line_break();
     let mut formed = stack.into_elements();
     for _ in 0..depth {
-        formed = vec![Element::Container(Container::new(
+        formed = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             formed,
             AttributeMap::new(),
-        ))];
+        )))];
     }
     formed
 }
@@ -3832,7 +3832,7 @@ fn build_blockquote_element(
                         row.elements = vec![
                             Element::List {
                                 ltype: crate::tree::ListType::Bullet,
-                                items: Vec::new(),
+                                items: Box::new(Vec::new()),
                                 attributes,
                                 wikidot_explicit_block: true,
                                 wikidot_marker_head_spawn: false,
@@ -3959,20 +3959,20 @@ fn build_blockquote_element(
                 crate::tree::WIKIDOT_EMPTY_QUOTE_MARKER,
                 std::borrow::Cow::Borrowed(""),
             );
-            return Some(Element::Container(Container::new(
+            return Some(Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 attributes,
-            )));
+            ))));
         }
         return None;
     }
 
-    Some(Element::Container(Container::new(
+    Some(Element::Container(Box::new(Container::new(
         ContainerType::Blockquote,
         elements,
         AttributeMap::new(),
-    )))
+    ))))
 }
 
 /// Live Wikidot leaves a quote line unwrapped when a paired scored span or
@@ -4002,7 +4002,7 @@ fn wrap_wikidot_orphan_quote_list_items<'t>(
                 if !pending_items.is_empty() {
                     output.push(Element::List {
                         ltype: ListType::Bullet,
-                        items: std::mem::take(&mut pending_items),
+                        items: Box::new(std::mem::take(&mut pending_items)),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: true,
                         wikidot_unclosed: false,
@@ -4016,7 +4016,7 @@ fn wrap_wikidot_orphan_quote_list_items<'t>(
     if !pending_items.is_empty() {
         output.push(Element::List {
             ltype: ListType::Bullet,
-            items: pending_items,
+            items: Box::new(pending_items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -4507,7 +4507,7 @@ fn insert_native_list_item<'t>(
     if depth == 0 {
         items.push(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         });
         return true;
     }
@@ -4519,7 +4519,7 @@ fn insert_native_list_item<'t>(
             if !matches!(last_elements.last(), Some(Element::List { .. })) {
                 last_elements.push(Element::List {
                     ltype,
-                    items: Vec::new(),
+                    items: Box::new(Vec::new()),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -4535,7 +4535,7 @@ fn insert_native_list_item<'t>(
         None => {
             let mut sublist = Element::List {
                 ltype,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -4615,7 +4615,7 @@ fn merge_native_list_rows<'t>(
     let Some(ListItem::Elements { elements, .. }) = current_items.pop() else {
         return false;
     };
-    insert_native_list_item(previous_list, depth, current_type, elements)
+    insert_native_list_item(previous_list, depth, current_type, *elements)
 }
 
 fn row_is_definition_list_row(row: &NativeQuoteRow<'_>) -> bool {
@@ -5298,11 +5298,11 @@ fn normalize_wikidot_scored_anchor_quote_rows<'t>(
                 let inner = std::mem::take(container.elements_mut());
                 container
                     .elements_mut()
-                    .push(Element::Container(Container::new(
+                    .push(Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         inner,
                         AttributeMap::new(),
-                    )));
+                    ))));
             }
         }
 
@@ -5383,15 +5383,15 @@ fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
                 let clear_style = cf.wd_html_style();
                 let mut div_attrs = AttributeMap::new();
                 div_attrs.insert("style", std::borrow::Cow::Borrowed(clear_style));
-                escaped_elements.push(Element::Container(Container::new(
+                escaped_elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![Element::Anchor {
-                        elements: Vec::new(),
+                        elements: Box::new(Vec::new()),
                         attributes: anchor_attrs.clone(),
                         target: anchor_target,
                     }],
                     div_attrs,
-                )));
+                ))));
             }
             other => escaped_elements.push(other),
         }
@@ -6262,19 +6262,19 @@ mod coverage_tests {
     }
 
     fn bq_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -6471,10 +6471,10 @@ mod coverage_tests {
         let list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![bq_container(vec![text!("q")]), text!("[[/ul]]")],
-            }],
+                elements: Box::new(vec![bq_container(vec![text!("q")]), text!("[[/ul]]")]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -6624,11 +6624,11 @@ mod helper_coverage_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn list_element(
@@ -6639,7 +6639,7 @@ mod helper_coverage_tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -6652,13 +6652,13 @@ mod helper_coverage_tests {
             ltype,
             vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
+                elements: Box::new(elements),
             }],
         )
     }
 
     fn table_element(table_type: TableType) -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
@@ -6671,7 +6671,7 @@ mod helper_coverage_tests {
                     elements: Vec::new(),
                 }],
             }],
-        })
+        }))
     }
 
     fn def_list(value: Vec<Element<'static>>) -> Element<'static> {
@@ -6836,11 +6836,11 @@ mod helper_coverage_tests {
             vec![
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("a")],
+                    elements: Box::new(vec![text!("a")]),
                 },
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("b")],
+                    elements: Box::new(vec![text!("b")]),
                 },
             ],
         )]);
@@ -6865,11 +6865,11 @@ mod helper_coverage_tests {
         ));
 
         let mut previous =
-            quote_row(vec![def_list(vec![Element::Container(Container::new(
+            quote_row(vec![def_list(vec![Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("block")],
                 AttributeMap::new(),
-            ))])]);
+            )))])]);
         let mut current = quote_row(vec![def_list(vec![text!("b")])]);
         assert!(!merge_native_definition_list_rows(
             &mut previous,
@@ -6926,11 +6926,11 @@ mod helper_coverage_tests {
                 vec![
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![text!("a")],
+                        elements: Box::new(vec![text!("a")]),
                     },
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![text!("b")],
+                        elements: Box::new(vec![text!("b")]),
                     },
                 ],
             )],
@@ -6956,11 +6956,11 @@ mod helper_coverage_tests {
         let residual = unwrap_residual_run_paragraphs(vec![
             paragraph(vec![text!(">")]),
             Element::LineBreak,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("d")],
                 AttributeMap::new(),
-            )),
+            ))),
         ]);
         assert!(!residual.is_empty());
         let residual = unwrap_residual_run_paragraphs(vec![
@@ -7004,11 +7004,11 @@ mod helper_coverage_tests {
 
         let mut stack = ParagraphStack::new_wikidot();
         let mut row = quote_row(vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Note,
                 vec![text!("note")],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::LineBreak,
         ]);
         row.paragraph_split = Some(vec![
@@ -7043,7 +7043,7 @@ mod helper_coverage_tests {
                     ListType::Bullet,
                     vec![ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![scored_open(), text!("item"), scored_close()],
+                        elements: Box::new(vec![scored_open(), text!("item"), scored_close()]),
                     }],
                 )]),
             ),
@@ -7228,21 +7228,21 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn simple_list(ltype: ListType, elements: Vec<Element<'static>>) -> Element<'static> {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
-            }],
+                elements: Box::new(elements),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -7250,7 +7250,7 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn table_element(table_type: TableType) -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
@@ -7263,7 +7263,7 @@ mod targeted_blockquote_batch4_tests {
                     elements: Vec::new(),
                 }],
             }],
-        })
+        }))
     }
 
     fn scored_anchor_attrs() -> AttributeMap<'static> {
@@ -7350,10 +7350,10 @@ mod targeted_blockquote_batch4_tests {
             paragraph(vec![Element::LineBreak]),
             Element::List {
                 ltype: ListType::Bullet,
-                items: vec![ListItem::Elements {
+                items: Box::new(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("item")],
-                }],
+                    elements: Box::new(vec![text!("item")]),
+                }]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -8177,7 +8177,7 @@ mod targeted_blockquote_batch5_tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -8190,7 +8190,7 @@ mod targeted_blockquote_batch5_tests {
             ltype,
             vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
+                elements: Box::new(elements),
             }],
         )
     }
@@ -8434,17 +8434,17 @@ mod targeted_blockquote_batch5_tests {
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![
-                    Element::Container(Container::new(
+                elements: Box::new(vec![
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Blockquote,
                         vec![text!("q")],
                         AttributeMap::new(),
-                    )),
+                    ))),
                     text!("\u{5b}\u{5b}/ul]]"),
-                ],
-            }],
+                ]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -8458,7 +8458,7 @@ mod targeted_blockquote_batch5_tests {
                 ListType::Bullet,
                 vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![simple_list(ListType::Bullet, vec![text!("nested")])],
+                    elements: Box::new(vec![simple_list(ListType::Bullet, vec![text!("nested")])]),
                 }],
             )],
             ..quote_row(Vec::new())
@@ -8687,11 +8687,11 @@ mod targeted_blockquote_batch5_tests {
 
     #[test]
     fn blockquote_batch26_unwrap_blockquote_containers_direct() {
-        let bq = Element::Container(Container::new(
+        let bq = Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ));
+        )));
         let out = unwrap_blockquote_containers(vec![bq, Element::HorizontalRule]);
         assert_eq!(out.len(), 2);
         assert!(matches!(out[0], Element::LineBreak));

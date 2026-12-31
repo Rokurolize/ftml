@@ -173,7 +173,7 @@ fn text_render_user_titles_use_the_supplied_resolver() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let tree = SyntaxTree {
         elements: vec![Element::User {
-            name: Cow::Borrowed("ResolvedUser"),
+            name: Box::new(Cow::Borrowed("ResolvedUser")),
             show_avatar: false,
         }],
         wikitext_len: 12,
@@ -205,20 +205,27 @@ fn collect_toc_labels(elements: &[Element], labels: &mut Vec<String>) {
         match element {
             Element::Link {
                 ltype: LinkType::TableOfContents,
-                label: LinkLabel::Text(text),
+                label,
                 ..
-            } => labels.push(text.to_string()),
+            } => {
+                if let LinkLabel::Text(text) = label.as_ref() {
+                    labels.push(text.to_string());
+                }
+            }
             Element::Container(container) => {
                 collect_toc_labels(container.elements(), labels)
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
                             collect_toc_labels(elements, labels)
                         }
                         ListItem::SubList { element } => {
-                            collect_toc_labels(std::slice::from_ref(element), labels)
+                            collect_toc_labels(
+                                std::slice::from_ref(element.as_ref()),
+                                labels,
+                            )
                         }
                     }
                 }

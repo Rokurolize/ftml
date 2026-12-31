@@ -127,7 +127,7 @@ where
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                elements.extend(Vec::<Element<'static>>::from(container));
+                elements.extend(Vec::<Element<'static>>::from(*container));
             }
             other => elements.push(other),
         }

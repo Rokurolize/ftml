@@ -161,10 +161,10 @@ fn explicit_list_unterminated_deflist_trailing_break_shapes() {
     let dl = Element::DefinitionList(Vec::new());
     let list = Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![dl],
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![dl]),
             attributes: AttributeMap::new(),
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -172,7 +172,7 @@ fn explicit_list_unterminated_deflist_trailing_break_shapes() {
     };
     let empty_list = Element::List {
         ltype: ListType::Bullet,
-        items: Vec::new(),
+        items: Box::new(Vec::new()),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -406,14 +406,14 @@ fn deflist_blank_after_uses_only_the_line_after_the_last_deflist_line() {
 #[test]
 fn underscore_break_restore_only_fires_before_a_heading_line() {
     fn header() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: false,
             }),
             vec![Element::Text(Cow::Borrowed("Head"))],
             AttributeMap::new(),
-        ))
+        )))
     }
 
     // A trailing-underscore line directly before the heading line earns

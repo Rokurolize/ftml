@@ -357,11 +357,11 @@ fn consume_wikidot_raw<'r, 't>(
         );
         return ok!(
             false;
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 Vec::new(),
                 attributes,
-            ))
+            )))
         );
     }
     success_elements(if elements.len() == 1 {

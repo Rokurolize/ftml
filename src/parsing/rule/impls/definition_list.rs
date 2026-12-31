@@ -1794,11 +1794,11 @@ where
                                     cow!(""),
                                 );
                                 swallowed_toc_heading = Some(vec![Element::Container(
-                                    crate::tree::Container::new(
+                                    Box::new(crate::tree::Container::new(
                                         ContainerType::Header(heading),
                                         Vec::new(),
                                         attrs,
-                                    ),
+                                    )),
                                 )]);
                             }
                             true
@@ -4568,15 +4568,15 @@ mod targeted_definition_batch5_tests {
         assert!(trail.is_empty());
 
         let anchor = Element::Anchor {
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             target: None,
         };
-        let bq = Element::Container(crate::tree::Container::new(
+        let bq = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Blockquote,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ));
+        )));
         let mut vals = vec![anchor, bq];
         assert!(split_scored_anchor_bq_into(&mut vals, &mut trail));
         assert_eq!(vals.len(), 1);

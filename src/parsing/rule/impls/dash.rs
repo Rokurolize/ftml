@@ -86,11 +86,11 @@ fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
     let remainder = current.len() % 5;
 
     for _ in 0..strike_count {
-        elements.push(Element::Container(Container::new(
+        elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Strikethrough,
             vec![text!("-")],
             AttributeMap::new(),
-        )));
+        ))));
     }
     for _ in 0..remainder / 2 {
         elements.push(text!("\u{2014}"));

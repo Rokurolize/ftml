@@ -74,10 +74,10 @@ fn evaporation_aftermath_shell<'t>(
     item_attributes.insert("style", cow!("list-style: none"));
     Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: item_elements,
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(item_elements),
             attributes: item_attributes,
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -3097,14 +3097,14 @@ mod targeted_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
     }
 
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,

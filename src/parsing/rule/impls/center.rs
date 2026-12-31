@@ -613,7 +613,7 @@ where
     }
     parser.update(&probe);
     Some((
-        Element::Container(Container::new(ContainerType::Div, elements, attributes)),
+        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes))),
         errors,
     ))
 }
@@ -701,11 +701,11 @@ fn flush_center_aligned_image_tail<'t>(
     trim_leading_ascii_space_after_inline_closes(run);
     trim_trailing_ascii_space_elements(run);
     if !run.is_empty() {
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             std::mem::take(run),
             AttributeMap::new(),
-        )));
+        ))));
     }
 }
 
@@ -733,7 +733,7 @@ where
     let container =
         Container::new(ContainerType::Paragraph, elements, AttributeMap::new());
     let safe = paragraph_safe && ContainerType::Paragraph.paragraph_safe();
-    ok!(safe; Elements::Single(Element::Container(container)), errors)
+    ok!(safe; Elements::Single(Element::Container(Box::new(container))), errors)
 }
 
 fn ends_with_line_owning_block(elements: &[Element<'_>]) -> bool {
@@ -837,11 +837,11 @@ fn try_consume_fn<'r, 't>(
             );
             shell_attributes
                 .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
-            let shell = Element::Container(Container::new(
+            let shell = Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 Vec::new(),
                 shell_attributes,
-            ));
+            )));
             return ok!(false; Elements::Multiple(vec![shell, div_element]), div_errors);
         }
         let before_body = parser.clone();
@@ -906,11 +906,11 @@ fn try_consume_fn<'r, 't>(
                 centered_attributes
                     .insert(crate::tree::WIKIDOT_CENTERED_RUN_PARAGRAPH_MARKER, cow!(""));
             }
-            let centered = Element::Container(Container::new(
+            let centered = Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 prefix,
                 centered_attributes,
-            ));
+            )));
             let mut output = vec![centered];
             if split_on_aligned_image {
                 let mut run = Vec::new();

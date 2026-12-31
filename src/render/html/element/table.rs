@@ -317,7 +317,7 @@ mod tests {
             }],
         };
         let tree = SyntaxTree {
-            elements: vec![Element::Table(table)],
+            elements: vec![Element::Table(Box::new(table))],
             ..SyntaxTree::default()
         };
 
@@ -342,22 +342,22 @@ mod targeted_table_tests {
     #[test]
     fn list_paragraph_detection_and_advanced_cell_elements() {
         let paragraph = || {
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 crate::tree::ContainerType::Paragraph,
                 vec![Element::Text(cow!("x"))],
                 AttributeMap::new(),
-            ))
+            )))
         };
         let list = |items: Vec<ListItem<'static>>| Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
         };
         let sublist = list(vec![ListItem::Elements {
-            elements: vec![paragraph()],
+            elements: Box::new(vec![paragraph()]),
             attributes: AttributeMap::new(),
         }]);
         assert!(list_items_contain_paragraph(&[ListItem::SubList {
@@ -365,7 +365,7 @@ mod targeted_table_tests {
         }]));
         assert!(list_items_contain_paragraph(&[ListItem::SubList {
             element: Box::new(list(vec![ListItem::Elements {
-                elements: vec![paragraph()],
+                elements: Box::new(vec![paragraph()]),
                 attributes: AttributeMap::new(),
             }])),
         }]));
@@ -379,7 +379,7 @@ mod targeted_table_tests {
             Element::Text(cow!("lead")),
             Element::LineBreak,
             list(vec![ListItem::Elements {
-                elements: vec![paragraph()],
+                elements: Box::new(vec![paragraph()]),
                 attributes: AttributeMap::new(),
             }]),
         ];

@@ -534,7 +534,7 @@ fn simple_table<'t>(rows: Vec<TableRow<'t>>) -> Element<'t> {
         attributes,
         table_type,
     };
-    Element::Table(table)
+    Element::Table(Box::new(table))
 }
 
 enum CellBoundary {
@@ -1161,7 +1161,7 @@ where
         .flatten();
     let (elements, errors, _) = success?.into();
     match elements {
-        Elements::Single(Element::Table(table)) => Some((table, errors)),
+        Elements::Single(Element::Table(table)) => Some((*table, errors)),
         _ => None,
     }
 }
@@ -1798,7 +1798,7 @@ fn simple_table_row_block_interior<'t>(
     }
     fn interior<'t>(element: Element<'t>) -> Vec<Element<'t>> {
         match element {
-            Element::Container(container) => container.into(),
+            Element::Container(container) => (*container).into(),
             Element::Collapsible(collapsible) => collapsible.elements,
             _ => unreachable!("is_row_block only matches Container or Collapsible"),
         }
@@ -2431,11 +2431,11 @@ fn strong_tail_elements(tail: &str) -> Vec<Element<'static>> {
                 elements.push(Element::Text(Cow::Owned(mem::take(&mut plain))));
             }
             let body = tail[index + 2..index + 2 + close].to_string();
-            elements.push(Element::Container(Container::new(
+            elements.push(Element::Container(Box::new(Container::new(
                 ContainerType::Bold,
                 vec![Element::Text(Cow::Owned(body))],
                 AttributeMap::new(),
-            )));
+            ))));
             index += 2 + close + 2;
             continue;
         }
@@ -3046,11 +3046,11 @@ fn wikidot_build_stripped_bq_paragraph<'t>(
     if elements.is_empty() {
         return None;
     }
-    Some(Element::Container(Container::new(
+    Some(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         elements,
         AttributeMap::new(),
-    )))
+    ))))
 }
 
 #[inline(never)]
@@ -3169,11 +3169,11 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
     }
     if !tail_elements.is_empty() {
         if has_remaining_lis && has_trailing_after_list && !saw_nested_table {
-            out.push(Element::Container(Container::new(
+            out.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 tail_elements,
                 AttributeMap::new(),
-            )));
+            ))));
         } else {
             out.append(&mut tail_elements);
         }
@@ -3234,7 +3234,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
             }
             items.push(crate::tree::ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: item_els,
+                elements: Box::new(item_els),
             });
             while parser.current().token != Token::InputEnd
                 && parser.current().span_start() < item_close_end
@@ -3249,7 +3249,7 @@ fn finish_wikidot_swallow_li_blank_tail<'r, 't>(
                 } else {
                     crate::tree::ListType::Bullet
                 },
-                items,
+                items: Box::new(items),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -5634,11 +5634,11 @@ mod coverage_tests {
         let single = Elements::Single(text!("x"));
         assert!(simple_table_row_block_interior(single).is_err());
 
-        let container = Element::Container(Container::new(
+        let container = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![text!("note")],
             AttributeMap::new(),
-        ));
+        )));
         let multiple = Elements::Multiple(vec![text!("pre"), container]);
         let interior = simple_table_row_block_interior(multiple).unwrap();
         assert_eq!(interior.len(), 2);
@@ -5647,11 +5647,11 @@ mod coverage_tests {
             simple_row_block_cut(&Elements::Single(collapsible())),
             RowSuffixCut::Collapsible
         );
-        let note = Element::Container(Container::new(
+        let note = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![text!("note")],
             AttributeMap::new(),
-        ));
+        )));
         assert_eq!(
             simple_row_block_cut(&Elements::Multiple(vec![text!("x"), note])),
             RowSuffixCut::Note

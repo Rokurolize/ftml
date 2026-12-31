@@ -179,8 +179,8 @@ where
 
     let element = Element::Link {
         ltype: LinkType::Anchor,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Text(label),
+        link: Box::new(LinkLocation::Url(url)),
+        label: Box::new(LinkLabel::Text(label)),
         target,
     };
     let mut output = Vec::with_capacity(4 + delayed.len());

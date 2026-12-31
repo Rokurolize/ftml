@@ -404,8 +404,8 @@ fn build_same<'r, 't>(
     let element = Element::Link {
         ltype,
         target: wikidot_target(parser, target, &link),
-        link,
-        label: LinkLabel::Slug(label),
+        link: Box::new(link),
+        label: Box::new(LinkLabel::Slug(label)),
     };
 
     success_elements(element)
@@ -532,8 +532,8 @@ fn build_separate<'r, 't>(
     let element = Element::Link {
         ltype,
         target: wikidot_target(parser, context.target, &link),
-        link,
-        label,
+        link: Box::new(link),
+        label: Box::new(label),
     };
 
     success_elements(element)

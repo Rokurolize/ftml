@@ -5,7 +5,7 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
     let mut elements = vec![Element::Partial(PartialElement::ListItem(
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![
+            elements: Box::new(vec![
                 Element::Partial(PartialElement::InlineSizeOpen(Box::new((
                     Box::new(cow!("170%")),
                     Box::new(cow!("")),
@@ -13,7 +13,7 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
                 )))),
                 text!("partial body"),
                 Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
-            ],
+            ]),
         },
     ))];
 
@@ -60,7 +60,7 @@ fn lowering_caps_active_inline_scope_depth() {
 
 #[test]
 fn size_close_at_sequence_end_drops_trailing_space() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![
             Element::Partial(PartialElement::InlineSizeOpen(Box::new((
@@ -75,7 +75,7 @@ fn size_close_at_sequence_end_drops_trailing_space() {
             )))),
         ],
         AttributeMap::new(),
-    ))];
+    )))];
 
     lower_wikidot_inline_size_scopes(&mut elements);
 
@@ -191,11 +191,11 @@ fn max_inline_scope_container_depth(elements: &[Element<'_>]) -> usize {
 #[test]
 fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
     let span = |elements| {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Span,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     };
 
     assert!(is_break_only_span(&span(vec![Element::LineBreak])));
@@ -273,11 +273,11 @@ fn strip_after_vanished_units_in_anchors_removes_separator() {
 
 #[test]
 fn hoist_inside_scope_uses_first_element_separator_run() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         vec![text!(" "), text!("x")],
         AttributeMap::new(),
-    ))];
+    )))];
     hoist_closed_container_leading_spaces(&mut elements, false);
     assert_eq!(elements.len(), 2);
     assert_eq!(elements[0], text!(" "));
@@ -296,11 +296,11 @@ fn frame_scored_anchor_block_wrap_normalizes_preceding_text_and_break() {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     let mut children = vec![
@@ -331,19 +331,19 @@ fn tabview_scope_trail_moves_panel_head_segment_after_tabview() {
     // at the panel head (opus-med-1 cc/size/tab).
     let mut label_spans = AttributeMap::new();
     label_spans.insert("style", cow!("font-size:90%;"));
-    let heading = Element::Container(Container::new(
+    let heading = Element::Container(Box::new(Container::new(
         ContainerType::Header(crate::tree::Heading {
             level: crate::tree::HeadingLevel::One,
             has_toc: true,
         }),
         vec![text!("Heading one")],
         AttributeMap::new(),
-    ));
-    let segment = Element::Container(Container::new(
+    )));
+    let segment = Element::Container(Box::new(Container::new(
         ContainerType::Size,
         vec![Element::LineBreak, Element::LineBreak],
         label_spans.clone(),
-    ));
+    )));
     let mut elements = vec![Element::TabView(vec![TabViewItem::Tab(crate::tree::Tab {
         label: cow!("T"),
         elements: vec![segment, heading],
@@ -373,14 +373,14 @@ fn tabview_tail_heading_or_math_detection() {
         Element::TabView(vec![TabViewItem::Content(elements)])
     }
     fn heading() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: true,
             }),
             vec![text!("Heading one")],
             AttributeMap::new(),
-        ))
+        )))
     }
     let math = Element::Math(Box::new(crate::tree::MathElement {
         name: None,
@@ -398,11 +398,11 @@ fn tabview_tail_heading_or_math_detection() {
     )));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![math])));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![heading()],
             AttributeMap::new(),
-        )),
+        ))),
     ])));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![
         heading(),
@@ -416,18 +416,18 @@ fn tabview_tail_heading_or_math_detection() {
 #[test]
 fn module_scope_paragraph_edges_split_out() {
     fn module_scope() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![Element::Style(cow!(".a { color: red; }"))],
             AttributeMap::new(),
-        ))
+        )))
     }
     fn paragraph(children: Vec<Element<'_>>) -> Element<'_> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
     fn is_span(element: &Element<'_>) -> bool {
         matches!(

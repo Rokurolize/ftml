@@ -120,10 +120,10 @@ pub(crate) fn wikidot_crossed_ol_tail_element<'t>() -> Element<'t> {
     item_attributes.insert("style", cow!("list-style: none"));
     Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![Element::LineBreak]),
             attributes: item_attributes,
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -164,11 +164,11 @@ pub(super) fn wikidot_empty_centered_paragraph<'t>() -> Element<'t> {
         crate::tree::WIKIDOT_CENTERED_DIV_CLOSE_PARAGRAPH_MARKER,
         cow!(""),
     );
-    Element::Container(crate::tree::Container::new(
+    Element::Container(Box::new(crate::tree::Container::new(
         ContainerType::Paragraph,
         Vec::new(),
         attributes,
-    ))
+    )))
 }
 
 pub(super) fn is_ascii_separator(ch: char) -> bool {
@@ -196,14 +196,14 @@ pub(crate) fn wikidot_crossed_ol_open_element<'t>(with_break: bool) -> Element<'
     item_attributes.insert("style", cow!("list-style: none"));
     Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
+        items: Box::new(vec![ListItem::Elements {
             elements: if with_break {
-                vec![Element::LineBreak]
+                Box::new(vec![Element::LineBreak])
             } else {
-                Vec::new()
+                Box::new(Vec::new())
             },
             attributes: item_attributes,
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -607,7 +607,7 @@ pub(crate) fn unwrap_wikidot_paragraph_after_explicit_list(
             let Element::Container(container) = elements.remove(next) else {
                 unreachable!("the following element was a paragraph");
             };
-            let children: Vec<Element<'_>> = container.into();
+            let children: Vec<Element<'_>> = (*container).into();
             let added = children.len();
             elements.splice(next..next, children);
             index += 1 + added;
@@ -908,13 +908,11 @@ fn scan_element_source_offset<'t>(
                 consider_source_ptr(anchor, result, text.as_ptr() as usize);
             }
         }
-        Element::EmailDescribed {
-            email: std::borrow::Cow::Borrowed(email),
-            ..
-        } => {
-            consider_source_ptr(anchor, result, email.as_ptr() as usize);
+        Element::EmailDescribed { email, .. } => {
+            if let std::borrow::Cow::Borrowed(email) = email.as_ref() {
+                consider_source_ptr(anchor, result, email.as_ptr() as usize);
+            }
         }
-        Element::EmailDescribed { .. } => {}
         Element::Container(container) => {
             for child in container.elements() {
                 scan_element_source_offset(anchor, child, result);
@@ -931,12 +929,12 @@ fn scan_element_source_offset<'t>(
             }
         }
         Element::Anchor { elements, .. } => {
-            for child in elements {
+            for child in elements.iter() {
                 scan_element_source_offset(anchor, child, result);
             }
         }
         Element::List { items, .. } => {
-            for item in items {
+            for item in items.iter() {
                 scan_list_item_source_offset(anchor, item, result);
             }
         }
@@ -972,7 +970,7 @@ fn scan_list_item_source_offset<'t>(
 ) {
     match item {
         ListItem::Elements { elements, .. } => {
-            for child in elements {
+            for child in elements.iter() {
                 scan_element_source_offset(anchor, child, result);
             }
         }
@@ -1166,16 +1164,14 @@ mod targeted_block_helpers_tests {
         let mut found = None;
         let elements = vec![
             Element::EmailDescribed {
-                email: Cow::Owned("x@y".to_owned()),
-                label: Cow::Borrowed(&source[1..2]),
-                claimed_placeholder: None,
-                newline_placeholders: Vec::new(),
+                email: Box::new(Cow::Owned("x@y".to_owned())),
+                label: Box::new(Cow::Borrowed(&source[1..2])),
+                details: crate::tree::EmailDescriptionDetails::empty(),
             },
             Element::EmailDescribed {
-                email: Cow::Borrowed(&source[2..3]),
-                label: Cow::Borrowed("x"),
-                claimed_placeholder: None,
-                newline_placeholders: Vec::new(),
+                email: Box::new(Cow::Borrowed(&source[2..3])),
+                label: Box::new(Cow::Borrowed("x")),
+                details: crate::tree::EmailDescriptionDetails::empty(),
             },
             Element::Collapsible(Box::new(CollapsibleElement {
                 elements: vec![Element::Text(Cow::Borrowed(&source[3..4]))],
@@ -1193,9 +1189,9 @@ mod targeted_block_helpers_tests {
             Element::Anchor {
                 target: None,
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Borrowed(&source[5..6]))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed(&source[5..6]))]),
             },
-            Element::Table(crate::tree::Table {
+            Element::Table(Box::new(crate::tree::Table {
                 table_type: crate::tree::TableType::Simple,
                 attributes: AttributeMap::new(),
                 rows: vec![crate::tree::TableRow {
@@ -1208,11 +1204,11 @@ mod targeted_block_helpers_tests {
                         elements: vec![Element::Text(Cow::Borrowed(&source[6..7]))],
                     }],
                 }],
-            }),
+            })),
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(Cow::Borrowed("http://x")),
-                label: LinkLabel::Url,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("http://x"))),
+                label: Box::new(LinkLabel::Url),
                 target: None,
             },
             Element::Partial(PartialElement::WikidotEmptyInlineOwner),
@@ -1317,7 +1313,7 @@ mod targeted_block_helpers_extra_tests {
 
         let mut ejected = Vec::new();
         let mut items = vec![ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed(&source[0..1]))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed(&source[0..1]))]),
             attributes: AttributeMap::new(),
         }];
         wikidot_eject_list_items_after_closer(anchor, 5, &mut items, &mut ejected);
@@ -1325,10 +1321,10 @@ mod targeted_block_helpers_extra_tests {
 
         let mut ejected = Vec::new();
         let mut items = vec![ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 Element::Text(Cow::Borrowed(" ")),
                 Element::Text(Cow::Borrowed(&source[6..7])),
-            ],
+            ]),
             attributes: AttributeMap::new(),
         }];
         wikidot_eject_list_items_after_closer(anchor, 5, &mut items, &mut ejected);
@@ -1340,7 +1336,7 @@ mod targeted_block_helpers_extra_tests {
         let tokenization = crate::tokenize("x");
         let parser = Parser::new(&tokenization, &page_info, &settings);
         let items = vec![ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("missing"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("missing"))]),
             attributes: AttributeMap::new(),
         }];
         assert!(
@@ -1411,20 +1407,20 @@ mod targeted_block_helper_residual_tests {
             }],
         );
         parser.record_wikidot_cross_li_terminated_at(8);
-        let mut div_elements = vec![Element::Container(Container::new(
+        let mut div_elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             Vec::new(),
             AttributeMap::new(),
-        ))];
+        )))];
         restore_crossed_li_terminated_body_break(&mut parser, 10, &mut div_elements);
         assert_eq!(div_elements.len(), 1);
 
         parser.record_wikidot_cross_li_terminated_at(8);
-        let mut paragraph_elements = vec![Element::Container(Container::new(
+        let mut paragraph_elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ))];
+        )))];
         restore_crossed_li_terminated_body_break(
             &mut parser,
             10,
@@ -1438,11 +1434,11 @@ mod targeted_block_helper_residual_tests {
         ));
 
         parser.record_wikidot_cross_li_terminated_at(8);
-        let mut existing_break = vec![Element::Container(Container::new(
+        let mut existing_break = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         restore_crossed_li_terminated_body_break(&mut parser, 10, &mut existing_break);
         assert!(matches!(
             &existing_break[0],
@@ -1453,11 +1449,11 @@ mod targeted_block_helper_residual_tests {
     #[test]
     fn vanish_break_drop_checks_non_paragraph_container() {
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 Vec::new(),
                 AttributeMap::new(),
-            )),
+            ))),
             Element::LineBreak,
             Element::LineBreak,
         ];
@@ -1487,10 +1483,10 @@ mod targeted_block_helper_residual_tests {
 
         let list = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed(&source[tail_start..]))],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed(&source[tail_start..]))]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -1531,22 +1527,22 @@ mod targeted_batch4_tests {
         assert!(scan_single_block_head(&mut parser, |_, _| true).is_err());
 
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![Element::HorizontalRule],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::LineBreak,
             Element::LineBreak,
         ];
         drop_wikidot_trailing_vanish_breaks(&mut elements);
         assert_eq!(elements.len(), 1);
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 Vec::new(),
                 AttributeMap::new(),
-            )),
+            ))),
             Element::LineBreak,
             Element::LineBreak,
         ];

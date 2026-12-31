@@ -87,11 +87,11 @@ mod stack_tests {
         const DEPTH: usize = 768;
         let mut element = Element::Text(Cow::Borrowed("X"));
         for _ in 0..DEPTH {
-            element = Element::Container(Container::new(
+            element = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![element],
                 AttributeMap::new(),
-            ));
+            )));
         }
         let tree = SyntaxTree {
             elements: vec![element],

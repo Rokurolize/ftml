@@ -217,8 +217,8 @@ where
         text!("["),
         Element::Link {
             ltype: LinkType::Anchor,
-            link: LinkLocation::Url(Cow::Owned(format!("#{target}"))),
-            label: LinkLabel::Text(Cow::Borrowed(label)),
+            link: Box::new(LinkLocation::Url(Cow::Owned(format!("#{target}")))),
+            label: Box::new(LinkLabel::Text(Cow::Borrowed(label))),
             target: None,
         },
     ];
@@ -485,8 +485,8 @@ where
         text!("["),
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Borrowed(target)),
-            label: LinkLabel::Text(Cow::Borrowed(label)),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed(target))),
+            label: Box::new(LinkLabel::Text(Cow::Borrowed(label))),
             target: None,
         },
     ];
@@ -638,8 +638,8 @@ where
         text!("["),
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(Cow::Borrowed(target)),
-            label: LinkLabel::Text(Cow::Borrowed(label)),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed(target))),
+            label: Box::new(LinkLabel::Text(Cow::Borrowed(label))),
             target: None,
         },
     ];
@@ -1818,8 +1818,8 @@ where
             text!("["),
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(cow!("/")),
-                label: LinkLabel::Text(cow!(label)),
+                link: Box::new(LinkLocation::Url(cow!("/"))),
+                label: Box::new(LinkLabel::Text(cow!(label))),
                 target: None,
             },
             text!("]"),
@@ -2199,8 +2199,8 @@ where
             text!("["),
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(cow!("/")),
-                label: LinkLabel::TextPreservingNul(label),
+                link: Box::new(LinkLocation::Url(cow!("/"))),
+                label: Box::new(LinkLabel::TextPreservingNul(label)),
                 target: None,
             },
         ];
@@ -2440,8 +2440,8 @@ fn wikidot_adjacent_close_link<'t>(
         text!("["),
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(url),
-            label: LinkLabel::Text(label),
+            link: Box::new(LinkLocation::Url(url)),
+            label: Box::new(LinkLabel::Text(label)),
             target: None,
         },
         text!("]"),
@@ -3677,10 +3677,10 @@ pub(crate) fn wikidot_crossed_ol_tail_shell<'t>(
     };
     Element::List {
         ltype: crate::tree::ListType::Bullet,
-        items: vec![crate::tree::ListItem::Elements {
-            elements: item_elements,
+        items: Box::new(vec![crate::tree::ListItem::Elements {
+            elements: Box::new(item_elements),
             attributes: item_attributes,
-        }],
+        }]),
         attributes: crate::tree::AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -3904,7 +3904,7 @@ fn try_consume_wikidot_li_cross_redundant_close<'r, 't>(
                     return Some(Ok(crate::parsing::ParseSuccess::new(
                         Element::List {
                             ltype: crate::tree::ListType::Bullet,
-                            items: Vec::new(),
+                            items: Box::new(Vec::new()),
                             attributes: crate::tree::AttributeMap::new(),
                             wikidot_explicit_block: false,
                             wikidot_marker_head_spawn: false,
@@ -4318,11 +4318,11 @@ fn try_consume_comma_run_subscript<'r, 't>(
         errors.extend(span_errors);
         paragraph_safe &= span_paragraph_safe;
         let closes_at_line_start = matches!(body.last(), Some(Element::LineBreak));
-        let element = Element::Container(crate::tree::Container::new(
+        let element = Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Subscript,
             body,
             crate::tree::AttributeMap::new(),
-        ));
+        )));
         items.push(element);
         if closes_at_line_start {
             items.push(text!(" "));
@@ -5038,8 +5038,8 @@ mod tests {
             elements,
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(cow!("https://example.com")),
-                label: LinkLabel::Url,
+                link: Box::new(LinkLocation::Url(cow!("https://example.com"))),
+                label: Box::new(LinkLabel::Url),
                 target: None,
             }
             .into(),
@@ -5077,8 +5077,8 @@ mod tests {
             Elements::Multiple(vec![
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("https://example.com/test")),
-                    label: LinkLabel::Url,
+                    link: Box::new(LinkLocation::Url(cow!("https://example.com/test"))),
+                    label: Box::new(LinkLabel::Url),
                     target: None,
                 },
                 text!("."),
@@ -5102,8 +5102,8 @@ mod tests {
                 text!("["),
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("/cell]]")),
-                    label: LinkLabel::Text(cow!("[[/table")),
+                    link: Box::new(LinkLocation::Url(cow!("/cell]]"))),
+                    label: Box::new(LinkLabel::Text(cow!("[[/table"))),
                     target: None,
                 },
                 text!("]"),
@@ -5153,8 +5153,8 @@ mod tests {
                 text!("["),
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("/")),
-                    label: LinkLabel::TextPreservingNul(cow!("head")),
+                    link: Box::new(LinkLocation::Url(cow!("/"))),
+                    label: Box::new(LinkLabel::TextPreservingNul(cow!("head"))),
                     target: None,
                 },
                 text!("]"),
@@ -5514,10 +5514,11 @@ mod tests {
             Elements::Multiple(ref items)
                 if items.iter().any(|item| matches!(
                     item,
-                    Element::Link {
-                        label: LinkLabel::TextPreservingNul(label),
-                        ..
-                    } if label.as_ref() == "a b"
+                    Element::Link { label, .. }
+                        if matches!(
+                            label.as_ref(),
+                            LinkLabel::TextPreservingNul(label) if label.as_ref() == "a b"
+                        )
                 ))
         ));
     }

@@ -25,10 +25,11 @@ use strum_macros::IntoStaticStr;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "item-type")]
+#[allow(clippy::box_collection)]
 pub enum ListItem<'t> {
     Elements {
         attributes: AttributeMap<'t>,
-        elements: Vec<Element<'t>>,
+        elements: Box<Vec<Element<'t>>>,
     },
 
     SubList {
@@ -45,7 +46,7 @@ impl ListItem<'_> {
                 elements,
             } => ListItem::Elements {
                 attributes: attributes.to_owned(),
-                elements: elements_to_owned(elements),
+                elements: Box::new(elements_to_owned(elements)),
             },
             ListItem::SubList { element } => {
                 let element: &Element = element;

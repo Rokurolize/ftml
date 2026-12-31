@@ -297,7 +297,7 @@ pub(super) fn split_wikidot_never_close_nested_list<'t>(
     if let Some(remaining_items) = remaining_items {
         tail.push(Element::List {
             ltype: *ltype,
-            items: remaining_items,
+            items: Box::new(remaining_items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -358,7 +358,7 @@ pub(super) fn split_wikidot_never_close_paragraph<'t>(
     }
     tail.push(Element::List {
         ltype: *ltype,
-        items: remaining_items,
+        items: Box::new(remaining_items),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -979,11 +979,11 @@ pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -
             *wikidot_unclosed = true;
             if joined_rows || has_intermediate {
                 let email = tail.swap_remove(email_idx);
-                elements.push(Element::Container(Container::new(
+                elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![email],
                     AttributeMap::new(),
-                )));
+                ))));
             }
             reshaped = true;
         }
@@ -1166,11 +1166,11 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         unreachable!();
     }
     if content_follows {
-        item_elements.push(Element::Container(Container::new(
+        item_elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail_elements,
             AttributeMap::new(),
-        )));
+        ))));
     } else {
         item_elements.extend(tail_elements);
     }
@@ -1489,10 +1489,10 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
                 item_attrs.insert("style", Cow::Borrowed("list-style: none"));
                 out.push(Element::List {
                     ltype: ListType::Bullet,
-                    items: vec![ListItem::Elements {
-                        elements: vec![Element::LineBreak],
+                    items: Box::new(vec![ListItem::Elements {
+                        elements: Box::new(vec![Element::LineBreak]),
                         attributes: item_attrs,
-                    }],
+                    }]),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -1945,11 +1945,11 @@ pub(super) fn wrap_inline_line_after_list(
         // post-list text run (LP42: tail/zzz/pre**/midlexer shapes).
         segment.insert(
             start,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 run,
                 AttributeMap::new(),
-            )),
+            ))),
         );
         if after_deflist && run_followed_by_blank {
             stamp_wikidot_deflist_tail_blank(&mut segment[start]);
@@ -2315,11 +2315,11 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                 crate::parsing::inline_format::WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER,
                 Cow::Borrowed(""),
             );
-            let container = Element::Container(Container::new(
+            let container = Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 std::mem::take(elements),
                 marker_attrs,
-            ));
+            )));
             return Ok(Some(
                 ok!(closer_has_same_line_residual; container, std::mem::take(errors)),
             ));
@@ -2650,16 +2650,16 @@ mod tests {
     }
 
     fn table_simple() -> Element<'static> {
-        Element::Table(crate::tree::Table {
+        Element::Table(Box::new(crate::tree::Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn table_item() -> ListItem<'static> {
         ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("a")), table_simple()],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("a")), table_simple()]),
             attributes: AttributeMap::new(),
         }
     }
@@ -2667,7 +2667,7 @@ mod tests {
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2678,7 +2678,7 @@ mod tests {
     fn plain_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -2724,10 +2724,10 @@ mod tests {
 
         let nested = plain_list(Vec::new());
         let mut outer = explicit_list(vec![ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 nested.clone(),
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
-            ],
+            ]),
             attributes: AttributeMap::new(),
         }]);
         let tail = split_wikidot_never_close_nested_list(&mut outer).unwrap();
@@ -2750,21 +2750,21 @@ mod tests {
             split_wikidot_upper_cell_blank_paragraph(&mut Element::LineBreak),
             None
         );
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("p"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut upper = explicit_list(vec![
             ListItem::SubList {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![
+                elements: Box::new(vec![
                     Element::Text(Cow::Borrowed("x")),
                     Element::LineBreak,
                     paragraph,
-                ],
+                ]),
                 attributes: AttributeMap::new(),
             },
         ]);
@@ -2916,7 +2916,7 @@ mod tests {
     fn wrap_inline_line_pops_deep_paragraph_trailing_break() {
         let mut segment = vec![
             plain_list(vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
                 attributes: AttributeMap::new(),
             }]),
             Element::Text(Cow::Borrowed("**deep**")),
@@ -2946,11 +2946,11 @@ mod tests {
 
     #[test]
     fn stamp_deflist_tail_blank_flags_container() {
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         stamp_wikidot_deflist_tail_blank(&mut element);
         assert!(matches!(
             &element,
@@ -2977,7 +2977,7 @@ mod tests {
 
     fn partial_item_element() -> Element<'static> {
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
-            elements: vec![text!("item")],
+            elements: Box::new(vec![text!("item")]),
             attributes: AttributeMap::new(),
         }))
     }
@@ -3102,14 +3102,14 @@ mod tests {
         let table_list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Table(crate::tree::Table {
+                elements: Box::new(vec![Element::Table(Box::new(crate::tree::Table {
                     table_type: TableType::Simple,
                     attributes: AttributeMap::new(),
                     rows: Vec::new(),
-                })],
-            }],
+                }))]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -3132,9 +3132,9 @@ mod tests {
         let sub_list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -3239,7 +3239,7 @@ mod tests {
             Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
         synthetic.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH);
         assert!(!wikidot_list_items_have_blank_line(&[ListItem::Elements {
-            elements: vec![Element::Container(synthetic)],
+            elements: Box::new(vec![Element::Container(Box::new(synthetic))]),
             attributes: AttributeMap::new(),
         }]));
 
@@ -3247,7 +3247,7 @@ mod tests {
             Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
         blank.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
         assert!(wikidot_list_items_have_blank_line(&[ListItem::Elements {
-            elements: vec![Element::Container(blank)],
+            elements: Box::new(vec![Element::Container(Box::new(blank))]),
             attributes: AttributeMap::new(),
         }]));
     }
@@ -3293,7 +3293,7 @@ mod tests {
     fn wrap_inline_line_drops_leading_break_before_literal_pair() {
         let mut segment = vec![
             plain_list(vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
                 attributes: AttributeMap::new(),
             }]),
             Element::LineBreak,
@@ -3333,7 +3333,7 @@ mod tests {
         parser.step().unwrap();
         let mut elements = vec![Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 attributes: AttributeMap::new(),
             },
         ))];
@@ -3415,7 +3415,7 @@ mod tests {
         }
         let mut elements = vec![
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 attributes: AttributeMap::new(),
             })),
             Element::Text(Cow::Borrowed("loose")),

@@ -184,8 +184,8 @@ fn parse_fn<'r, 't>(
     }
 
     ok!(Element::Date {
-        value: date,
-        format,
+        value: Box::new(date),
+        format: format.map(Box::new),
         hover
     })
 }
@@ -609,8 +609,8 @@ fn date_block_builds_element_with_format_and_ago_hover() {
     assert!(matches!(
         &paragraph.elements()[0],
         Element::Date { value, format, hover }
-            if *value == DateItem::from(date!(2001 - 09 - 11))
-                && format.as_deref() == Some("%Y")
+            if *value == Box::new(DateItem::from(date!(2001 - 09 - 11)))
+                && format.as_deref().map(Cow::as_ref) == Some("%Y")
                 && *hover
     ));
 }

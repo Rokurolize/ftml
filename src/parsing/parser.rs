@@ -8906,19 +8906,19 @@ mod targeted_batch3d_tests {
     fn tab_panel() -> Element<'static> {
         let mut attributes = crate::tree::AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_TAB_PANEL_MARKER, Cow::Borrowed(""));
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Div,
             Vec::new(),
             attributes,
-        ))
+        )))
     }
 
     fn blockquote_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Blockquote,
             elements,
             crate::tree::AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]

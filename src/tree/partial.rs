@@ -173,14 +173,7 @@ impl<'t> WikidotBlockShell<'t> {
     }
 
     pub fn head_byte(&self) -> usize {
-        match self {
-            WikidotBlockShell::Div { head, .. }
-            | WikidotBlockShell::Collapsible { head, .. }
-            | WikidotBlockShell::Note { head, .. }
-            | WikidotBlockShell::Align { head, .. } => {
-                usize::try_from(*head).unwrap_or(usize::MAX)
-            }
-        }
+        usize::try_from(self.head_index()).unwrap_or(usize::MAX)
     }
 
     pub fn to_owned(&self) -> WikidotBlockShell<'static> {
@@ -291,16 +284,7 @@ impl WikidotBlockCloseKind<'_> {
     }
 
     pub fn head(&self) -> usize {
-        match self {
-            WikidotBlockCloseKind::Div { head, .. }
-            | WikidotBlockCloseKind::Collapsible { head }
-            | WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. }
-            | WikidotBlockCloseKind::Note { head }
-            | WikidotBlockCloseKind::Align { head, .. }
-            | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => {
-                usize::try_from(*head).unwrap_or(usize::MAX)
-            }
-        }
+        usize::try_from(self.head_index()).unwrap_or(usize::MAX)
     }
 
     pub fn rendered_frames(&self) -> usize {
@@ -637,7 +621,7 @@ mod tests {
             (
                 PartialElement::ListItem(ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("item")],
+                    elements: Box::new(vec![text!("item")]),
                 }),
                 "ListItem",
                 ParseErrorKind::ListItemOutsideList,

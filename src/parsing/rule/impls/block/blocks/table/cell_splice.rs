@@ -95,7 +95,7 @@ pub(super) fn trim_spliced_li_close_break_items(items: &mut [crate::tree::ListIt
 
 pub(super) fn flatten_list_item<'t>(item: crate::tree::ListItem<'t>) -> Vec<Element<'t>> {
     match item {
-        crate::tree::ListItem::Elements { elements, .. } => elements,
+        crate::tree::ListItem::Elements { elements, .. } => *elements,
         crate::tree::ListItem::SubList { element } => vec![*element],
     }
 }
@@ -220,7 +220,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                                 wikidot_unclosed,
                             },
                         ) if head_type == ltype => {
-                            for item in &mut head_items {
+                            for item in head_items.iter_mut() {
                                 if let crate::tree::ListItem::Elements {
                                     elements, ..
                                 } = item
@@ -228,7 +228,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                                     crate::delayed::trim_trailing_ascii_space(elements);
                                 }
                             }
-                            head_items.extend(items);
+                            head_items.extend(*items);
                             let merged = Element::List {
                                 ltype,
                                 attributes,
@@ -314,7 +314,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                             );
                             bare.extend(elements.drain(..open_at));
                             let mut region = vec![elements.remove(0)];
-                            region.extend(elements);
+                            region.extend(*elements);
                             for item in rest {
                                 region.extend(flatten_list_item(item));
                             }
@@ -323,7 +323,7 @@ pub(super) fn extract_table_cells<'r, 't>(
                             )));
                             open_div = Some((region, 1));
                         } else {
-                            for item in items {
+                            for item in items.into_iter() {
                                 bare.extend(flatten_list_item(item));
                             }
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
@@ -807,7 +807,7 @@ pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
             let Element::Container(container) = elements.remove(0) else {
                 unreachable!();
             };
-            let lead: Vec<Element<'t>> = container.into();
+            let lead: Vec<Element<'t>> = (*container).into();
             elements.splice(0..0, lead);
         }
         return;
@@ -819,11 +819,11 @@ pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
     if list_has_para {
         elements.insert(
             0,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 lead,
                 AttributeMap::new(),
-            )),
+            ))),
         );
     } else {
         elements.splice(0..0, lead);
@@ -971,7 +971,7 @@ pub(super) fn relocate_nested_failed_table_cell_residual<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                let children: Vec<Element<'t>> = container.into();
+                let children: Vec<Element<'t>> = (*container).into();
                 elements.extend(children);
             }
             other => elements.push(other),
@@ -1245,7 +1245,7 @@ pub(super) fn append_nested_table_stray_outer_closer<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                let children: Vec<Element<'t>> = container.into();
+                let children: Vec<Element<'t>> = (*container).into();
                 elements.extend(children);
             }
             other => elements.push(other),
@@ -1439,7 +1439,7 @@ pub(super) fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
     let Some(Element::Container(paragraph)) = elements.pop() else {
         unreachable!("matched one paragraph container");
     };
-    *elements = paragraph.into();
+    *elements = (*paragraph).into();
 }
 
 pub(super) fn unwrap_cell_paragraphs_around_aligned_images(
@@ -1471,7 +1471,7 @@ pub(super) fn unwrap_cell_paragraphs_around_aligned_images(
         if is_paragraph(&elements[index])
             && let Element::Container(paragraph) = elements.remove(index)
         {
-            elements.splice(index..index, Vec::from(paragraph));
+            elements.splice(index..index, Vec::from(*paragraph));
         }
     }
 }
@@ -1507,7 +1507,7 @@ pub(super) fn unwrap_cell_paragraph_before_centered(elements: &mut Vec<Element<'
     let Element::Container(paragraph) = elements.remove(0) else {
         unreachable!("checked leading paragraph container");
     };
-    let mut unwrapped: Vec<Element<'_>> = paragraph.into();
+    let mut unwrapped: Vec<Element<'_>> = (*paragraph).into();
     unwrapped.push(text!("\n"));
     elements.splice(0..0, unwrapped);
 }
@@ -1564,7 +1564,7 @@ pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
     let Element::Container(paragraph) = elements.remove(0) else {
         unreachable!("matched paragraph container");
     };
-    let contents: Vec<Element<'_>> = paragraph.into();
+    let contents: Vec<Element<'_>> = (*paragraph).into();
     let at = contents.len();
     elements.splice(0..0, contents);
     elements.insert(at, Element::LineBreak);
@@ -1749,7 +1749,7 @@ pub(super) fn append_borrowed_table_cell_closer<'t>(
     elements.push(Element::Text(Cow::Borrowed("\n")));
     for element in trailing {
         if let Element::Container(container) = element {
-            let children: Vec<Element<'t>> = container.into();
+            let children: Vec<Element<'t>> = (*container).into();
             elements.extend(children);
         } else {
             elements.push(element);
@@ -1822,7 +1822,7 @@ fn collect_element_text(elements: &[Element<'_>], out: &mut String) {
                 }
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     match item {
                         crate::tree::ListItem::Elements { elements, .. } => {
                             collect_element_text(elements, out);
@@ -1949,7 +1949,7 @@ mod coverage_tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1959,16 +1959,16 @@ mod coverage_tests {
     fn elements_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn table_element() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn block_open() -> Element<'static> {
@@ -1996,19 +1996,19 @@ mod coverage_tests {
     fn centered_paragraph() -> Element<'static> {
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("style", cow!("text-align: center;")));
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![text!("center")],
             attributes,
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -2039,7 +2039,7 @@ mod coverage_tests {
                 if matches!(
                     items.as_slice(),
                     [ListItem::Elements { elements, .. }]
-                        if elements == &vec![text!("head"), inner]
+                        if elements.as_slice() == vec![text!("head"), inner]
                 )
         ));
     }
@@ -2063,7 +2063,7 @@ mod coverage_tests {
                         if matches!(
                             items.as_slice(),
                             [ListItem::Elements { elements, .. }]
-                                if elements == &vec![text!("x")]
+                                if elements.as_slice() == vec![text!("x")]
                         )
                 )
         ));
@@ -2285,22 +2285,22 @@ mod coverage_tests {
 
     #[test]
     fn nested_table_residual_helpers_cover_guard_paths() {
-        let mut elements = vec![Element::Table(Table {
+        let mut elements = vec![Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
                 attributes: AttributeMap::new(),
                 cells: Vec::new(),
             }],
-        })];
+        }))];
         lift_triple_nested_table_stray_closer(&mut elements);
         assert_eq!(elements.len(), 1);
 
-        let mut elements = vec![Element::Table(Table {
+        let mut elements = vec![Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })];
+        }))];
         lift_triple_nested_table_stray_closer(&mut elements);
         assert_eq!(elements.len(), 1);
 
@@ -2409,11 +2409,11 @@ mod coverage_tests {
         let mut attrs = AttributeMap::new();
         assert!(attrs.insert("class", cow!("lead")));
         let mut elements = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("x")],
                 attrs,
-            )),
+            ))),
             centered_paragraph(),
         ];
         unwrap_cell_paragraph_before_centered(&mut elements);
@@ -2423,11 +2423,11 @@ mod coverage_tests {
         unwrap_cell_paragraph_before_centered(&mut elements);
         assert_eq!(elements.len(), 3);
 
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![text!("div")],
             AttributeMap::new(),
-        ))];
+        )))];
         unwrap_cell_paragraph_before_dissolved_break(&mut elements);
         assert_eq!(elements.len(), 1);
 

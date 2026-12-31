@@ -212,7 +212,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 ..
             } if ctx.layout().legacy() => {
                 if let Some(bibliography) = ctx.get_bibliography(*bib_index) {
-                    let title = title.ref_map(|s| s.as_ref());
+                    let title = title.as_deref().map(std::borrow::Cow::as_ref);
                     let title_default = ctx
                         .handle()
                         .get_message(ctx.language(), "bibliography-block-title");
@@ -378,15 +378,15 @@ fn wikidot_break_edge_whitespace_matches_live_and_php() {
 
     let list_el = Element::List {
         ltype: ListType::Bullet,
-        items: vec![ListItem::Elements {
-            elements: vec![
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![
                 Element::Text(Cow::Borrowed("a")),
                 Element::LineBreak,
                 Element::Text(Cow::Borrowed(" ")),
                 Element::Text(Cow::Borrowed(" b")),
-            ],
+            ]),
             attributes: AttributeMap::new(),
-        }],
+        }]),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -405,14 +405,14 @@ fn wikidot_break_edge_whitespace_matches_live_and_php() {
         ],
     };
     let tree = SyntaxTree {
-        elements: vec![Element::Table(Table {
+        elements: vec![Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             rows: vec![TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![cell],
             }],
             attributes: AttributeMap::new(),
-        })],
+        }))],
         ..SyntaxTree::default()
     };
     assert_eq!(
@@ -664,14 +664,15 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::EmailDescribed {
             email,
             label,
-            claimed_placeholder,
-            newline_placeholders,
+            details,
         } => render_email_described(
             ctx,
             email,
             label,
-            *claimed_placeholder,
-            newline_placeholders,
+            details.claimed_placeholder.map(|index| {
+                usize::try_from(index).expect("claimed placeholder index fits in usize")
+            }),
+            &details.newline_placeholders,
         ),
         Element::Delayed(delayed) => {
             if !delayed.is_invisible_boundary() {
@@ -777,7 +778,11 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             ..
         } => {
             if (ctx.layout().legacy() || !*hide) && !ctx.footnotes().is_empty() {
-                render_footnote_block(ctx, ref_cow!(title), wikidot_wrappers);
+                render_footnote_block(
+                    ctx,
+                    title.as_deref().map(std::borrow::Cow::as_ref),
+                    wikidot_wrappers,
+                );
             }
         }
         Element::BibliographyCite {
@@ -788,7 +793,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::BibliographyBlock { index, title, hide } => {
             if ctx.layout().legacy() || !*hide {
                 if let Some(bibliography) = ctx.get_bibliography(*index) {
-                    let title = title.ref_map(|s| s.as_ref());
+                    let title = title.as_deref().map(std::borrow::Cow::as_ref);
                     render_bibliography(ctx, title, *index, bibliography);
                 } else {
                     warn!("Missing bibliography for bibliography block index {index}");
@@ -807,7 +812,12 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             value,
             format,
             hover,
-        } => render_date(ctx, *value, ref_cow!(format), *hover),
+        } => render_date(
+            ctx,
+            **value,
+            format.as_deref().map(std::borrow::Cow::as_ref),
+            *hover,
+        ),
         Element::Color(color) => {
             let ColorElement {
                 color,
@@ -908,7 +918,7 @@ fn html_render_tolerates_partial_elements() {
         elements: vec![Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(cow!("partial"))],
+                elements: Box::new(vec![Element::Text(cow!("partial"))]),
             },
         ))],
         ..SyntaxTree::default()
@@ -1106,11 +1116,11 @@ mod targeted_element_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut table_bibliography = Bibliography::new();
-        table_bibliography.add_residual(Element::Table(Table {
+        table_bibliography.add_residual(Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        }));
+        })));
         let mut list_bibliography = Bibliography::new();
         list_bibliography.add_residual(Element::List {
             ltype: ListType::Bullet,
@@ -1118,7 +1128,7 @@ mod targeted_element_tests {
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
         });
         let mut bibliographies = BibliographyList::new();
         bibliographies.push(table_bibliography);

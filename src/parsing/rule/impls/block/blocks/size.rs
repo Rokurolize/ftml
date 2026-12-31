@@ -723,11 +723,11 @@ fn parse_fn<'r, 't>(
             attributes.insert("style", Cow::Owned(size));
             return ok!(
                 false;
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Size,
                     vec![Element::LineBreak],
                     attributes,
-                ))
+                )))
             );
         }
         parser.enter_wikidot_size_body();
@@ -772,11 +772,11 @@ fn parse_fn<'r, 't>(
         {
             let mut attributes = AttributeMap::new();
             attributes.insert("style", Cow::Owned(leading_style));
-            let leading_breaks = Element::Container(Container::new(
+            let leading_breaks = Element::Container(Box::new(Container::new(
                 ContainerType::Size,
                 vec![Element::LineBreak, Element::LineBreak],
                 attributes,
-            ));
+            )));
             parser.step()?;
             let mut success = ParseSuccess::new(
                 Elements::Multiple(vec![leading_breaks, size_open]),

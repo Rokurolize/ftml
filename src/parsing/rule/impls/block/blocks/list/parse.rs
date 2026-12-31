@@ -586,7 +586,7 @@ fn build_empty_explicit_list_result<'r, 't>(
     if parser.wikidot_preserve_empty_lists() && parser.body_end_boundaries_is_empty() {
         let empty_list = Element::List {
             ltype: ctx.list_type,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: attributes.clone(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -643,11 +643,11 @@ fn build_empty_explicit_list_result<'r, 't>(
             crate::parsing::inline_format::WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER,
             Cow::Borrowed(""),
         );
-        let bridge = Element::Container(Container::new(
+        let bridge = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             Vec::new(),
             marker_attrs,
-        ));
+        )));
         return ok!(false; bridge, errors);
     }
     ok!(false; Element::LineBreak, errors)
@@ -936,11 +936,11 @@ fn assemble_explicit_list_items<'r, 't>(
                         }) {
                             tail.pop();
                         }
-                        prev_els.push(Element::Container(Container::new(
+                        prev_els.push(Element::Container(Box::new(Container::new(
                             ContainerType::Paragraph,
                             tail,
                             AttributeMap::new(),
-                        )));
+                        ))));
                     } else {
                         push_literal_list_item(
                             &mut items,
@@ -1063,7 +1063,7 @@ fn assemble_explicit_list_items<'r, 't>(
                             .insert("style", cow!("list-style: none; display: inline"))
                     );
                     items.push(ListItem::Elements {
-                        elements: vec![*sub],
+                        elements: Box::new(vec![*sub]),
                         attributes,
                     });
                 }
@@ -1842,7 +1842,7 @@ fn apply_post_item_list_passes<'r, 't>(
                 None => {
                     let outer = Element::List {
                         ltype: list_type,
-                        items: std::mem::take(items),
+                        items: Box::new(std::mem::take(items)),
                         attributes: attributes.clone(),
                         wikidot_explicit_block: true,
                         wikidot_marker_head_spawn: false,
@@ -2151,11 +2151,11 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                 })
             {
                 let tail = elements.split_off(table_idx + 1);
-                elements.push(Element::Container(Container::new(
+                elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     tail,
                     AttributeMap::new(),
-                )));
+                ))));
             }
         }
     }
@@ -2212,7 +2212,7 @@ fn apply_post_empty_list_item_rewrites<'r, 't>(
                         WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH,
                     );
                 }
-                elements.push(Element::Container(container));
+                elements.push(Element::Container(Box::new(container)));
             }
         }
     }
@@ -2987,7 +2987,7 @@ fn try_rejoin_following_native_list<'r, 't>(
         } = extra
             && extra_lt == rejoin_ltype
         {
-            base_items.extend(extra_items);
+            base_items.extend(*extra_items);
         }
     }
     if !extra_errors.is_empty() {
@@ -3157,7 +3157,7 @@ fn emit_explicit_list_result<'r, 't>(
             if closer_anchor {
                 output.push(Element::List {
                     ltype: ListType::Bullet,
-                    items: Vec::new(),
+                    items: Box::new(Vec::new()),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: true,
                     wikidot_marker_head_spawn: false,
@@ -3625,7 +3625,7 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     }
     let mut element = Element::List {
         ltype: list_type,
-        items: assembled.items,
+        items: Box::new(assembled.items),
         attributes,
         wikidot_explicit_block: parser.settings().layout.legacy()
             && !(flag_score
@@ -3654,11 +3654,11 @@ pub(super) fn parse_list_block_impl<'r, 't>(
     let never_close_prefix_output: Vec<Element<'t>> =
         if !assembled.never_close_loose_prefix.is_empty() {
             if collected.never_close_outcome.had_post_close_tail {
-                vec![Element::Container(Container::new(
+                vec![Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     assembled.never_close_loose_prefix,
                     AttributeMap::new(),
-                ))]
+                )))]
             } else {
                 if flag_score {
                     assembled.never_close_loose_prefix.push(Element::LineBreak);
@@ -4014,7 +4014,7 @@ fn inline_wikidot_sublist_item<'t>(
         let mut elements = vec![*sub];
         elements.extend(tail);
         items.push(ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes,
         });
     }
@@ -4029,7 +4029,7 @@ pub(super) fn wikidot_li_has_split_literal_lead(
 ) -> bool {
     if let ListItem::Elements { elements, .. } = list_item {
         let mut seen_lead = false;
-        for element in elements {
+        for element in elements.iter() {
             let is_split_block = matches!(element, Element::HorizontalRule)
                 || matches!(
                     element,
@@ -4487,11 +4487,11 @@ pub(super) fn push_wikidot_mid_list_paragraph<'t>(
     if run.is_empty() {
         return;
     }
-    item_elements.push(Element::Container(Container::new(
+    item_elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         std::mem::take(run),
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 fn literal_text_content(elements: &[Element<'_>]) -> Option<String> {
@@ -4568,11 +4568,11 @@ pub(super) fn wikidot_wrap_post_table_bracket_run<'t>(elements: &mut Vec<Element
         && !post_table_run_is_pair_span(elements, start)
     {
         let run: Vec<Element<'t>> = elements.drain(start..).collect();
-        elements.push(Element::Container(Container::new(
+        elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             run,
             AttributeMap::new(),
-        )));
+        ))));
     }
 }
 
@@ -4684,17 +4684,14 @@ pub(super) fn push_literal_list_item<'t>(
                         | Element::Collapsible(_)
                         | Element::TableOfContents { .. }
                         | Element::BibliographyBlock { .. }
-                        | Element::Table(crate::tree::Table {
-                            table_type: TableType::Advanced,
-                            ..
-                        })
                         | Element::WikidotBlockFrame { .. }
                         | Element::Partial(PartialElement::WikidotBlockOpen(
                             crate::tree::WikidotBlockShell::Div { .. }
                                 | crate::tree::WikidotBlockShell::Align { .. }
                                 | crate::tree::WikidotBlockShell::Collapsible { .. }
                         ))
-                ) || matches!(element, Element::Image(image) if image.alignment.is_some())
+                ) || matches!(element, Element::Table(table) if table.table_type == TableType::Advanced)
+                    || matches!(element, Element::Image(image) if image.alignment.is_some())
             }) || deeper_blank_before_content)
         {
             "list-style: none; display: inline"
@@ -4704,7 +4701,7 @@ pub(super) fn push_literal_list_item<'t>(
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert("style", cow!(style)));
         items.push(ListItem::Elements {
-            elements: std::mem::take(elements),
+            elements: Box::new(std::mem::take(elements)),
             attributes,
         });
     }
@@ -4719,7 +4716,7 @@ pub(super) fn wikidot_li_flat_spans(
         let ListItem::Elements { elements, .. } = item else {
             continue;
         };
-        for element in elements {
+        for element in elements.iter() {
             let Element::Partial(partial) = element else {
                 continue;
             };
@@ -4817,7 +4814,7 @@ pub(super) fn wikidot_li_apply_b5<'t>(
             else {
                 continue;
             };
-            inner_items.push((elements, attributes));
+            inner_items.push((*elements, attributes));
         }
         let mut post = Vec::new();
         let mut close_element = None;
@@ -4846,13 +4843,13 @@ pub(super) fn wikidot_li_apply_b5<'t>(
             let inner_list_items: Vec<ListItem> = inner_items
                 .into_iter()
                 .map(|(elements, attributes)| ListItem::Elements {
-                    elements,
+                    elements: Box::new(elements),
                     attributes,
                 })
                 .collect();
             outer_elements.push(Element::List {
                 ltype: list_type,
-                items: inner_list_items,
+                items: Box::new(inner_list_items),
                 attributes: crate::tree::AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -4913,7 +4910,7 @@ pub(super) fn wikidot_li_split_external_close<'t>(
         let ListItem::Elements { elements, .. } = later else {
             continue;
         };
-        drained.extend(elements);
+        drained.extend(*elements);
     }
     escaped.extend(drained);
     if matches!(
@@ -4976,7 +4973,7 @@ pub(super) fn unowned_dissolve_unwrap<'t>(
         let out: Vec<Vec<Element<'t>>> = items
             .into_iter()
             .map(|item| match item {
-                ListItem::Elements { elements, .. } => elements,
+                ListItem::Elements { elements, .. } => *elements,
                 ListItem::SubList { element } => vec![*element],
             })
             .collect();
@@ -5004,7 +5001,7 @@ pub(super) fn unowned_dissolve_unwrap<'t>(
     let mut dissolved: Vec<Vec<Element<'t>>> = items
         .into_iter()
         .map(|item| match item {
-            ListItem::Elements { elements, .. } => elements,
+            ListItem::Elements { elements, .. } => *elements,
             ListItem::SubList { element } => vec![*element],
         })
         .collect();
@@ -5226,7 +5223,7 @@ pub(super) fn wikidot_li_marker_only_nested_list(element: &Element<'_>) -> bool 
             ListItem::Elements { elements, .. } => {
                 let mut joined = String::new();
                 let mut saw_marker_partial = false;
-                for e in elements {
+                for e in elements.iter() {
                     match e {
                         Element::Text(t) => joined.push_str(t),
                         Element::LineBreak => {}
@@ -6088,13 +6085,13 @@ pub(super) fn parse_list_item<'r, 't>(
                 .map_or(0, |index| index + 1);
             body.truncate(keep);
             strip_newlines(&mut paragraph);
-            body.push(Element::Container(Container::new(
+            body.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 paragraph,
                 AttributeMap::new(),
-            )));
+            ))));
             let item = ListItem::Elements {
-                elements: body,
+                elements: Box::new(body),
                 attributes,
             };
             return success_elements_with_paragraph_safety(
@@ -6402,7 +6399,7 @@ pub(super) fn parse_list_item<'r, 't>(
                         || {
                             Element::Partial(PartialElement::ListItem(
                                 ListItem::Elements {
-                                    elements: std::mem::take(&mut current),
+                                    elements: Box::new(std::mem::take(&mut current)),
                                     attributes: first_attrs.take().unwrap_or_default(),
                                 },
                             ))
@@ -6446,14 +6443,14 @@ pub(super) fn parse_list_item<'r, 't>(
                 let first = output.remove(0);
                 let element =
                     Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                        elements: first,
+                        elements: Box::new(first),
                         attributes: attributes.clone(),
                     }));
                 let mut result = vec![element];
                 for elems in output {
                     result.push(Element::Partial(PartialElement::ListItem(
                         ListItem::Elements {
-                            elements: elems,
+                            elements: Box::new(elems),
                             attributes: AttributeMap::new(),
                         },
                     )));
@@ -6498,7 +6495,9 @@ pub(super) fn parse_list_item<'r, 't>(
             let inner: Vec<Element<'t>> = items
                 .iter()
                 .flat_map(|item| match item {
-                    ListItem::Elements { elements: inner, .. } => inner.clone(),
+                    ListItem::Elements { elements: inner, .. } => {
+                        inner.to_vec()
+                    }
                     ListItem::SubList { .. } => unreachable!("checked deep items"),
                 })
                 .collect();
@@ -6567,7 +6566,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     ..
                 },
             ] if plain_native(head_items) && plain_native(tail_items) => {
-                Some(tail_items.clone())
+                Some(*tail_items.clone())
             }
             _ => None,
         };
@@ -6579,7 +6578,7 @@ pub(super) fn parse_list_item<'r, 't>(
             elements.truncate(core_end - 1);
             let element =
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                    elements,
+                    elements: Box::new(elements),
                     attributes,
                 }));
             let mut output = vec![element];
@@ -6630,7 +6629,7 @@ pub(super) fn parse_list_item<'r, 't>(
             items.truncate(split);
             let element =
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                    elements,
+                    elements: Box::new(elements),
                     attributes,
                 }));
             let mut output = vec![element];
@@ -6702,12 +6701,12 @@ pub(super) fn parse_list_item<'r, 't>(
                 };
                 target.push(ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(Cow::Owned(closer_text))],
+                    elements: Box::new(vec![Element::Text(Cow::Owned(closer_text))]),
                 });
             }
         }
         let list_item = ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes,
         };
         let element = if parser.accepts_partial() == AcceptsPartial::ListItem {
@@ -6715,7 +6714,7 @@ pub(super) fn parse_list_item<'r, 't>(
         } else {
             Element::List {
                 ltype: ListType::Bullet,
-                items: vec![list_item],
+                items: Box::new(vec![list_item]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -6760,7 +6759,7 @@ pub(super) fn parse_list_item<'r, 't>(
     }
 
     let element = Element::Partial(PartialElement::ListItem(ListItem::Elements {
-        elements,
+        elements: Box::new(elements),
         attributes,
     }));
 
@@ -6887,11 +6886,11 @@ fn push_item_paragraph_run<'t>(
     if contains_image(&run) || run.iter().all(|element| *element == Element::LineBreak) {
         elements.append(&mut run);
     } else {
-        elements.push(Element::Container(Container::new(
+        elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             run,
             AttributeMap::new(),
-        )));
+        ))));
     }
 }
 
@@ -7086,14 +7085,14 @@ pub(super) fn splice_dissolved_formation_run<'t>(
         let Some(Element::List { items, .. }) = elements.pop() else {
             unreachable!();
         };
-        for item in items {
+        for item in items.into_iter() {
             let ListItem::Elements {
                 elements: inner, ..
             } = item
             else {
                 unreachable!();
             };
-            elements.extend(inner);
+            elements.extend(*inner);
         }
     }
 }
@@ -7129,11 +7128,11 @@ pub(super) fn wrap_dissolved_formation_tail<'t>(
         return;
     }
     let tail: Vec<Element<'t>> = elements.split_off(wrap_from);
-    elements.push(Element::Container(Container::new(
+    elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         tail,
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 /// lihoist p23-early (LT46): splits one list whose items mix deep-marker
@@ -7161,7 +7160,7 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
         if !group.is_empty() {
             segments.push(Element::List {
                 ltype,
-                items: std::mem::take(group),
+                items: Box::new(std::mem::take(group)),
                 attributes: attributes.clone(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -7169,7 +7168,7 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
             });
         }
     };
-    for item in items {
+    for item in items.into_iter() {
         let is_deep = matches!(&item, ListItem::Elements { attributes, elements }
             if attributes.get().get("style").is_some_and(|style| style == "list-style: none")
                 && elements.first().is_some_and(deep_marker_head));
@@ -7185,7 +7184,7 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
         let mut paragraph: Vec<Element<'t>> = Vec::new();
         let mut seen_nested_list = false;
         let mut valid = true;
-        for element in elements {
+        for element in elements.into_iter() {
             match element {
                 Element::List {
                     items: inner_items, ..
@@ -7196,13 +7195,13 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
                             para.pop();
                         }
                         flush_group(&mut group, &mut segments);
-                        segments.push(Element::Container(Container::new(
+                        segments.push(Element::Container(Box::new(Container::new(
                             ContainerType::Paragraph,
                             para,
                             AttributeMap::new(),
-                        )));
+                        ))));
                     }
-                    for inner in inner_items {
+                    for inner in inner_items.into_iter() {
                         group.extend(
                             crate::parsing::rule::impls::list::fuse_wikidot_run_item(
                                 inner,
@@ -7233,11 +7232,11 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
                 para.pop();
             }
             flush_group(&mut group, &mut segments);
-            segments.push(Element::Container(Container::new(
+            segments.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 para,
                 AttributeMap::new(),
-            )));
+            ))));
         }
     }
     flush_group(&mut group, &mut segments);
@@ -8424,11 +8423,11 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                 elements.push(Element::LineBreak);
                 elements.push(Element::LineBreak);
             }
-            elements.push(Element::Container(Container::new(
+            elements.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 segment,
                 AttributeMap::new(),
-            )));
+            ))));
         } else if split_at_images {
             push_item_paragraph(&mut elements, segment);
         } else {
@@ -8809,11 +8808,11 @@ pub(super) fn wrap_post_heading_segments<'t>(
                 }
             }
             out.extend(closes);
-            out.push(Element::Container(Container::new(
+            out.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 breaks,
                 AttributeMap::new(),
-            )));
+            ))));
         } else if wrap {
             push_item_paragraph(out, std::mem::take(chunk));
         } else {
@@ -8988,11 +8987,11 @@ fn wrap_rule_tails(elements: &mut Vec<Element<'_>>) {
 
 fn push_rule_tail<'t>(output: &mut Vec<Element<'t>>, run: &mut Vec<Element<'t>>) {
     if run.iter().any(|element| !element.is_whitespace()) {
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             std::mem::take(run),
             AttributeMap::new(),
-        )));
+        ))));
     } else {
         output.append(run);
     }
@@ -9183,7 +9182,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
             fused_close,
         );
         items.push(ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes,
         });
     }
@@ -9192,7 +9191,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
     }
     let element = Element::List {
         ltype: ListType::Bullet,
-        items,
+        items: Box::new(items),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -9295,7 +9294,7 @@ pub(super) fn multi_formation_escaped_tail<'t>(
         };
         out.push(Element::List {
             ltype,
-            items: std::mem::take(pending),
+            items: Box::new(std::mem::take(pending)),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9409,7 +9408,7 @@ fn push_li_residual_item<'t>(
     } else {
         result.push(Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
-                elements: current,
+                elements: Box::new(current),
                 attributes: first_attrs.take().unwrap_or_default(),
             },
         )));
@@ -9444,7 +9443,7 @@ fn flatten_cross_li_eject_items<'t>(items: Vec<ListItem<'t>>) -> Vec<Element<'t>
     for item in items {
         match item {
             ListItem::Elements { elements, .. } => {
-                eject_vec.extend(elements);
+                eject_vec.extend(*elements);
             }
             ListItem::SubList { element } => {
                 eject_vec.push(*element);
@@ -9483,11 +9482,11 @@ fn unwrap_deep_marker_run_list<'t>(
     deep_formation: bool,
 ) -> Vec<Element<'t>> {
     if deep_formation {
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             inner,
             AttributeMap::new(),
-        ))]
+        )))]
     } else {
         inner
     }
@@ -9623,7 +9622,7 @@ mod crossed_pipe_follower_tests {
         let mut attributes = AttributeMap::new();
         attributes.insert("style", cow!("list-style: none"));
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes,
         }
     }
@@ -9654,7 +9653,7 @@ mod crossed_pipe_follower_tests {
         let body_source = "* [[ul]]\n* [[li]]";
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9667,10 +9666,10 @@ mod crossed_pipe_follower_tests {
 
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("x")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("x")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9684,10 +9683,10 @@ mod crossed_pipe_follower_tests {
 
         let nested_list = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("child")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("child")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9695,11 +9694,11 @@ mod crossed_pipe_follower_tests {
         };
         let deep = Element::List {
             ltype: ListType::Bullet,
-            items: vec![deep_none_item(vec![
+            items: Box::new(vec![deep_none_item(vec![
                 text!("**deep**"),
                 Element::LineBreak,
                 nested_list,
-            ])],
+            ])]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9710,7 +9709,7 @@ mod crossed_pipe_follower_tests {
 
         let deep_tail = Element::List {
             ltype: ListType::Bullet,
-            items: vec![deep_none_item(vec![text!("**deep**"), Element::LineBreak])],
+            items: Box::new(vec![deep_none_item(vec![text!("**deep**"), Element::LineBreak])]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9736,9 +9735,9 @@ mod crossed_pipe_follower_tests {
 
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -9752,9 +9751,9 @@ mod crossed_pipe_follower_tests {
             text!("before"),
             Element::List {
                 ltype: ListType::Bullet,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(Element::LineBreak),
-                }],
+                }]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -9772,7 +9771,7 @@ mod crossed_pipe_follower_tests {
             text!("before"),
             Element::List {
                 ltype: ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -9786,11 +9785,11 @@ mod crossed_pipe_follower_tests {
     fn li_segment_assembly_marker_break_paths() {
         let segments = vec![
             vec![text!("a")],
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 vec![text!("q")],
                 AttributeMap::new(),
-            ))],
+            )))],
             vec![text!(" ")],
         ];
         let assembled = assemble_wikidot_li_segments(
@@ -9869,7 +9868,7 @@ mod crossed_pipe_follower_tests {
             text!("  x  "),
             Element::List {
                 ltype: ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -9894,7 +9893,7 @@ mod crossed_pipe_follower_tests {
         assert!(output.is_empty());
 
         let mut items = vec![ListItem::Elements {
-            elements: vec![text!("x")],
+            elements: Box::new(vec![text!("x")]),
             attributes: AttributeMap::new(),
         }];
         let mut pending = vec![text!("p")];
@@ -9908,7 +9907,7 @@ mod crossed_pipe_follower_tests {
     #[test]
     fn literal_lead_detection_shapes() {
         let plain_item = ListItem::Elements {
-            elements: vec![text!("x")],
+            elements: Box::new(vec![text!("x")]),
             attributes: AttributeMap::new(),
         };
         assert!(!wikidot_li_has_split_literal_lead(&plain_item, "plain"));
@@ -9929,10 +9928,10 @@ mod crossed_pipe_follower_tests {
         let list_end = source.find("[[/ul]]").unwrap() + "[[/ul]]".len();
         let mut element = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("x"))],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("x"))]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -10008,7 +10007,7 @@ mod crossed_pipe_follower_tests {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![wikidot_open_shell()],
+                elements: Box::new(vec![wikidot_open_shell()]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -10025,11 +10024,11 @@ mod crossed_pipe_follower_tests {
         let pair = parser.wikidot_block_pair_at_head_byte(0).unwrap();
         let closer = pair.closer_byte;
         let outer = ListItem::Elements {
-            elements: vec![wikidot_open_shell(), text!("outer")],
+            elements: Box::new(vec![wikidot_open_shell(), text!("outer")]),
             attributes: AttributeMap::new(),
         };
         let inner = ListItem::Elements {
-            elements: vec![text!("pre"), wikidot_close_kind(), text!("post")],
+            elements: Box::new(vec![text!("pre"), wikidot_close_kind(), text!("post")]),
             attributes: AttributeMap::new(),
         };
         let mut items = vec![outer, inner];
@@ -10050,7 +10049,7 @@ mod crossed_pipe_follower_tests {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![wikidot_open_shell()],
+                elements: Box::new(vec![wikidot_open_shell()]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -10066,7 +10065,7 @@ mod crossed_pipe_follower_tests {
         assert_eq!(items.len(), 2);
 
         let mut items = vec![ListItem::Elements {
-            elements: vec![wikidot_open_shell()],
+            elements: Box::new(vec![wikidot_open_shell()]),
             attributes: AttributeMap::new(),
         }];
         let escaped = wikidot_li_apply_b5(
@@ -10082,7 +10081,7 @@ mod crossed_pipe_follower_tests {
 
         let mut items = vec![
             ListItem::Elements {
-                elements: vec![wikidot_open_shell()],
+                elements: Box::new(vec![wikidot_open_shell()]),
                 attributes: AttributeMap::new(),
             },
             ListItem::SubList {
@@ -10102,11 +10101,11 @@ mod crossed_pipe_follower_tests {
 
         let mut items = vec![
             ListItem::Elements {
-                elements: vec![wikidot_open_shell(), text!("outer")],
+                elements: Box::new(vec![wikidot_open_shell(), text!("outer")]),
                 attributes: AttributeMap::new(),
             },
             ListItem::Elements {
-                elements: vec![text!("pre")],
+                elements: Box::new(vec![text!("pre")]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -10129,14 +10128,14 @@ mod crossed_pipe_follower_tests {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![text!("a"), wikidot_close_kind(), text!("b")],
+                elements: Box::new(vec![text!("a"), wikidot_close_kind(), text!("b")]),
                 attributes: AttributeMap::new(),
             },
             ListItem::SubList {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![text!("tail")],
+                elements: Box::new(vec![text!("tail")]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -10145,7 +10144,7 @@ mod crossed_pipe_follower_tests {
         assert_eq!(items.len(), 2);
 
         let mut items = vec![ListItem::Elements {
-            elements: vec![wikidot_close_kind()],
+            elements: Box::new(vec![wikidot_close_kind()]),
             attributes: AttributeMap::new(),
         }];
         let escaped = wikidot_li_split_external_close(&mut items, &[10], &[20]).unwrap();
@@ -10231,14 +10230,14 @@ mod crossed_pipe_follower_tests {
         attributes.insert("style", cow!("list-style: none"));
         ListItem::Elements {
             attributes,
-            elements,
+            elements: Box::new(elements),
         }
     }
 
     fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -10288,9 +10287,9 @@ mod crossed_pipe_follower_tests {
             ],
             AttributeMap::new(),
         );
-        let mut elements = vec![Element::Container(container)];
+        let mut elements = vec![Element::Container(Box::new(container))];
         trim_wikidot_break_edge_spaces(&mut elements);
-        let expected = vec![Element::Container(crate::tree::Container::new(
+        let expected = vec![Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Paragraph,
             vec![
                 Element::Text(cow!("a")),
@@ -10298,14 +10297,14 @@ mod crossed_pipe_follower_tests {
                 Element::Text(cow!("b")),
             ],
             AttributeMap::new(),
-        ))];
+        )))];
         assert_eq!(elements, expected);
         let mut not_a_list = Element::Text(cow!("x"));
         trim_wikidot_list_break_edge_spaces(&mut not_a_list);
         assert_eq!(not_a_list, Element::Text(cow!("x")));
         let plain_item = |elements: Vec<Element<'static>>| ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         };
         let spaced = || {
             vec![
@@ -10458,10 +10457,10 @@ mod crossed_pipe_follower_tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![last],
-            }],
+                elements: Box::new(vec![last]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -10469,7 +10468,7 @@ mod crossed_pipe_follower_tests {
     }
 
     fn table_element(table_type: TableType, rows: usize) -> Element<'static> {
-        list_element(Element::Table(crate::tree::Table {
+        list_element(Element::Table(Box::new(crate::tree::Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: (0..rows)
@@ -10478,7 +10477,7 @@ mod crossed_pipe_follower_tests {
                     cells: Vec::new(),
                 })
                 .collect(),
-        }))
+        })))
     }
 
     fn fallback(source: &'static str, at: usize, element: &mut Element<'static>) -> bool {
@@ -10505,9 +10504,9 @@ mod crossed_pipe_follower_tests {
         let mut el = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -10546,13 +10545,13 @@ mod crossed_pipe_follower_tests {
     fn residual_parse_helper_edge_paths() {
         let parser = leaked_wikidot_parser("[[div]]\nA\n[[/div]]");
         let duplicated = vec![ListItem::Elements {
-            elements: vec![wikidot_open_shell(), wikidot_open_shell()],
+            elements: Box::new(vec![wikidot_open_shell(), wikidot_open_shell()]),
             attributes: AttributeMap::new(),
         }];
         assert_eq!(wikidot_li_flat_spans(&parser, &duplicated).len(), 1);
 
         let mut outer_only = vec![ListItem::Elements {
-            elements: vec![wikidot_open_shell()],
+            elements: Box::new(vec![wikidot_open_shell()]),
             attributes: AttributeMap::new(),
         }];
         let escaped = wikidot_li_apply_b5(
@@ -10567,11 +10566,11 @@ mod crossed_pipe_follower_tests {
 
         let mut close_first = vec![
             ListItem::Elements {
-                elements: vec![wikidot_open_shell(), text!("outer")],
+                elements: Box::new(vec![wikidot_open_shell(), text!("outer")]),
                 attributes: AttributeMap::new(),
             },
             ListItem::Elements {
-                elements: vec![wikidot_close_kind(), text!("post")],
+                elements: Box::new(vec![wikidot_close_kind(), text!("post")]),
                 attributes: AttributeMap::new(),
             },
         ];
@@ -10590,10 +10589,10 @@ mod crossed_pipe_follower_tests {
 
         let inner_list = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("x")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("x")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -10601,10 +10600,10 @@ mod crossed_pipe_follower_tests {
         };
         let second_list = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("y")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("y")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -10619,11 +10618,11 @@ mod crossed_pipe_follower_tests {
 
         let deep = Element::List {
             ltype: ListType::Bullet,
-            items: vec![deep_none_item(vec![
+            items: Box::new(vec![deep_none_item(vec![
                 text!("**deep**"),
                 inner_list.clone(),
                 inner_list,
-            ])],
+            ])]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -10697,9 +10696,9 @@ mod crossed_pipe_follower_tests {
         let list_end = source.find("[[/ul]]").unwrap() + "[[/ul]]".len();
         let mut element = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -10732,7 +10731,7 @@ mod crossed_pipe_follower_tests {
         };
         let mut element = Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -10754,17 +10753,17 @@ mod crossed_pipe_follower_tests {
 
     #[test]
     fn marker_only_nested_list_drops_trailing_break_after_flat_block() {
-        let note = Element::Container(Container::new(
+        let note = Element::Container(Box::new(Container::new(
             ContainerType::Note,
             vec![text!("note")],
             AttributeMap::new(),
-        ));
+        )));
         let marker_list = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![text!("[[div]]")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("[[div]]")]),
                 attributes: AttributeMap::new(),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -10810,7 +10809,7 @@ mod crossed_pipe_follower_tests {
 
     fn native_list_item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -10867,11 +10866,11 @@ mod crossed_pipe_follower_tests {
     }
 
     fn paragraph_element(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -10879,11 +10878,11 @@ mod crossed_pipe_follower_tests {
         let source: &'static str = "a\n\nb \n\ncontent";
         let mut parser = leaked_wikidot_parser(source);
         let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::None);
-        let table = Element::Table(crate::tree::Table {
+        let table = Element::Table(Box::new(crate::tree::Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let items = vec![native_list_item(vec![
             text!("base"),
             paragraph_element(vec![text!("old")]),
@@ -11100,7 +11099,7 @@ mod crossed_pipe_follower_tests {
         let ctx = list_ctx(ListType::Bullet, false);
         let mut element = Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -11127,7 +11126,7 @@ mod crossed_pipe_follower_tests {
         let mut mixed_wrap = ParserWrap::new(&mut mixed_parser, AcceptsPartial::None);
         let mut mixed_element = Element::List {
             ltype: ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -11192,7 +11191,7 @@ mod crossed_pipe_follower_tests {
             let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::None);
             let chrome = Element::List {
                 ltype: ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -11248,7 +11247,7 @@ mod crossed_pipe_follower_tests {
             let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::None);
             let chrome = Element::List {
                 ltype: ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -11282,7 +11281,7 @@ mod crossed_pipe_follower_tests {
             let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::None);
             let chrome = Element::List {
                 ltype: ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -11403,11 +11402,11 @@ mod crossed_pipe_follower_tests {
             text!("base"),
             paragraph_element(vec![text!("old")]),
         ])];
-        let table = Element::Table(crate::tree::Table {
+        let table = Element::Table(Box::new(crate::tree::Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let mut assembled =
             assembled_for_finalize(items, vec![table.clone()], true, false);
         let ctx = list_ctx(ListType::Bullet, true);
@@ -11577,11 +11576,11 @@ mod crossed_pipe_follower_tests {
         let nested = bullet_list(vec![native_list_item(vec![text!("child")])]);
         let deep = Element::List {
             ltype: ListType::Bullet,
-            items: vec![deep_none_item(vec![
+            items: Box::new(vec![deep_none_item(vec![
                 text!("**deep**"),
                 nested.clone(),
                 nested,
-            ])],
+            ])]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -11610,7 +11609,7 @@ mod crossed_pipe_follower_tests {
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 elements,
                 ..
-            })) if elements == &[text!("tail")]
+            })) if elements.as_slice() == [text!("tail")]
         ));
 
         push_li_residual_item(
@@ -11625,7 +11624,7 @@ mod crossed_pipe_follower_tests {
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 elements,
                 ..
-            })) if elements == &[text!("tail"), Element::LineBreak, text!("more")]
+            })) if elements.as_slice() == [text!("tail"), Element::LineBreak, text!("more")]
         ));
     }
 
@@ -11652,7 +11651,7 @@ mod crossed_pipe_follower_tests {
     fn flatten_cross_li_and_trailing_blank_wrap_helpers() {
         let items = vec![
             ListItem::Elements {
-                elements: vec![text!("a")],
+                elements: Box::new(vec![text!("a")]),
                 attributes: AttributeMap::new(),
             },
             ListItem::SubList {

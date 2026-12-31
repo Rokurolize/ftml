@@ -641,13 +641,13 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(
             tree.elements,
-            vec![Element::Module(crate::tree::Module::ListPages {
+            vec![Element::Module(Box::new(crate::tree::Module::ListPages {
                 arguments: vec![crate::tree::RawModuleArgument {
                     name: cow!("name"),
                     value: cow!("="),
                 }],
                 body: cow!("%%title%%"),
-            })],
+            }))],
         );
         assert!(output.styles.is_empty());
     }
@@ -670,8 +670,11 @@ mod tests {
         assert!(tree.elements.iter().any(|element| {
             matches!(
                 element,
-                Element::Module(crate::tree::Module::ListPages { body, .. })
-                    if body == "*/"
+                Element::Module(module)
+                    if matches!(
+                        module.as_ref(),
+                        crate::tree::Module::ListPages { body, .. } if body == "*/"
+                    )
             )
         }));
         assert!(output.styles.is_empty());
@@ -700,7 +703,7 @@ mod tests {
                 .filter(|element| {
                     matches!(
                         element,
-                        Element::Module(crate::tree::Module::ListPages { .. })
+                        Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::ListPages { .. })
                     )
                 })
                 .count(),
@@ -730,7 +733,7 @@ mod tests {
                 .filter(|element| {
                     matches!(
                         element,
-                        Element::Module(crate::tree::Module::ListPages { .. })
+                        Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::ListPages { .. })
                     )
                 })
                 .count(),
@@ -767,7 +770,7 @@ mod tests {
         assert!(
             tree.elements.iter().any(|element| matches!(
                 element,
-                Element::Module(Module::ListPages { .. })
+                Element::Module(module) if matches!(module.as_ref(), Module::ListPages { .. })
             ))
         );
         assert!(output.styles.is_empty());
@@ -816,8 +819,8 @@ mod tests {
             tree.elements.as_slice(),
             [
                 Element::Style(_),
-                Element::Module(crate::tree::Module::ListPages { .. })
-            ],
+                Element::Module(module)
+            ] if matches!(module.as_ref(), crate::tree::Module::ListPages { .. }),
         ));
         assert_eq!(output.styles, [".closed{color:red}"]);
     }
@@ -866,7 +869,7 @@ mod tests {
         );
         assert!(tree.elements.iter().any(|element| matches!(
             element,
-            Element::Module(crate::tree::Module::Rate)
+            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate)
         )));
         assert!(output.body.contains("TAIL"));
     }
@@ -1048,12 +1051,15 @@ mod tests {
         assert!(output.styles.is_empty(), "{:?}", output.styles);
         assert!(tree.elements.iter().any(|element| matches!(
             element,
-            Element::Module(crate::tree::Module::Rate)
+            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate)
         )));
         assert!(tree.elements.iter().any(|element| matches!(
             element,
-            Element::Module(crate::tree::Module::ListPages { body, .. })
-                if body == "%%title%%"
+            Element::Module(module)
+                if matches!(
+                    module.as_ref(),
+                    crate::tree::Module::ListPages { body, .. } if body == "%%title%%"
+                )
         )));
         assert!(
             output

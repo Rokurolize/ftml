@@ -64,11 +64,11 @@ fn try_consume_fn<'r, 't>(
                 {
                     let mut attributes = AttributeMap::new();
                     attributes.insert(WIKIDOT_WS_MONO_VANISH_MARKER, cow!(""));
-                    return success_elements(Element::Container(Container::new(
+                    return success_elements(Element::Container(Box::new(Container::new(
                         ContainerType::Monospace,
                         Vec::new(),
                         attributes,
-                    )));
+                    ))));
                 }
                 if parser.settings().layout.legacy() {
                     return ok!(Elements::Multiple(vec![
@@ -143,11 +143,11 @@ fn try_consume_fn<'r, 't>(
         if !prefix.is_empty() {
             container_elements.push(Element::Text(Cow::Owned(prefix)));
         }
-        let container = Element::Container(Container::new(
+        let container = Element::Container(Box::new(Container::new(
             ContainerType::Monospace,
             container_elements,
             AttributeMap::new(),
-        ));
+        )));
         let mut output = Vec::with_capacity(4);
         let leading_separator = leading_padding
             && parser
@@ -248,16 +248,16 @@ fn try_consume_fn<'r, 't>(
     if parser.settings().layout.legacy()
         && matches!(elements.as_slice(), [Element::Table(_)])
     {
-        let opening = Element::Container(Container::new(
+        let opening = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![text!("{{")],
             AttributeMap::new(),
-        ));
-        let closing = Element::Container(Container::new(
+        )));
+        let closing = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![text!("}}")],
             AttributeMap::new(),
-        ));
+        )));
         let table = elements.pop().expect("matched one table element");
         return ok!(false; vec![opening, table, closing], errors);
     }
@@ -268,11 +268,11 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let element = Element::Container(Container::new(
+    let element = Element::Container(Box::new(Container::new(
         ContainerType::Monospace,
         elements,
         AttributeMap::new(),
-    ));
+    )));
     let mut output = Vec::with_capacity(3);
     let leading_separator = leading_padding
         && parser
@@ -338,7 +338,7 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let Some(Element::Container(strike)) = elements.pop() else {
         unreachable!();
     };
-    let mut children: Vec<Element<'t>> = strike.into();
+    let mut children: Vec<Element<'t>> = (*strike).into();
     children.pop();
     elements.push(text!("--"));
     elements.extend(children);
@@ -786,8 +786,8 @@ mod targeted_batch4_tests {
         let mut elements = vec![
             Element::Link {
                 ltype: crate::tree::LinkType::Direct,
-                link: crate::tree::LinkLocation::Url(cow!("https://example.com")),
-                label: crate::tree::LinkLabel::Url,
+                link: Box::new(crate::tree::LinkLocation::Url(cow!("https://example.com"))),
+                label: Box::new(crate::tree::LinkLabel::Url),
                 target: None,
             },
             text!("!}}tail"),

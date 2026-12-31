@@ -687,7 +687,7 @@ fn split_swallowed_mono_close<'t>(
     let Element::Container(mono) = elements.remove(mono_index) else {
         unreachable!("split search requires a monospace container");
     };
-    let children: Vec<Element<'t>> = mono.into();
+    let children: Vec<Element<'t>> = (*mono).into();
     let hash_at = children
         .iter()
         .position(|child| matches!(child, Element::Text(text) if text.contains("##")))?;
@@ -708,19 +708,19 @@ fn split_swallowed_mono_close<'t>(
     post.extend(children[hash_at + 1..].iter().cloned());
     elements.insert(
         mono_index,
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Monospace,
             pre,
             AttributeMap::new(),
-        )),
+        ))),
     );
     let mut tail: Vec<Element<'t>> = Vec::new();
     if !post.is_empty() {
-        tail.push(Element::Container(Container::new(
+        tail.push(Element::Container(Box::new(Container::new(
             ContainerType::Monospace,
             post,
             AttributeMap::new(),
-        )));
+        ))));
     }
     tail.extend(elements.drain(mono_index + 1..));
     Some(tail)
@@ -775,7 +775,7 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let Some(Element::Container(strike)) = slot.pop() else {
         unreachable!();
     };
-    let mut children: Vec<Element<'t>> = strike.into();
+    let mut children: Vec<Element<'t>> = (*strike).into();
     children.pop();
     slot.push(text!("--"));
     slot.extend(children);
@@ -864,11 +864,11 @@ fn collect_crossed_bold_color<'r, 't>(
     let (trailing, mut trailing_errors, trailing_safe) = trailing.into();
     errors.append(&mut trailing_errors);
 
-    let colored = Element::Container(Container::new(
+    let colored = Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         colored,
         AttributeMap::new(),
-    ));
+    )));
     let color = color_element(spec, vec![colored]);
     let mut elements = Vec::with_capacity(3);
     if let Some(leading_space) = leading_space {
@@ -876,11 +876,11 @@ fn collect_crossed_bold_color<'r, 't>(
     }
     elements.push(color);
     if !trailing.is_empty() {
-        let trailing = Element::Container(Container::new(
+        let trailing = Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             trailing,
             AttributeMap::new(),
-        ));
+        )));
         elements.push(trailing);
     }
 
@@ -1260,11 +1260,11 @@ mod targeted_color_tests {
         assert!(trailing_break_space_survives("##|", 2, false));
 
         for input in ["a##b", "##ab", "ab##", "a##b##c"] {
-            let mut elements = vec![Element::Container(Container::new(
+            let mut elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Monospace,
                 vec![Element::Text(Cow::Borrowed(input))],
                 AttributeMap::new(),
-            ))];
+            )))];
             let tail = split_swallowed_mono_close(&mut elements);
             assert!(tail.is_some(), "{input}");
         }

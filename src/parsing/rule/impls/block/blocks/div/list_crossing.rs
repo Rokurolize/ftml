@@ -49,7 +49,7 @@ pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
         if !pending.is_empty() {
             out.push(Element::List {
                 ltype,
-                items: std::mem::take(pending),
+                items: Box::new(std::mem::take(pending)),
                 attributes: attributes.clone(),
                 wikidot_explicit_block,
                 wikidot_marker_head_spawn,
@@ -57,7 +57,7 @@ pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
             });
         }
     };
-    for item in items {
+    for item in items.into_iter() {
         match item {
             ListItem::SubList { element } => {
                 flush(&mut pending_items, out);
@@ -68,12 +68,12 @@ pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
                 elements,
             } => {
                 let mut cur_elems = Vec::new();
-                for el in elements {
+                for el in elements.into_iter() {
                     if matches!(el, Element::List { .. }) {
                         if !cur_elems.is_empty() {
                             pending_items.push(ListItem::Elements {
                                 attributes: item_attrs.clone(),
-                                elements: std::mem::take(&mut cur_elems),
+                                elements: Box::new(std::mem::take(&mut cur_elems)),
                             });
                         }
                         flush(&mut pending_items, out);
@@ -85,7 +85,7 @@ pub(super) fn flatten_wikidot_scored_div_breached_list<'t>(
                 if !cur_elems.is_empty() {
                     pending_items.push(ListItem::Elements {
                         attributes: item_attrs,
-                        elements: cur_elems,
+                        elements: Box::new(cur_elems),
                     });
                 }
             }
@@ -180,11 +180,11 @@ where
                             let raw_closer = &source[closer_start..closer_end];
                             let closer_element = Element::Text(Cow::Borrowed(raw_closer));
                             if matches!(collected.last(), Some(Element::Table(_))) {
-                                collected.push(Element::Container(Container::new(
+                                collected.push(Element::Container(Box::new(Container::new(
                                     ContainerType::Paragraph,
                                     vec![closer_element],
                                     AttributeMap::new(),
-                                )));
+                                ))));
                             } else {
                                 collected.push(closer_element);
                             }
@@ -301,11 +301,11 @@ pub(super) fn wrap_wikidot_crossed_list_table_div_tail(element: &mut Element<'_>
                     )
                 {
                     let tail: Vec<_> = elements.drain(table_idx + 1..).collect();
-                    elements.push(Element::Container(Container::new(
+                    elements.push(Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         tail,
                         AttributeMap::new(),
-                    )));
+                    ))));
                 }
             }
         }
@@ -516,13 +516,15 @@ where
                     let mut last_li = siblings.pop().expect("siblings is non-empty here");
                     last_li.extend(tail);
                     siblings.push(last_li);
-                    let list_items = siblings
-                        .into_iter()
-                        .map(|li_elems| crate::tree::ListItem::Elements {
-                            elements: li_elems,
-                            attributes: AttributeMap::new(),
-                        })
-                        .collect();
+                    let list_items = Box::new(
+                        siblings
+                            .into_iter()
+                            .map(|li_elems| crate::tree::ListItem::Elements {
+                                elements: Box::new(li_elems),
+                                attributes: AttributeMap::new(),
+                            })
+                            .collect(),
+                    );
                     collected.push(Element::List {
                         ltype: crate::tree::ListType::Bullet,
                         items: list_items,
@@ -564,7 +566,7 @@ where
                                     for li_elems in sibling_li_items {
                                         list_items.push(
                                             crate::tree::ListItem::Elements {
-                                                elements: li_elems,
+                                                elements: Box::new(li_elems),
                                                 attributes: AttributeMap::new(),
                                             },
                                         );
@@ -573,14 +575,14 @@ where
                                 let mut item_attrs = AttributeMap::new();
                                 item_attrs.insert("style", cow!("list-style: none"));
                                 list_items.push(crate::tree::ListItem::Elements {
-                                    elements: vec![Element::Text(Cow::Borrowed(
+                                    elements: Box::new(vec![Element::Text(Cow::Borrowed(
                                         raw_closer,
-                                    ))],
+                                    ))]),
                                     attributes: item_attrs,
                                 });
                                 collected.push(Element::List {
                                     ltype: crate::tree::ListType::Bullet,
-                                    items: list_items,
+                                    items: Box::new(list_items),
                                     attributes: AttributeMap::new(),
                                     wikidot_explicit_block: false,
                                     wikidot_marker_head_spawn: false,
@@ -596,13 +598,13 @@ where
                             sibling_li_items.push(last_li);
                             for li_elems in sibling_li_items {
                                 list_items.push(crate::tree::ListItem::Elements {
-                                    elements: li_elems,
+                                    elements: Box::new(li_elems),
                                     attributes: AttributeMap::new(),
                                 });
                             }
                             collected.push(Element::List {
                                 ltype: crate::tree::ListType::Bullet,
-                                items: list_items,
+                                items: Box::new(list_items),
                                 attributes: AttributeMap::new(),
                                 wikidot_explicit_block: false,
                                 wikidot_marker_head_spawn: false,
@@ -790,21 +792,21 @@ where
             prefix.remove(0);
         }
         join_wrapped_li_blank_para(&mut prefix, suffix);
-        return Ok(Some(vec![Element::Container(Container::new(
+        return Ok(Some(vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             prefix,
             AttributeMap::new(),
-        ))]));
+        )))]));
     }
     if is_ol {
         let mut item_attrs = AttributeMap::new();
         item_attrs.insert("style", cow!("list-style: none"));
         prefix.push(Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: suffix,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(suffix),
                 attributes: item_attrs,
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: !drop_leading_li_blank,
             wikidot_marker_head_spawn: false,
@@ -1081,7 +1083,7 @@ where
         if scored {
             tail.push(Element::List {
                 ltype: crate::tree::ListType::Bullet,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -1124,7 +1126,7 @@ mod tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1198,7 +1200,7 @@ mod targeted_list_crossing_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1208,7 +1210,7 @@ mod targeted_list_crossing_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -1246,19 +1248,19 @@ mod targeted_list_crossing_tests {
         wrap_wikidot_crossed_list_table_div_tail(&mut plain);
         assert!(matches!(plain, Element::Text(_)));
 
-        let table = Element::Table(crate::tree::Table {
+        let table = Element::Table(Box::new(crate::tree::Table {
             table_type: crate::tree::TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
-        let mut div = Element::Container(Container::new(
+        }));
+        let mut div = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![list(vec![item(vec![
                 table,
                 Element::Text(Cow::Borrowed("[[div x]]tail")),
             ])])],
             AttributeMap::new(),
-        ));
+        )));
         wrap_wikidot_crossed_list_table_div_tail(&mut div);
         assert!(matches!(
             &div,

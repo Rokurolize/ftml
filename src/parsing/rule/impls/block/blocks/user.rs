@@ -78,7 +78,7 @@ fn parse_fn<'r, 't>(
     }
 
     let element = Element::User {
-        name,
+        name: Box::new(name),
         show_avatar: flag_star,
     };
 

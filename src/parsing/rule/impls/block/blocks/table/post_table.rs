@@ -371,11 +371,11 @@ pub(super) fn collapse_wikidot_tableadv_blank_lines<'t>(
         let mut remaining: Vec<Vec<Element<'t>>> = iter.collect();
         let last = remaining.pop().unwrap_or_default();
         for middle in remaining {
-            out.push(Element::Container(Container::new(
+            out.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 middle,
                 AttributeMap::new(),
-            )));
+            ))));
             out.push(Element::Text(Cow::Borrowed("\n")));
         }
         out.extend(last);
@@ -847,11 +847,11 @@ pub(super) fn push_ejection_post_text(
         post_tail[..pos].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
     });
     if !before.is_empty() {
-        ejected.push(Element::Container(Container::new(
+        ejected.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Owned(before.to_owned()))],
             AttributeMap::new(),
-        )));
+        ))));
     }
     let bare = split.map_or("", |(pos, closer_len)| {
         strip_trailing_row_closers(&post_tail[pos + closer_len..])
@@ -985,7 +985,7 @@ pub(super) fn extract_leading_elements_before_cell_row_closer<'t>(
                 if !flat.is_empty() && !matches!(flat.last(), Some(Element::LineBreak)) {
                     flat.push(Element::LineBreak);
                 }
-                let children: Vec<Element<'t>> = container.into();
+                let children: Vec<Element<'t>> = (*container).into();
                 flat.extend(children);
             }
             other => flat.push(other),
@@ -1513,11 +1513,11 @@ where
 
     parser.update(&probe);
     Some((
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        )),
+        ))),
         errors,
     ))
 }
@@ -1580,11 +1580,11 @@ where
     drop(tail_wrap);
     parser.update(&tail_probe);
     Some((
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        )),
+        ))),
         errors,
     ))
 }
@@ -1615,11 +1615,11 @@ mod coverage_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]

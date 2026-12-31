@@ -36,7 +36,7 @@ pub(super) fn trim_wikidot_block_edges(elements: &mut Vec<Element<'_>>) {
                 trim_leading_space(container.elements_mut());
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter_mut() {
                     if let ListItem::Elements { elements, .. } = item {
                         trim_leading_space(elements);
                         trim_space_around_error_blocks(elements);

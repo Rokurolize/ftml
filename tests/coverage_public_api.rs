@@ -228,7 +228,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::TableOfContents {
                 attributes: AttributeMap::new(),
                 align: Some(Alignment::Right),
-                wikidot_label_spans: Vec::new(),
+                wikidot_label_spans: Box::new(Vec::new()),
             },
             Element::Math(Box::new(MathElement {
                 name: Some(Cow::Borrowed("eq-main")),
@@ -244,13 +244,13 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
             Element::BibliographyCite {
-                label: Cow::Borrowed("missing"),
+                label: Box::new(Cow::Borrowed("missing")),
                 brackets: false,
                 inline: true,
             },
@@ -299,19 +299,21 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(Element::List {
                         ltype: ListType::Numbered,
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: false,
                         wikidot_marker_head_spawn: false,
                         wikidot_unclosed: false,
-                        items: vec![ListItem::Elements {
+                        items: Box::new(vec![ListItem::Elements {
                             attributes: AttributeMap::new(),
-                            elements: vec![Element::Text(Cow::Borrowed("nested"))],
-                        }],
+                            elements: Box::new(vec![Element::Text(Cow::Borrowed(
+                                "nested",
+                            ))]),
+                        }]),
                     }),
-                }],
+                }]),
             },
             Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("Detached"),

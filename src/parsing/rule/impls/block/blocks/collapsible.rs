@@ -143,11 +143,11 @@ fn wikidot_reopen_body_paragraphs<'t>(body: Vec<Element<'t>>) -> Vec<Element<'t>
     if !inline_only {
         return body;
     }
-    vec![Element::Container(Container::new(
+    vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         body,
         AttributeMap::new(),
-    ))]
+    )))]
 }
 
 /// The rest of the heading line after a same-line collapsible closer. Live
@@ -274,11 +274,11 @@ fn wrap_collapsible_heading_tail<'t>(tail: Vec<Element<'t>>) -> Vec<Element<'t>>
     if tail.is_empty() {
         tail
     } else {
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail,
             AttributeMap::new(),
-        ))]
+        )))]
     }
 }
 
@@ -547,11 +547,11 @@ fn parse_fn<'r, 't>(
                 let mut tail_attributes = AttributeMap::new();
                 tail_attributes.insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    Box::new(vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         line_tail,
                         tail_attributes,
-                    ))]),
+                    )))]),
                 )));
             }
             return ok!(false; Elements::Multiple(elements), errors);
@@ -634,11 +634,11 @@ fn parse_fn<'r, 't>(
                 tail_attributes
                     .insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    Box::new(vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         tail.item,
                         tail_attributes,
-                    ))]),
+                    )))]),
                 )));
             }
         }
@@ -924,11 +924,11 @@ fn parse_fn<'r, 't>(
         && matches!(collected_suffix.first(), Some(Element::Text(_)))
     {
         let body = std::mem::take(&mut collected_suffix);
-        elements = vec![Element::Container(Container::new(
+        elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             body,
             AttributeMap::new(),
-        ))];
+        )))];
     }
 
     let mut element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
@@ -1183,11 +1183,11 @@ mod tests {
 
     #[test]
     fn collapsible_span_scope_helper_detects_span_containers() {
-        let span = Element::Container(Container::new(
+        let span = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![text!("x")],
             AttributeMap::new(),
-        ));
+        )));
         assert!(wikidot_collapsible_body_completes_span_scope(&[span]));
         assert!(!wikidot_collapsible_body_completes_span_scope(&[text!(
             "x"

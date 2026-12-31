@@ -569,18 +569,18 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
             && !elements.is_empty()
         {
             let inner = std::mem::take(elements);
-            elements.push(Element::Container(Container::new(
+            elements.push(Element::Container(Box::new(Container::new(
                 ContainerType::Strikethrough,
-                inner,
+                *inner,
                 AttributeMap::new(),
-            )));
+            ))));
         }
     }
-    let open_para = Element::Container(Container::new(
+    let open_para = Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![open_strike],
         AttributeMap::new(),
-    ));
+    )));
     parser.update(&probe);
     Some(ParseSuccess::new(
         Elements::Multiple(vec![open_para, list_el, close_strike]),

@@ -273,11 +273,11 @@ pub fn parse_alignment_block<'r, 't>(
         None
     };
 
-    let element = Element::Container(Container::new(
+    let element = Element::Container(Box::new(Container::new(
         ContainerType::Align(alignment),
         elements,
         AttributeMap::new(),
-    ));
+    )));
 
     if let Some((tail_elements, extra_errors)) = crossed_li_tail {
         errors.extend(extra_errors);

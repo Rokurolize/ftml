@@ -381,7 +381,7 @@ fn bibliography_build_wrapper<'t>(
 ) -> Element<'t> {
     match wrapper {
         BibliographyScopeWrapper::Container { ctype, attributes } => {
-            Element::Container(Container::new(*ctype, children, attributes.clone()))
+            Element::Container(Box::new(Container::new(*ctype, children, attributes.clone())))
         }
         BibliographyScopeWrapper::Color { color, background } => {
             Element::Color(Box::new(ColorElement {
@@ -463,7 +463,7 @@ fn bibliography_merge_into<'t>(
     }
     match (previous, next) {
         (Element::Container(previous), Element::Container(next)) => {
-            previous.elements_mut().extend(Vec::from(next));
+            previous.elements_mut().extend(Vec::from(*next));
             true
         }
         (Element::Color(prev_color), Element::Color(next_color)) => {
@@ -763,18 +763,18 @@ mod targeted_tests {
     use std::num::NonZeroU32;
 
     fn table() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn list() -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -811,11 +811,11 @@ mod targeted_tests {
     fn outer_table_and_list_helpers_cover_every_wrapper() {
         let both = || vec![table(), list()];
         let wrappers = vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 both(),
                 AttributeMap::new(),
-            )),
+            ))),
             Element::Collapsible(Box::new(CollapsibleElement {
                 elements: both(),
                 unfolded_tail_start: None,
@@ -832,7 +832,7 @@ mod targeted_tests {
             Element::Anchor {
                 target: None,
                 attributes: AttributeMap::new(),
-                elements: both(),
+                elements: Box::new(both()),
             },
             Element::Color(Box::new(ColorElement {
                 color: cow!("red"),
@@ -852,14 +852,14 @@ mod targeted_tests {
             Element::Partial(PartialElement::TableCell(Box::new(cell(both())))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: both(),
+                elements: Box::new(both()),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
-                element: Box::new(Element::Container(Container::new(
+                element: Box::new(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     both(),
                     AttributeMap::new(),
-                ))),
+                )))),
             })),
             Element::Partial(PartialElement::WikidotFoster(Box::new(both()))),
             Element::Partial(PartialElement::Tab(Box::new(tab(both())))),
@@ -929,11 +929,11 @@ mod targeted_tests {
         assert!(wrapped.len() >= 2);
         let nested = wrap_bibliography_entry_prefix(
             &[
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![text!("inside")],
                     attributes.clone(),
-                )),
+                ))),
                 Element::Color(Box::new(ColorElement {
                     color: cow!("red"),
                     background: true,
@@ -961,11 +961,11 @@ mod targeted_tests {
         assert_eq!(color_merged.len(), 2);
         let unmatched = apply_bibliography_wrappers(
             &[
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![text!("existing")],
                     attributes,
-                )),
+                ))),
                 text!("tail"),
             ],
             &[container_wrapper],
@@ -1089,11 +1089,11 @@ mod targeted_bibliography_tests {
 
     #[test]
     fn bibliography_helpers_cover_deflist_table_color_and_empty_title() {
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let deflist = Element::DefinitionList(vec![DefinitionListItem {
             key_string: cow!("k"),
             key_elements: Vec::new(),

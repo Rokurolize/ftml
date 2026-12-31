@@ -675,7 +675,7 @@ fn unwrap_wikidot_crossed_tail_div(
         return;
     }
     tail.remove(0);
-    for (offset, mut child) in Vec::from(container).into_iter().enumerate() {
+    for (offset, mut child) in Vec::from(*container).into_iter().enumerate() {
         if let Element::Container(child_container) = &mut child
             && child_container.ctype() == ContainerType::Paragraph
         {
@@ -1601,7 +1601,7 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
             container
                 .set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
         }
-        tail.insert(start, Element::Container(container));
+        tail.insert(start, Element::Container(Box::new(container)));
     }
 }
 
@@ -1797,7 +1797,7 @@ fn push_list_into_deflist_elements<'a>(
     deflist_item.value_elements.push(Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::default(),
-        items: moved,
+        items: Box::new(moved),
         wikidot_explicit_block: true,
         wikidot_unclosed: false,
         wikidot_marker_head_spawn: false,
@@ -1850,7 +1850,7 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
         elements.push(Element::Container(container));
         return;
     }
-    elements.extend(Vec::from(container));
+    elements.extend(Vec::from(*container));
 }
 
 fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
@@ -1928,11 +1928,11 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     {
         let email = std::mem::replace(tail, Element::Text(Cow::Borrowed("")));
         elements.truncate(list_end);
-        elements.push(Element::Container(crate::tree::Container::new(
+        elements.push(Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             vec![email],
             AttributeMap::new(),
-        )));
+        ))));
         return false;
     }
     if !*wikidot_unclosed {
@@ -2007,7 +2007,7 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         let trailing = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::default(),
-            items: trailing_items,
+            items: Box::new(trailing_items),
             wikidot_explicit_block: false,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -2053,7 +2053,7 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         elements.push(Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::default(),
-            items: trailing_items,
+            items: Box::new(trailing_items),
             wikidot_explicit_block: false,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -2113,7 +2113,7 @@ fn wikidot_loose_placeholder_item<'t>() -> ListItem<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert("style", Cow::Borrowed("list-style: none"));
     ListItem::Elements {
-        elements: vec![Element::LineBreak],
+        elements: Box::new(vec![Element::LineBreak]),
         attributes,
     }
 }
@@ -2130,7 +2130,7 @@ fn wikidot_replace_last_list_items<'t>(
     else {
         return false;
     };
-    *list_items = items;
+    **list_items = items;
     *wikidot_unclosed = true;
     true
 }
@@ -2249,7 +2249,7 @@ fn wikidot_eject_loose_blockquote_tail(
     {
         let mut children = container.elements().to_vec();
         children.push(Element::LineBreak);
-        *container = crate::tree::Container::new(
+        **container = crate::tree::Container::new(
             ContainerType::Blockquote,
             children,
             container.attributes().clone(),
@@ -2349,7 +2349,7 @@ fn wikidot_eject_authored_styled_item_tail(
             return false;
         }
         let mut inner = None;
-        for element in item_elements {
+        for element in item_elements.iter() {
             if element.is_whitespace()
                 || matches!(element, Element::LineBreak | Element::LineBreaks(_))
             {
@@ -2438,7 +2438,7 @@ fn wikidot_eject_authored_styled_item_tail(
     elements.push(Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::default(),
-        items: vec![wikidot_loose_placeholder_item()],
+        items: Box::new(vec![wikidot_loose_placeholder_item()]),
         wikidot_explicit_block: false,
         wikidot_unclosed: true,
         wikidot_marker_head_spawn: false,
@@ -2469,7 +2469,7 @@ fn wikidot_native_item_loose_explicit_body<'t>(
         return None;
     }
     let mut inner = None;
-    for element in item_elements {
+    for element in item_elements.iter() {
         if element.is_whitespace()
             || matches!(element, Element::LineBreak | Element::LineBreaks(_))
         {
@@ -2498,7 +2498,7 @@ fn wikidot_native_item_loose_explicit_body<'t>(
     let single_item = inner_items.len() == 1;
     let mut loose = Vec::new();
     let mut kept = Vec::new();
-    for item in inner_items {
+    for item in inner_items.iter() {
         let ListItem::Elements {
             elements: loose_elements,
             attributes,
@@ -2609,11 +2609,11 @@ fn wikidot_hoisted_loose_segments<'t>(
         if index == last || already_paragraph || bare_singleton {
             hoisted.extend(segment);
         } else {
-            hoisted.push(Element::Container(crate::tree::Container::new(
+            hoisted.push(Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 segment,
                 AttributeMap::new(),
-            )));
+            ))));
         }
     }
     Some(hoisted)
@@ -4714,11 +4714,11 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
             if let Some(anchor) = hoisted {
                 list.insert(
                     idx,
-                    Element::Container(crate::tree::Container::new(
+                    Element::Container(Box::new(crate::tree::Container::new(
                         ContainerType::Paragraph,
                         vec![anchor],
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
                 idx += 1;
             }
@@ -4755,11 +4755,11 @@ fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t
         elements.insert(start, Element::Text(Cow::Borrowed("\n")));
         elements.insert(
             start + 1,
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 children,
                 AttributeMap::new(),
-            )),
+            ))),
         );
         index = start + 1;
     }
@@ -5042,7 +5042,7 @@ fn unwrap_wikidot_literal_blockquote_before_explicit_ul<'t>(
             else {
                 unreachable!();
             };
-            let children: Vec<Element<'t>> = Vec::from(container);
+            let children: Vec<Element<'t>> = Vec::from(*container);
             let count = children.len();
             elements.splice(index..index + 1, children).for_each(drop);
             index += count;
@@ -5119,7 +5119,7 @@ fn unwrap_wikidot_bare_div_definition_paragraph<'t>(
     let Some(Element::Container(container)) = elements.pop() else {
         unreachable!()
     };
-    *elements = Vec::from(container);
+    *elements = Vec::from(*container);
 }
 
 fn wikidot_spaced_quote_content(line: &str, depth: usize) -> Option<&str> {
@@ -5277,19 +5277,19 @@ fn build_toc_list_element(
             };
             let link = Element::Link {
                 ltype: LinkType::TableOfContents,
-                link: LinkLocation::Url(anchor),
-                label: LinkLabel::Text(Cow::Owned(name)),
+                link: Box::new(LinkLocation::Url(anchor)),
+                label: Box::new(LinkLabel::Text(Cow::Owned(name))),
                 target: None,
             };
 
             ListItem::Elements {
-                elements: vec![link],
+                elements: Box::new(vec![link]),
                 attributes: AttributeMap::new(),
             }
         }
     };
 
-    let items = list.into_iter().map(build_item).collect();
+    let items = Box::new(list.into_iter().map(build_item).collect());
     let attributes = AttributeMap::new();
 
     Element::List {
@@ -5359,7 +5359,7 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
             | crate::tree::Element::HorizontalRule
             | crate::tree::Element::List { .. } => {
                 if let crate::tree::Element::List { items, .. } = el {
-                    for item in items {
+                    for item in items.iter_mut() {
                         match item {
                             crate::tree::ListItem::Elements { elements, .. } => {
                                 strip_typography_boundaries(elements)
@@ -5443,7 +5443,7 @@ mod deflist_span_tests {
             } else {
                 AttributeMap::new()
             },
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -5451,7 +5451,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5462,7 +5462,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Numbered,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5793,7 +5793,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Numbered,
             attributes,
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5804,7 +5804,7 @@ mod deflist_span_tests {
         vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![elements_item(item_elements, false)],
+            items: Box::new(vec![elements_item(item_elements, false)]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5812,19 +5812,19 @@ mod deflist_span_tests {
     }
 
     fn blockquote(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     const CROSSED_DIV_TAIL: &str = "item _\n\n _\n[[div]]x[[/div]]";
@@ -5952,13 +5952,13 @@ mod deflist_span_tests {
             None
         );
         let div_source: &'static str = "item\n\n[[div]]\nx\n[[/div]]";
-        let div = Element::Container(crate::tree::Container::new(
+        let div = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             vec![paragraph(vec![Element::Text(Cow::Borrowed(
                 &div_source[14..15],
             ))])],
             AttributeMap::new(),
-        ));
+        )));
         let div_elements =
             vec![Element::Text(Cow::Borrowed(&div_source[0..4])), div.clone()];
         assert_eq!(
@@ -5966,13 +5966,13 @@ mod deflist_span_tests {
             Some(1)
         );
         assert_eq!(wikidot_crossed_item_split(div_source, &[div]), None);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![paragraph(vec![Element::Text(Cow::Borrowed(
                 &div_source[14..15],
             ))])],
             AttributeMap::new(),
-        ));
+        )));
         let note_elements = vec![Element::Text(Cow::Borrowed(&div_source[0..4])), note];
         assert_eq!(
             wikidot_crossed_item_split(div_source, &note_elements),
@@ -6401,7 +6401,7 @@ mod deflist_span_tests {
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![elements_item(vec![deflist_element()], true)],
+                items: Box::new(vec![elements_item(vec![deflist_element()], true)]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: true,
                 wikidot_marker_head_spawn: false,
@@ -6417,10 +6417,10 @@ mod deflist_span_tests {
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![elements_item(
+                items: Box::new(vec![elements_item(
                     vec![inner, Element::Text(Cow::Borrowed("t"))],
                     false,
-                )],
+                )]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: true,
                 wikidot_marker_head_spawn: false,
@@ -6534,7 +6534,7 @@ mod deflist_span_tests {
         let mut red_attributes = AttributeMap::new();
         red_attributes.insert("style", Cow::Borrowed("color: red"));
         let red_item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("A"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("A"))]),
             attributes: red_attributes,
         };
         let mut red = native_holding(vec![inner_list_element(
@@ -6573,13 +6573,13 @@ mod deflist_span_tests {
         let mut styled_native = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![elements_item(
+            items: Box::new(vec![elements_item(
                 vec![inner_list_element(
                     vec![elements_item(vec![Element::Text(Cow::Borrowed("A"))], true)],
                     AttributeMap::new(),
                 )],
                 true,
-            )],
+            )]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -6633,7 +6633,7 @@ mod deflist_span_tests {
         attributes.insert("style", Cow::Borrowed("list-style: none"));
         attributes.insert("id", Cow::Borrowed("x"));
         let item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("A"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("A"))]),
             attributes,
         };
         let elements =
@@ -6679,7 +6679,7 @@ mod deflist_span_tests {
         let mut styled = AttributeMap::new();
         styled.insert("style", Cow::Borrowed("color: red"));
         let styled_item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("x"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("x"))]),
             attributes: styled,
         };
         let styled_elements = native_holding(vec![inner_list_element(
@@ -6727,9 +6727,9 @@ mod deflist_span_tests {
         let mut sub_native = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::Text(Cow::Borrowed("x"))),
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -7131,11 +7131,11 @@ mod deflist_span_tests {
     }
 
     fn div_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -7412,11 +7412,11 @@ mod deflist_span_tests {
     fn tail_gap_region_shapes() {
         let quote = blockquote(vec![Element::Text(Cow::Borrowed("q"))]);
         let div = div_container(vec![Element::Text(Cow::Borrowed("x"))]);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let para = paragraph(vec![Element::Text(Cow::Borrowed("x"))]);
         let text = Element::Text(Cow::Borrowed("x"));
         assert_eq!(wikidot_tail_gap_region("abc", &text, 2, 1, 0), None);
@@ -7455,15 +7455,15 @@ mod deflist_span_tests {
             wikidot_tail_gap_region("x[[/div]]z", &nested_div, 1, 10, 0),
             None
         );
-        let nested_note = Element::Container(crate::tree::Container::new(
+        let nested_note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
-            vec![Element::Container(crate::tree::Container::new(
+            vec![Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Note,
                 vec![Element::Text(Cow::Borrowed("x"))],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ));
+        )));
         assert_eq!(
             wikidot_tail_gap_region("x[[/note]][[/note]]z", &nested_note, 1, 20, 0),
             Some((19, &b""[..]))
@@ -7570,17 +7570,17 @@ mod deflist_span_tests {
         let raw = Element::Raw(Cow::Borrowed("x"));
         let quote = blockquote(vec![]);
         let div = div_container(vec![]);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![],
             AttributeMap::new(),
-        ));
+        )));
         let para = paragraph(vec![]);
-        let bold = Element::Container(crate::tree::Container::new(
+        let bold = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Bold,
             vec![],
             AttributeMap::new(),
-        ));
+        )));
         let line = Element::LineBreak;
         for element in [&text, &literal, &raw, &quote, &div, &note, &para] {
             assert!(wikidot_tail_gap_previous_supported(element));
@@ -7607,20 +7607,20 @@ mod deflist_span_tests {
         let source: &'static str = "a b";
         let mut tail = vec![
             Element::Text(Cow::Borrowed(&source[0..1])),
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Bold,
                 vec![Element::Text(Cow::Borrowed(&source[2..3]))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         wikidot_retune_crossed_tail_breaks(source, &mut tail);
         assert_eq!(tail.len(), 2);
         let mut tail = vec![
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Bold,
                 vec![Element::Text(Cow::Borrowed(&source[0..1]))],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::Text(Cow::Borrowed(&source[2..3])),
         ];
         wikidot_retune_crossed_tail_breaks(source, &mut tail);
@@ -7739,29 +7739,29 @@ mod targeted_batch3d_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn container(
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ctype,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -8029,7 +8029,7 @@ mod targeted_batch3d_tests {
         let mut items = vec![ListItem::SubList {
             element: Box::new(bullet_list(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("x")],
+                elements: Box::new(vec![text!("x")]),
             }])),
         }];
         strip_wikidot_centered_list_item_close_breaks_in_items(&mut items);
@@ -8132,7 +8132,7 @@ mod targeted_batch3d_tests {
     fn strip_typography_boundaries_descends_sublists() {
         let inner = bullet_list(vec![ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![text!("x")],
+            elements: Box::new(vec![text!("x")]),
         }]);
         let mut elements = vec![bullet_list(vec![ListItem::SubList {
             element: Box::new(inner),
@@ -8281,16 +8281,16 @@ mod targeted_batch3d_tests {
 
         let mut style = AttributeMap::new();
         style.insert("style", Cow::Borrowed("text-align: center;"));
-        let centered = Element::Container(crate::tree::Container::new(
+        let centered = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             vec![text!("x")],
             style,
-        ));
-        let div = Element::Container(crate::tree::Container::new(
+        )));
+        let div = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             vec![centered, text!("")],
             AttributeMap::new(),
-        ));
+        )));
         let breaks =
             Element::LineBreaks(std::num::NonZeroU32::new(1).expect("one is nonzero"));
         let mut elements = vec![div, Element::LineBreak, breaks];

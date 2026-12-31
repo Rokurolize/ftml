@@ -1147,11 +1147,11 @@ fn flush_quote_gate_block<'t>(
         if !elements.is_empty() {
             let wraps = if stripped { required_depth } else { 0 };
             for _ in 0..wraps {
-                elements = vec![Element::Container(Container::new(
+                elements = vec![Element::Container(Box::new(Container::new(
                     ContainerType::Blockquote,
                     elements,
                     AttributeMap::new(),
-                ))];
+                )))];
             }
             units.push(QuoteEscapedUnit::Elements(elements, false));
         }

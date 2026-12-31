@@ -28,7 +28,7 @@ fn html_block_tracks_body_and_element_contents_in_wikijump() {
         );
     };
 
-    assert_eq!(contents, "<strong>raw</strong>");
+    assert_eq!(contents.as_ref(), "<strong>raw</strong>");
     assert!(attributes.get().is_empty());
     assert_eq!(tracked_html, "<strong>raw</strong>");
 }

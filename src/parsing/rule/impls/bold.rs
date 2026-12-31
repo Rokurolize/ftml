@@ -592,31 +592,31 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
     }
     let ctype = container.ctype();
     let outer_attrs = container.attributes().clone();
-    let children: Vec<Element<'t>> = container.into();
+    let children: Vec<Element<'t>> = (*container).into();
     let mut out: Vec<Element<'t>> = Vec::new();
     let mut run: Vec<Element<'t>> = Vec::new();
     for child in children {
         if let Element::Container(inner) = child {
             if is_wikidot_embed_error_block(&inner) {
                 if !run.is_empty() {
-                    out.push(Element::Container(Container::new(
+                    out.push(Element::Container(Box::new(Container::new(
                         ctype,
                         std::mem::take(&mut run),
                         outer_attrs.clone(),
-                    )));
+                    ))));
                 }
                 let inner_attrs = inner.attributes().clone();
-                let inner_children: Vec<Element<'t>> = inner.into();
-                let wrapped = Element::Container(Container::new(
+                let inner_children: Vec<Element<'t>> = (*inner).into();
+                let wrapped = Element::Container(Box::new(Container::new(
                     ctype,
                     inner_children,
                     outer_attrs.clone(),
-                ));
-                out.push(Element::Container(Container::new(
+                )));
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![wrapped],
                     inner_attrs,
-                )));
+                ))));
                 continue;
             }
             run.push(Element::Container(inner));
@@ -625,7 +625,7 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
         }
     }
     if !run.is_empty() {
-        out.push(Element::Container(Container::new(ctype, run, outer_attrs)));
+        out.push(Element::Container(Box::new(Container::new(ctype, run, outer_attrs))));
     }
     (Elements::from(out), true)
 }
@@ -1604,16 +1604,16 @@ mod targeted_bold_tests {
     #[test]
     fn bold_embed_hoist_and_text_helpers() {
         let error_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("err")], {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            }));
-        let elements = Elements::Single(Element::Container(Container::new(
+            })));
+        let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![text!("before"), error_div, text!("after")],
             AttributeMap::new(),
-        )));
+        ))));
         let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
         assert!(changed);
         assert!(!matches!(hoisted, Elements::None));
@@ -1621,11 +1621,11 @@ mod targeted_bold_tests {
         let mut text = String::new();
         body_text_into(&Elements::None, &mut text);
         assert!(text.is_empty());
-        let nested = Elements::Multiple(vec![Element::Container(Container::new(
+        let nested = Elements::Multiple(vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(cow!("[[note]] x [[/note]]"))],
             AttributeMap::new(),
-        ))]);
+        )))]);
         assert!(body_contains_literal_note_region(&nested));
         assert!(body_contains_literal_footnote_close(&Elements::Multiple(
             vec![Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
@@ -1711,10 +1711,10 @@ mod targeted_batch4_tests {
     fn explicit_list() -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("item")],
-            }],
+                elements: Box::new(vec![text!("item")]),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -1745,22 +1745,22 @@ mod targeted_batch4_tests {
         assert!(try_consume_split_delimiter(&mut parser).is_err());
 
         let error_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("err")], {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            }));
+            })));
         let plain_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("ok")], {
+            Element::Container(Box::new(Container::new(ContainerType::Div, vec![text!("ok")], {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("plain"));
                 attrs
-            }));
-        let elements = Elements::Single(Element::Container(Container::new(
+            })));
+        let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![plain_div, error_div, text!("after")],
             AttributeMap::new(),
-        )));
+        ))));
         let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
         assert!(changed);
         assert!(!matches!(hoisted, Elements::None));
@@ -1805,11 +1805,11 @@ mod targeted_batch4_tests {
             mark_format_stop_at_list(&parser, false, Elements::Single(text!("plain")));
         assert_eq!(plain, Elements::Single(text!("plain")));
 
-        let underline = Element::Container(Container::new(
+        let underline = Element::Container(Box::new(Container::new(
             ContainerType::Underline,
             vec![explicit_list()],
             AttributeMap::new(),
-        ));
+        )));
         let stamped =
             mark_format_stop_at_list(&parser, false, Elements::Single(underline));
         assert!(matches!(

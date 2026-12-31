@@ -362,16 +362,15 @@ where
     let element = if is_scheme || target.starts_with('/') {
         Element::Link {
             ltype: crate::tree::LinkType::Direct,
-            link: crate::tree::LinkLocation::Url(Cow::Borrowed(target)),
-            label: crate::tree::LinkLabel::Text(element_label),
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Borrowed(target))),
+            label: Box::new(crate::tree::LinkLabel::Text(element_label)),
             target: None,
         }
     } else if is_email {
         Element::EmailDescribed {
-            email: Cow::Borrowed(target),
-            label: Cow::Borrowed(label),
-            claimed_placeholder: None,
-            newline_placeholders: Vec::new(),
+            email: Box::new(Cow::Borrowed(target)),
+            label: Box::new(Cow::Borrowed(label)),
+            details: crate::tree::EmailDescriptionDetails::empty(),
         }
     } else if target.contains(':') && !target.contains(']') {
         if !crate::parsing::rule::impls::link_single::wikidot_interwiki_source_valid(
@@ -383,8 +382,8 @@ where
         match parser.settings().interwiki.build_ignore_ascii_case(target) {
             Some(expanded) => Element::Link {
                 ltype: crate::tree::LinkType::Interwiki,
-                link: crate::tree::LinkLocation::Url(Cow::Owned(expanded)),
-                label: crate::tree::LinkLabel::Text(Cow::Borrowed(label)),
+                link: Box::new(crate::tree::LinkLocation::Url(Cow::Owned(expanded))),
+                label: Box::new(crate::tree::LinkLabel::Text(Cow::Borrowed(label))),
                 target: None,
             },
             None => Element::Text(Cow::Borrowed(label)),
@@ -471,8 +470,8 @@ where
         text!("["),
         Element::Link {
             ltype: crate::tree::LinkType::Interwiki,
-            link: crate::tree::LinkLocation::Url(Cow::Owned(expanded)),
-            label: crate::tree::LinkLabel::Text(Cow::Owned(label.to_owned())),
+            link: Box::new(crate::tree::LinkLocation::Url(Cow::Owned(expanded))),
+            label: Box::new(crate::tree::LinkLabel::Text(Cow::Owned(label.to_owned()))),
             target: None,
         },
         text!("]"),
@@ -1561,19 +1560,19 @@ mod targeted_block_rule_tests {
         ])));
         assert!(!elements_open_div(&Elements::None));
         assert!(elements_open_div(&Elements::Multiple(vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 Vec::new(),
                 AttributeMap::new(),
-            ))
+            )))
         ])));
         assert!(!elements_open_note(&Elements::None));
         assert!(elements_open_note(&Elements::Multiple(vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Note,
                 Vec::new(),
                 AttributeMap::new(),
-            ))
+            )))
         ])));
         assert!(!elements_open_code(&Elements::None));
         assert!(elements_open_code(&Elements::Multiple(vec![highlighter])));

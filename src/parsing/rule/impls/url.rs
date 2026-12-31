@@ -135,8 +135,8 @@ where
 
     let link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(url),
-        label: LinkLabel::Url,
+        link: Box::new(LinkLocation::Url(url)),
+        label: Box::new(LinkLabel::Url),
         target: None,
     };
 
@@ -320,8 +320,8 @@ where
             let (link, label) = wikidot_url_link_location_and_label(url);
             elements.push(Element::Link {
                 ltype: LinkType::Direct,
-                link,
-                label,
+                link: Box::new(link),
+                label: Box::new(label),
                 target: (starred && !literal_star).then_some(AnchorTarget::NewTab),
             });
             let mut after = String::with_capacity(trailing.len() + body.len());
@@ -927,8 +927,8 @@ where
     let (link, label) = wikidot_url_link_location_and_label(url);
     let link = Element::Link {
         ltype: LinkType::Direct,
-        link,
-        label,
+        link: Box::new(link),
+        label: Box::new(label),
         target: starred.then_some(AnchorTarget::NewTab),
     };
     let mut elements = vec![link];
@@ -1397,8 +1397,8 @@ mod tests {
     fn link(url: &'static str) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(cow!(url)),
-            label: LinkLabel::Url,
+            link: Box::new(LinkLocation::Url(cow!(url))),
+            label: Box::new(LinkLabel::Url),
             target: None,
         }
     }
@@ -1512,8 +1512,8 @@ mod tests {
                 actual,
                 Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(Cow::Owned(expected)),
-                    label: LinkLabel::Url,
+                    link: Box::new(LinkLocation::Url(Cow::Owned(expected))),
+                    label: Box::new(LinkLabel::Url),
                     target: None,
                 }
                 .into(),
@@ -1544,8 +1544,8 @@ mod tests {
     fn star_link(url: &'static str) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Direct,
-            link: LinkLocation::Url(cow!(url)),
-            label: LinkLabel::Url,
+            link: Box::new(LinkLocation::Url(cow!(url))),
+            label: Box::new(LinkLabel::Url),
             target: Some(AnchorTarget::NewTab),
         }
     }

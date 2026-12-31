@@ -89,7 +89,7 @@ fn parse_fn<'r, 't>(
     let element = match head {
         Cow::Borrowed(head) => {
             match parse_button_head(head, legacy, has_earlier_tokens) {
-                Some(ParsedButton::Active(button)) => Element::StandaloneButton(button),
+                Some(ParsedButton::Active(button)) => Element::StandaloneButton(Box::new(button)),
                 Some(ParsedButton::Unknown(action)) => {
                     unknown_button_error(action, legacy)
                 }
@@ -106,7 +106,7 @@ fn parse_fn<'r, 't>(
         }
         Cow::Owned(head) => match parse_button_head(&head, legacy, has_earlier_tokens) {
             Some(ParsedButton::Active(button)) => {
-                Element::StandaloneButton(button.to_owned())
+                Element::StandaloneButton(Box::new(button.to_owned()))
             }
             Some(ParsedButton::Unknown(action)) => {
                 unknown_button_error(Cow::Owned(action.into_owned()), legacy)
@@ -577,11 +577,11 @@ fn wikidot_button_attr<'t>(
 }
 
 fn unknown_button_error<'t>(action: Cow<'t, str>, legacy: bool) -> Element<'t> {
-    let emphasized = Element::Container(Container::new(
+    let emphasized = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![Element::Text(action)],
         AttributeMap::new(),
-    ));
+    )));
     error_block(
         vec![emphasized, text!(" is not a valid button type")],
         legacy,
@@ -600,9 +600,9 @@ fn error_block<'t>(elements: Vec<Element<'t>>, legacy: bool) -> Element<'t> {
     attributes.insert("class", cow!("error-block"));
     if legacy {
         attributes.insert(WIKIDOT_BUTTON_ERROR_MARKER, cow!("1"));
-        Element::Container(Container::new(ContainerType::Hidden, elements, attributes))
+        Element::Container(Box::new(Container::new(ContainerType::Hidden, elements, attributes)))
     } else {
-        Element::Container(Container::new(ContainerType::Div, elements, attributes))
+        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)))
     }
 }
 
@@ -672,7 +672,7 @@ impl<'t> InlineWrapper<'t> {
     fn wrap(&self, elements: Vec<Element<'t>>) -> Element<'t> {
         match self {
             InlineWrapper::Container { ctype, attributes } => {
-                Element::Container(Container::new(*ctype, elements, attributes.clone()))
+                Element::Container(Box::new(Container::new(*ctype, elements, attributes.clone())))
             }
             InlineWrapper::Color {
                 color,
@@ -763,7 +763,7 @@ fn split_inline_elements<'t>(
                 .attributes_mut()
                 .remove(WIKIDOT_BUTTON_ERROR_MARKER);
             let attributes = container.attributes().clone();
-            let children = Vec::from(container);
+            let children = Vec::from(*container);
             let has_inner_italics = children.iter().any(|child| {
                 matches!(
                     child,
@@ -785,7 +785,7 @@ fn split_inline_elements<'t>(
             {
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
-                let children = Vec::from(container);
+                let children = Vec::from(*container);
                 Some((
                     InlineWrapper::Container { ctype, attributes },
                     children,
@@ -877,7 +877,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 unreachable!();
             };
             let attributes = container.attributes().clone();
-            let children = Vec::from(container);
+            let children = Vec::from(*container);
             let mut split = split_inline_elements(children, false);
             trim_trailing_ascii_spaces(&mut split.head);
             let is_center_line = attributes
@@ -885,11 +885,11 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 .get("style")
                 .is_some_and(|style| style == Alignment::Center.wd_html_style());
             if !split.head.is_empty() || is_center_line {
-                output.push(Element::Container(Container::new(
+                output.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     split.head,
                     attributes,
-                )));
+                ))));
             }
             let split_count = split.splits.len();
             let mut ended_with_bare_tail = false;
@@ -904,7 +904,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 {
                     output.push(text!("\n"));
                 }
-                output.push(Element::Container(part.error_div));
+                output.push(Element::Container(Box::new(part.error_div)));
                 trim_leading_ascii_spaces(&mut part.tail);
                 if split_idx + 1 < split_count {
                     trim_trailing_ascii_spaces(&mut part.tail);
@@ -956,7 +956,7 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
                 {
                     output.push(text!("\n"));
                 }
-                output.push(Element::Container(part.error_div));
+                output.push(Element::Container(Box::new(part.error_div)));
                 trim_leading_ascii_spaces(&mut part.tail);
                 if split_idx + 1 < split_count {
                     trim_trailing_ascii_spaces(&mut part.tail);

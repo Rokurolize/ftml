@@ -1173,7 +1173,7 @@ fn wikidot_collect_text_for_literal_scan<'t>(elements: &[Element<'t>], out: &mut
                 wikidot_collect_text_for_literal_scan(container.elements(), out);
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     let ListItem::Elements { elements, .. } = item else {
                         continue;
                     };
@@ -1369,7 +1369,7 @@ fn unwrap_wikidot_scored_div_paragraph_after_blockquote(elements: &mut Vec<Eleme
             let Element::Container(container) = elements.remove(index + 1) else {
                 unreachable!();
             };
-            let inner: Vec<Element<'_>> = container.into();
+            let inner: Vec<Element<'_>> = (*container).into();
             let added = inner.len();
             for (offset, child) in inner.into_iter().enumerate() {
                 elements.insert(index + 1 + offset, child);
@@ -1401,11 +1401,11 @@ fn wrap_wikidot_bare_inner_div_literal_paragraph(elements: &mut Vec<Element<'_>>
         return;
     }
     let wrapped = std::mem::take(elements);
-    elements.push(Element::Container(Container::new(
+    elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         wrapped,
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 fn skip_wikidot_scored_div_leading_comments<'r, 't>(parser: &mut Parser<'r, 't>)
@@ -1503,7 +1503,7 @@ fn normalize_wikidot_div_elements(
                     // (PARA-RAW-PROBE).
                     kept_pair_break |=
                         matches!(container.elements(), [Element::LineBreak]);
-                    unwrapped.extend(Vec::<Element>::from(container));
+                    unwrapped.extend(Vec::<Element>::from(*container));
                     previous_unwrapped_paragraph = true;
                 }
                 element => {
@@ -2788,11 +2788,11 @@ fn parse_fn<'r, 't>(
                 if flag_score {
                     attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
                 }
-                let element = Element::Container(Container::new(
+                let element = Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     elements,
                     attributes,
-                ));
+                )));
                 return ok!(element, errors);
             }
         }
@@ -2808,11 +2808,11 @@ fn parse_fn<'r, 't>(
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
         parser.set_pending_wikidot_div_closer(true);
-        let element = Element::Container(Container::new(
+        let element = Element::Container(Box::new(Container::new(
             ContainerType::Div,
             Vec::new(),
             attributes,
-        ));
+        )));
         return ok!(false; element, Vec::new());
     }
     if parser.settings().layout.legacy()
@@ -2856,7 +2856,7 @@ fn parse_fn<'r, 't>(
             attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
         }
         let element =
-            Element::Container(Container::new(ContainerType::Div, elements, attributes));
+            Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
         return ok!(element, errors);
     }
     if let Some(pair) = wikidot_flat_pair_for_head(parser, opener_start)
@@ -2935,19 +2935,19 @@ fn parse_fn<'r, 't>(
                     .get_end_block()
                     .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
             );
-            let div = Element::Container(Container::new(
+            let div = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
-                vec![Element::Container(Container::new(
+                vec![Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
-                    vec![Element::Container(Container::new(
+                    vec![Element::Container(Box::new(Container::new(
                         ContainerType::Span,
                         Vec::new(),
                         AttributeMap::new(),
-                    ))],
+                    )))],
                     AttributeMap::new(),
-                ))],
+                )))],
                 AttributeMap::new(),
-            ));
+            )));
             return ok!(false; div);
         }
         if parser.wikidot_span_body_depth() > 0
@@ -3107,7 +3107,7 @@ fn parse_fn<'r, 't>(
             attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
         }
         let element =
-            Element::Container(Container::new(ContainerType::Div, elements, attributes));
+            Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
         return ok!(element, errors);
     }
     if let Some(recovered) = try_recover_wikidot_div_literal(
@@ -3599,11 +3599,11 @@ where
                 crate::tree::WIKIDOT_CONTROL_ONLY_PARAGRAPH_MARKER,
                 Cow::Borrowed(""),
             );
-            elements = vec![Element::Container(Container::new(
+            elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 Vec::new(),
                 p_attrs,
-            ))];
+            )))];
         }
     }
     if parser.settings().layout.legacy()
@@ -3639,15 +3639,15 @@ where
                 raw_body.trim_matches([' ', '\t', '\r', '\n']) == "@@@@"
             })
     {
-        elements = vec![Element::Container(Container::new(
+        elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 Vec::new(),
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ))];
+        )))];
     }
     if parser.settings().layout.legacy()
         && parser.wikidot_span_body_depth() > 0
@@ -3717,7 +3717,7 @@ where
         attributes.insert(crate::tree::WIKIDOT_UNCLOSED_DIV_MARKER, Cow::Borrowed(""));
     }
     let element =
-        Element::Container(Container::new(ContainerType::Div, elements, attributes));
+        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
     if parser.take_wikidot_crossed_ol_tail_sentinel()? {
         let mut output = vec![element];
         if let Some(rest) = hoisted {
@@ -4086,7 +4086,7 @@ where
         attributes.insert(crate::tree::WIKIDOT_SCORED_DIV_MARKER, cow!(""));
     }
     let element =
-        Element::Container(Container::new(ContainerType::Div, elements, attributes));
+        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
     parser.update(&sub);
     Ok(Some(ParseSuccess::new(element.into(), errors, false)))
 }
@@ -4202,7 +4202,7 @@ where
     let mut attributes = wikidot_div_head_attributes(&sub, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
     let element =
-        Element::Container(Container::new(ContainerType::Div, elements, attributes));
+        Element::Container(Box::new(Container::new(ContainerType::Div, elements, attributes)));
     parser.update(&sub);
     Ok(Some(ParseSuccess::new(element.into(), errors, false)))
 }
@@ -4524,14 +4524,14 @@ mod targeted_div_tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
     }
 
     fn footnote_block() -> Element<'static> {
         Element::FootnoteBlock {
             title: None,
             hide: false,
-            wikidot_wrappers: Vec::new(),
+            wikidot_wrappers: Box::new(Vec::new()),
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
@@ -4541,7 +4541,7 @@ mod targeted_div_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -4551,7 +4551,7 @@ mod targeted_div_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -4874,11 +4874,11 @@ mod targeted_div_tests {
         assert!(!wikidot_div_head_has_unquoted_raw("a [!-- @@ --]", 0, 13));
         assert!(!wikidot_div_head_has_unquoted_raw("a [!-- open", 0, 11));
 
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         assert!(!wikidot_scored_div_ends_with_pipe_row(
             "abc",
             10,
@@ -5190,11 +5190,11 @@ mod targeted_div_tests {
         while parser.current().token != Token::InputEnd {
             parser.step().expect("advance to input end");
         }
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let result = finalize_wikidot_div_output(
             &mut parser,
             0,
@@ -5385,7 +5385,7 @@ mod targeted_div_tests {
         }
         let generic = Element::List {
             ltype: ListType::Generic,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -5953,11 +5953,11 @@ mod targeted_div_tests {
         let mut parser = Parser::new(&tokenization, &info, &settings);
         let body_start = source.find("||a||").expect("pipe row");
         let closer = source.find("\u{5b}\u{5b}/div]]").expect("closer");
-        let table = Element::Table(Table {
+        let table = Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        });
+        }));
         let parsed = finalize_wikidot_div_output(
             &mut parser,
             0,

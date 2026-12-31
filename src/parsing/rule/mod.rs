@@ -234,7 +234,7 @@ mod targeted_rule_cache_tests {
     ) -> ParseResult<'r, 't, Elements<'t>> {
         let item = Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![Element::Text(Cow::Borrowed("item"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
         }));
         success_elements(Elements::Single(item))
     }
@@ -258,7 +258,7 @@ mod targeted_rule_cache_tests {
             Elements::Single(Element::Partial(PartialElement::ListItem(
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![Element::Text(Cow::Borrowed("item"))],
+                    elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 },
             ))),
             Vec::new(),

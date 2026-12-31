@@ -52,11 +52,11 @@ fn empty_runtime_module_element<'t>(
     subname: &'t str,
     arguments: Arguments<'t>,
 ) -> Element<'t> {
-    Element::Module(Module::Runtime {
+    Element::Module(Box::new(Module::Runtime {
         name: cow!(subname),
         arguments: arguments.into_raw_vec(),
         body: Cow::Borrowed(""),
-    })
+    }))
 }
 
 fn consume_module_same_line_close<'r, 't>(
@@ -367,11 +367,11 @@ fn parse_fn<'r, 't>(
                 };
                 parser.update(&probe);
                 parser.record_wikidot_module_end(parser.current().span_start());
-                return ok!(false; Element::Module(Module::Runtime {
+                return ok!(false; Element::Module(Box::new(Module::Runtime {
                     name: cow!(subname),
                     arguments: arguments.into_raw_vec(),
                     body,
-                }));
+                })));
             }
             let body = if !same_line_close_consumed && has_body_end {
                 consume_module_body_or_closer(
@@ -383,11 +383,11 @@ fn parse_fn<'r, 't>(
             };
             parser.record_wikidot_module_end(parser.current().span_start());
             if is_standard_runtime {
-                return ok!(false; Element::Module(Module::Runtime {
+                return ok!(false; Element::Module(Box::new(Module::Runtime {
                     name: cow!(subname),
                     arguments: arguments.into_raw_vec(),
                     body,
-                }));
+                })));
             }
             return ok!(false; wikidot_unknown_module_error(subname));
         }
@@ -813,18 +813,18 @@ fn wikidot_extra_bracket_css_literal<'t>(
 fn wikidot_unknown_module_error<'t>(name: &'t str) -> Element<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert("class", cow!("error-block"));
-    let emphasized_name = Element::Container(Container::new(
+    let emphasized_name = Element::Container(Box::new(Container::new(
         ContainerType::Italics,
         vec![text!(name)],
         AttributeMap::new(),
-    ));
+    )));
     let documentation_link = Element::Link {
         ltype: LinkType::Direct,
-        link: LinkLocation::Url(cow!("https://www.wikidot.com/doc:modules")),
-        label: LinkLabel::Text(cow!("check available modules")),
+        link: Box::new(LinkLocation::Url(cow!("https://www.wikidot.com/doc:modules"))),
+        label: Box::new(LinkLabel::Text(cow!("check available modules"))),
         target: Some(AnchorTarget::NewTab),
     };
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![
             text!("[[module "),
@@ -834,7 +834,7 @@ fn wikidot_unknown_module_error<'t>(name: &'t str) -> Element<'t> {
             text!(" and fix this page."),
         ],
         attributes,
-    ))
+    )))
 }
 
 fn module_opener_has_leading_space(parser: &Parser<'_, '_>) -> bool {

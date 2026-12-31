@@ -154,7 +154,7 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
             vec![Element::Anchor {
                 target,
                 attributes: attributes.clone(),
-                elements: pre.to_vec(),
+                elements: Box::new(pre.to_vec()),
             }],
             container.attributes().clone(),
         );
@@ -551,8 +551,8 @@ mod tests {
         let tree = SyntaxTree {
             elements: vec![Element::Link {
                 ltype: LinkType::Interwiki,
-                link: LinkLocation::Url(cow!("https://example.com/wiki")),
-                label: LinkLabel::Text(cow!("Example Wiki")),
+                link: Box::new(LinkLocation::Url(cow!("https://example.com/wiki"))),
+                label: Box::new(LinkLabel::Text(cow!("Example Wiki"))),
                 target: None,
             }],
             ..SyntaxTree::default()
@@ -577,8 +577,8 @@ mod tests {
             let tree = SyntaxTree {
                 elements: vec![Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("/dir/a'b")),
-                    label: LinkLabel::Text(cow!("Label")),
+                    link: Box::new(LinkLocation::Url(cow!("/dir/a'b"))),
+                    label: Box::new(LinkLabel::Text(cow!("Label"))),
                     target: None,
                 }],
                 ..SyntaxTree::default()
@@ -596,8 +596,8 @@ mod tests {
         let tree = SyntaxTree {
             elements: vec![Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(cow!("javascript:alert(1)")),
-                label: LinkLabel::Text(cow!("click")),
+                link: Box::new(LinkLocation::Url(cow!("javascript:alert(1)"))),
+                label: Box::new(LinkLabel::Text(cow!("click"))),
                 target: None,
             }],
             ..SyntaxTree::default()
@@ -620,8 +620,8 @@ mod tests {
             let tree = SyntaxTree {
                 elements: vec![Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("https://example.com/")),
-                    label: LinkLabel::Text(cow!("example")),
+                    link: Box::new(LinkLocation::Url(cow!("https://example.com/"))),
+                    label: Box::new(LinkLabel::Text(cow!("example"))),
                     target: Some(AnchorTarget::NewTab),
                 }],
                 ..SyntaxTree::default()
@@ -649,8 +649,8 @@ mod tests {
             let tree = SyntaxTree {
                 elements: vec![Element::Link {
                     ltype: LinkType::Direct,
-                    link: LinkLocation::Url(cow!("https://example.com/")),
-                    label: LinkLabel::Text(cow!("example")),
+                    link: Box::new(LinkLocation::Url(cow!("https://example.com/"))),
+                    label: Box::new(LinkLabel::Text(cow!("example"))),
                     target,
                 }],
                 ..SyntaxTree::default()
@@ -673,8 +673,8 @@ mod tests {
     fn page_link(page: &str) -> Element<'static> {
         Element::Link {
             ltype: LinkType::Page,
-            link: LinkLocation::Page(PageRef::page_only(page)),
-            label: LinkLabel::Slug(std::borrow::Cow::Owned(page.to_owned())),
+            link: Box::new(LinkLocation::Page(PageRef::page_only(page))),
+            label: Box::new(LinkLabel::Slug(std::borrow::Cow::Owned(page.to_owned()))),
             target: None,
         }
     }
@@ -831,42 +831,42 @@ mod targeted_link_tests {
                 elements: vec![
                     Element::Link {
                         ltype: LinkType::Interwiki,
-                        link: LinkLocation::Url(cow!("https://example.com/a\"b<c>d")),
-                        label: LinkLabel::TextPreservingNul(cow!("a\0b")),
+                        link: Box::new(LinkLocation::Url(cow!("https://example.com/a\"b<c>d"))),
+                        label: Box::new(LinkLabel::TextPreservingNul(cow!("a\0b"))),
                         target: Some(AnchorTarget::NewTab),
                     },
                     Element::Link {
                         ltype: LinkType::Freelink,
-                        link: LinkLocation::Url(cow!("https://example.com/f")),
-                        label: LinkLabel::Text(cow!("f")),
+                        link: Box::new(LinkLocation::Url(cow!("https://example.com/f"))),
+                        label: Box::new(LinkLabel::Text(cow!("f"))),
                         target: Some(AnchorTarget::Parent),
                     },
                     Element::Link {
                         ltype: LinkType::Direct,
-                        link: LinkLocation::Url(cow!("https://example.com/d")),
-                        label: LinkLabel::Text(cow!("d")),
+                        link: Box::new(LinkLocation::Url(cow!("https://example.com/d"))),
+                        label: Box::new(LinkLabel::Text(cow!("d"))),
                         target: Some(AnchorTarget::Top),
                     },
                     Element::Link {
                         ltype: LinkType::Freelink,
-                        link: LinkLocation::Page(PageRef::page_only("missing")),
-                        label: LinkLabel::Text(cow!("p")),
+                        link: Box::new(LinkLocation::Page(PageRef::page_only("missing"))),
+                        label: Box::new(LinkLabel::Text(cow!("p"))),
                         target: Some(AnchorTarget::Same),
                     },
                     Element::Link {
                         ltype: LinkType::Direct,
-                        link: LinkLocation::Page(PageRef::page_only("missing")),
-                        label: LinkLabel::Text(cow!("p2")),
+                        link: Box::new(LinkLocation::Page(PageRef::page_only("missing"))),
+                        label: Box::new(LinkLabel::Text(cow!("p2"))),
                         target: Some(AnchorTarget::Same),
                     },
                     Element::Link {
                         ltype: LinkType::TableOfContents,
-                        link: LinkLocation::Url(cow!("#toc")),
-                        label: LinkLabel::Text(Cow::Owned(format!("a{marker}b"))),
+                        link: Box::new(LinkLocation::Url(cow!("#toc"))),
+                        label: Box::new(LinkLabel::Text(Cow::Owned(format!("a{marker}b")))),
                         target: None,
                     },
                     Element::Anchor {
-                        elements: vec![Element::Text(cow!("anchor"))],
+                        elements: Box::new(vec![Element::Text(cow!("anchor"))]),
                         attributes,
                         target: None,
                     },

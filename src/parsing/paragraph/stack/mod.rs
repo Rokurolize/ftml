@@ -820,7 +820,7 @@ impl<'t> ParagraphStack<'t> {
         {
             let paragraph_index = self.finished.len();
             self.shift_wikidot_div_literal_run_before(paragraph_index);
-            let elements: Vec<Element<'t>> = container.into();
+            let elements: Vec<Element<'t>> = (*container).into();
             self.finished.extend(elements);
         }
     }
@@ -913,7 +913,7 @@ impl<'t> ParagraphStack<'t> {
         else {
             return;
         };
-        for item in items {
+        for item in items.iter_mut() {
             let ListItem::Elements { elements, .. } = item else {
                 continue;
             };
@@ -1369,11 +1369,11 @@ impl<'t> ParagraphStack<'t> {
             let elements: Vec<Element<'t>> = self.finished.drain(start..end).collect();
             self.finished.insert(
                 start,
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     elements,
                     AttributeMap::new(),
-                )),
+                ))),
             );
         }
     }
@@ -2143,11 +2143,11 @@ impl<'t> ParagraphStack<'t> {
         {
             elements.insert(0, Element::LineBreak);
         }
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ));
+        )));
         self.finished.insert(start, paragraph);
     }
 
@@ -2391,7 +2391,7 @@ impl<'t> ParagraphStack<'t> {
                     {
                         items.clear();
                         items.push(ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes.clone(),
                         });
                         *wikidot_unclosed = false;
@@ -2400,10 +2400,10 @@ impl<'t> ParagraphStack<'t> {
                 } else {
                     self.finished.push(Element::List {
                         ltype: crate::tree::ListType::Bullet,
-                        items: vec![ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                        items: Box::new(vec![ListItem::Elements {
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes,
-                        }],
+                        }]),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: true,
                         wikidot_marker_head_spawn: false,
@@ -2569,7 +2569,7 @@ impl<'t> ParagraphStack<'t> {
                 Some(Element::Container(paragraph))
                     if paragraph.ctype() == ContainerType::Paragraph =>
                 {
-                    self.current = paragraph.into();
+                    self.current = (*paragraph).into();
                     true
                 }
                 Some(Element::Text(text)) if wikidot_literal_div_line_text(&text) => {
@@ -3238,7 +3238,7 @@ impl<'t> ParagraphStack<'t> {
                 {
                     let paragraph_index = self.finished.len();
                     self.shift_wikidot_div_literal_run_before(paragraph_index);
-                    let elements: Vec<Element<'t>> = container.into();
+                    let elements: Vec<Element<'t>> = (*container).into();
                     self.finished.extend(elements);
                 }
             }
@@ -3895,7 +3895,7 @@ impl<'t> ParagraphStack<'t> {
             self.wikidot_after_empty_raw_prefix = false;
         }
         let container = Container::new(ContainerType::Paragraph, elements, attributes);
-        let element = Element::Container(container);
+        let element = Element::Container(Box::new(container));
         Some(element)
     }
 
@@ -3978,7 +3978,7 @@ impl<'t> ParagraphStack<'t> {
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", Cow::Borrowed("list-style: none"));
             let item = ListItem::Elements {
-                elements: run,
+                elements: Box::new(run),
                 attributes: item_attributes,
             };
             if let Element::List {
@@ -4299,7 +4299,7 @@ impl<'t> ParagraphStack<'t> {
         let Element::Container(container) = paragraph else {
             return 0;
         };
-        let elements: Vec<Element<'t>> = container.into();
+        let elements: Vec<Element<'t>> = (*container).into();
         let count = elements.len();
         self.literal_div_run.adjust_after_unwrap(index, count);
         self.finished.splice(index..index, elements);
@@ -4555,7 +4555,7 @@ mod tests {
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, elements, AttributeMap::new()))
+        Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())))
     }
 
     #[test]
@@ -4564,7 +4564,7 @@ mod tests {
             Element::Anchor {
                 target: None,
                 attributes: AttributeMap::new(),
-                elements,
+                elements: Box::new(elements),
             }
         }
 
@@ -4591,7 +4591,7 @@ mod tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -4600,7 +4600,7 @@ mod tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -4708,14 +4708,14 @@ mod tests {
         ));
         let mut header_attrs = AttributeMap::new();
         header_attrs.insert(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-        let header = Element::Container(Container::new(
+        let header = Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: false,
             }),
             Vec::new(),
             header_attrs,
-        ));
+        )));
         let mut list = explicit_list(vec![item(vec![
             header,
             scored_anchor_open(),
@@ -4864,7 +4864,7 @@ mod tests {
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
         let note =
-            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+            Element::Container(Box::new(Container::new(ContainerType::Div, Vec::new(), attrs)));
         let mut stack = ParagraphStack::new_wikidot();
         stack.current = vec![text!("\\")];
         assert!(stack.wikidot_note_follows_escaped_prefix(&note));
@@ -4879,10 +4879,10 @@ mod tests {
         let synthetic = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                elements: vec![text!("a")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("a")]),
                 attributes: attrs,
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -4901,7 +4901,7 @@ mod tests {
         let chrome = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![item(vec![text!("old")])],
+            items: Box::new(vec![item(vec![text!("old")])]),
             wikidot_explicit_block: true,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -4998,7 +4998,7 @@ mod tests {
         let mut attrs = AttributeMap::new();
         attrs.insert("class", cow!("wiki-note"));
         let note =
-            Element::Container(Container::new(ContainerType::Div, Vec::new(), attrs));
+            Element::Container(Box::new(Container::new(ContainerType::Div, Vec::new(), attrs)));
         stack.push_element(note, false);
         assert!(matches!(
             stack.finished.first(),
@@ -5078,7 +5078,7 @@ mod tests {
         let chrome = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![item(vec![text!("old")])],
+            items: Box::new(vec![item(vec![text!("old")])]),
             wikidot_explicit_block: true,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -5169,14 +5169,14 @@ mod tests {
     fn normalize_nested_anchor_heading_keeps_single_close_and_sublist_anchor() {
         let mut header_attrs = AttributeMap::new();
         header_attrs.insert(crate::tree::WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-        let header = Element::Container(Container::new(
+        let header = Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: false,
             }),
             Vec::new(),
             header_attrs,
-        ));
+        )));
         let mut list = explicit_list(vec![item(vec![
             header,
             scored_anchor_open(),
@@ -5257,10 +5257,10 @@ mod tests {
         let synthetic = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
-                elements: vec![text!("a")],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![text!("a")]),
                 attributes: item_attributes,
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,

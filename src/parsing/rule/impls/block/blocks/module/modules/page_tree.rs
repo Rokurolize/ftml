@@ -73,11 +73,14 @@ mod tests {
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
         let element = tree.elements.first()?;
-        let Element::Module(Module::PageTree {
+        let Element::Module(module) = element else {
+            return None;
+        };
+        let Module::PageTree {
             root,
             show_root,
             depth,
-        }) = element
+        } = module.as_ref()
         else {
             return None;
         };

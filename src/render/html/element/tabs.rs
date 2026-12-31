@@ -2148,11 +2148,11 @@ mod tests {
         let mut collector = TabNavCollector::new(0);
         assert!(!collector.collect_elements(
             &ctx,
-            &[Element::Container(Container::new(
+            &[Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![remote_view.clone()],
                 AttributeMap::new(),
-            ))],
+            )))],
         ));
         let mut collector = TabNavCollector::new(0);
         assert!(!collector.collect_elements(
@@ -2195,14 +2195,14 @@ mod tests {
 
         let nested_tabs = vec![tab_item(
             "Outer",
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::TabView(vec![tab_item(
                     "Inner",
                     vec![text!("panel")],
                 )])],
                 AttributeMap::new(),
-            ))],
+            )))],
         )];
         assert!(tabview_subtree_has_nested_tabview(&nested_tabs));
     }
@@ -2223,9 +2223,9 @@ mod tests {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(row_tail_view()),
-                }],
+                }]),
             },
             Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
@@ -2235,7 +2235,7 @@ mod tests {
             }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![row_tail_view()],
+                elements: Box::new(vec![row_tail_view()]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(row_tail_view()),
@@ -2276,9 +2276,9 @@ mod tests {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(stray_close_view()),
-                }],
+                }]),
             },
             Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
@@ -2288,7 +2288,7 @@ mod tests {
             }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![stray_close_view()],
+                elements: Box::new(vec![stray_close_view()]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(stray_close_view()),
@@ -2323,7 +2323,7 @@ mod tests {
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER, cow!("1")));
         let wrapper_items = vec![TabViewItem::Content(vec![Element::Container(
-            Container::new(ContainerType::Div, vec![text!("tail")], attributes),
+            Box::new(Container::new(ContainerType::Div, vec![text!("tail")], attributes)),
         )])];
         assert!(nested_tabview_lift(&wrapper_items).is_none());
 
@@ -2462,11 +2462,11 @@ mod tests {
         let content_only_items = vec![
             tab_item("Ignored", vec![text!("panel")]),
             TabViewItem::Content(vec![
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![text!("block")],
                     AttributeMap::new(),
-                )),
+                ))),
                 text!("text"),
                 Element::LineBreak,
             ]),

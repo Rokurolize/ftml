@@ -53,7 +53,7 @@ impl<'t> From<ModuleParseOutput<'t>> for Elements<'t> {
     fn from(output: ModuleParseOutput<'t>) -> Elements<'t> {
         match output {
             ModuleParseOutput::Module(module) => {
-                Elements::Single(Element::Module(module))
+                Elements::Single(Element::Module(Box::new(module)))
             }
             ModuleParseOutput::Element(element) => Elements::Single(element),
             ModuleParseOutput::Elements(elements) => Elements::Multiple(elements),
@@ -72,7 +72,7 @@ mod tests {
         let module_elements = Elements::from(module_output);
         assert_eq!(
             module_elements,
-            Elements::Single(Element::Module(Module::Rate))
+            Elements::Single(Element::Module(Box::new(Module::Rate)))
         );
 
         let element_output = ModuleParseOutput::Element(Element::LineBreak);

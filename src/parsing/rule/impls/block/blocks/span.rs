@@ -318,7 +318,7 @@ fn parse_fn<'r, 't>(
             parser.clear_start_of_line();
             let container =
                 Container::new(ContainerType::Span, body_elements, attributes);
-            return ok!(true; Element::Container(container), errors);
+            return ok!(true; Element::Container(Box::new(container)), errors);
         }
         if flag_score
             && !post_footnoteblock_close
@@ -380,11 +380,11 @@ fn parse_fn<'r, 't>(
             } else {
                 ok!(
                     true;
-                    Elements::Single(Element::Container(Container::new(
+                    Elements::Single(Element::Container(Box::new(Container::new(
                         ContainerType::Span,
                         inline,
                         attributes,
-                    ))),
+                    )))),
                     errors
                 )
             };
@@ -983,11 +983,11 @@ where
     if probe.current().token == Token::LineBreak {
         probe.step().ok()?;
     }
-    out.push(Element::Container(Container::new(
+    out.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         next_para_elems,
         crate::tree::AttributeMap::new(),
-    )));
+    ))));
 
     parser.update(&probe);
     Some((Elements::Multiple(out), errors))

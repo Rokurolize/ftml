@@ -61,11 +61,11 @@ where
     parser.update(&close);
     let mut attributes = wikidot_div_head_attributes(parser, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
-    Some(Element::Container(Container::new(
+    Some(Element::Container(Box::new(Container::new(
         ContainerType::Div,
         Vec::new(),
         attributes,
-    )))
+    ))))
 }
 
 fn wikidot_parse_standalone_empty_inline_at(

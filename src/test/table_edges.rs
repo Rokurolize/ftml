@@ -465,7 +465,7 @@ fn top_level_tables<'a>(
     tree.elements
         .iter()
         .filter_map(|element| match element {
-            Element::Table(table) => Some(table),
+            Element::Table(table) => Some(table.as_ref()),
             _ => None,
         })
         .collect()

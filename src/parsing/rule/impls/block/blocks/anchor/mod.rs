@@ -465,7 +465,7 @@ fn parse_fn<'r, 't>(
                     parser.clear_start_of_line();
                 }
                 let anchor_elem = Element::Anchor {
-                    elements: body_elements,
+                    elements: Box::new(body_elements),
                     attributes,
                     target,
                 };
@@ -732,7 +732,7 @@ fn parse_fn<'r, 't>(
     }
 
     let element = Element::Anchor {
-        elements,
+        elements: Box::new(elements),
         attributes,
         target,
     };

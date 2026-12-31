@@ -132,8 +132,8 @@ where
         let label = discard_wikidot_controls(Cow::Borrowed(label));
         elements.push(Element::Link {
             ltype: LinkType::Anchor,
-            link: LinkLocation::Url(Cow::Borrowed("javascript:;")),
-            label: LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(&label))),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed("javascript:;"))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(&label)))),
             target: None,
         });
         if has_trailing {

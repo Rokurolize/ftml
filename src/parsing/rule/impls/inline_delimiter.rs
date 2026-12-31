@@ -77,7 +77,7 @@ fn list_items_have_content_before_code(elements: &[Element<'_>]) -> bool {
     for element in elements {
         match element {
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     if item_has_content_before_code(item) {
                         return true;
                     }
@@ -123,7 +123,7 @@ fn scope_has_content_before_code(elements: &[Element<'_>], content: &mut bool) -
                 *content = true;
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     if item_has_content_before_code(item) {
                         return true;
                     }
@@ -1274,11 +1274,11 @@ pub(super) fn prepend_split_close_leftover<'r, 't>(
             let mut children = Vec::with_capacity(container.elements().len() + 1);
             children.push(Element::Text(Cow::Owned(text)));
             children.extend(container.elements().iter().cloned());
-            Elements::Single(Element::Container(Container::new(
+            Elements::Single(Element::Container(Box::new(Container::new(
                 container.ctype(),
                 children,
                 container.attributes().clone(),
-            )))
+            ))))
         }
         elements => elements,
     })
@@ -1506,7 +1506,7 @@ mod targeted_tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1516,7 +1516,7 @@ mod targeted_tests {
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -1525,11 +1525,11 @@ mod targeted_tests {
     }
 
     fn container(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1626,11 +1626,11 @@ mod targeted_tests {
     fn control_only_and_format_validation_branches() {
         let hidden_boundary = Element::Delayed(DelayedElement::typography_boundary());
         let mut elements =
-            Elements::Single(Element::Container(crate::tree::Container::new(
+            Elements::Single(Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 vec![hidden_boundary],
                 AttributeMap::new(),
-            )));
+            ))));
         retain_control_only_format(&mut elements, true);
         assert!(matches!(
             &elements,

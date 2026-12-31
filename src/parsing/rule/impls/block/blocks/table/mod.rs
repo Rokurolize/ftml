@@ -400,7 +400,7 @@ fn supported_straddle_table_split(elements: &[Element<'_>]) -> Option<Table<'sta
             })?;
     (straddle_text_run_only(&elements[..table_pos])
         && straddle_closer_run_only(&elements[table_pos + 1..]))
-    .then(|| table.to_owned())
+    .then(|| table.as_ref().to_owned())
 }
 
 fn straddle_row_split_region(
@@ -480,7 +480,7 @@ fn extract_table_rows<'r, 't>(
                 post_table_ejected
                     .as_deref_mut()
                     .expect("checked in guard")
-                    .push(Element::Table(mangled));
+                    .push(Element::Table(Box::new(mangled)));
                 split_ejected_rows.push(*row);
                 post_row_foster_start = foster.len();
             }
@@ -687,7 +687,7 @@ fn extract_table_rows<'r, 't>(
                         post_table_ejected
                             .as_deref_mut()
                             .expect("checked above")
-                            .push(Element::Table(mangled));
+                            .push(Element::Table(Box::new(mangled)));
                         split_handled = true;
                     }
                     if split_handled {
@@ -868,11 +868,11 @@ fn extract_table_rows<'r, 't>(
     if !split_ejected_rows.is_empty()
         && let Some(ejected) = post_table_ejected
     {
-        ejected.push(Element::Table(Table {
+        ejected.push(Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: split_ejected_rows,
-        }));
+        })));
     }
     if let Some(placement) = placement {
         placement.breaks = breaks;
@@ -1750,11 +1750,11 @@ where
         return None;
     }
     clip_wikidot_table_anchor_scopes(&mut rows);
-    let element = Element::Table(Table {
+    let element = Element::Table(Box::new(Table {
         rows,
         attributes,
         table_type: TableType::Advanced,
-    });
+    }));
     parser.update(&fallback);
     if residuals.is_empty() && foster.is_empty() {
         Some(ok!(false; element, errors))
@@ -2291,28 +2291,28 @@ fn parse_table_inner<'r, 't>(
     }
     let mut table_elements: Vec<Element<'_>> = Vec::new();
     if breaks.is_empty() {
-        table_elements.push(Element::Table(Table {
+        table_elements.push(Element::Table(Box::new(Table {
             rows,
             attributes,
             table_type,
-        }));
+        })));
     } else {
         let mut segment_start = 0usize;
         for (row_index, mid) in breaks {
             let segment: Vec<_> = rows.drain(..row_index - segment_start).collect();
-            table_elements.push(Element::Table(Table {
+            table_elements.push(Element::Table(Box::new(Table {
                 rows: segment,
                 attributes: attributes.clone(),
                 table_type,
-            }));
+            })));
             table_elements.extend(mid);
             segment_start = row_index;
         }
-        table_elements.push(Element::Table(Table {
+        table_elements.push(Element::Table(Box::new(Table {
             rows,
             attributes,
             table_type,
-        }));
+        })));
     }
     if residuals.is_empty() && foster.is_empty() && post_table_ejected.is_empty() {
         if fused_close {
@@ -2810,11 +2810,11 @@ where
     }
     clip_wikidot_table_anchor_scopes(&mut rows);
 
-    let table = Element::Table(Table {
+    let table = Element::Table(Box::new(Table {
         rows,
         attributes: table_attrs,
         table_type: TableType::Advanced,
-    });
+    }));
     parser.update(&scan);
     Some(ok!(false; table, errors))
 }
@@ -3841,11 +3841,11 @@ fn has_trailing_nested_table_break_paragraph(body_source: &str) -> bool {
 }
 
 fn make_break_only_paragraph<'t>() -> Element<'t> {
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![Element::LineBreak],
         AttributeMap::new(),
-    ))
+    )))
 }
 
 fn missing_table_closer_error_kind(source: &str, opener_start: usize) -> ParseErrorKind {
@@ -4024,7 +4024,7 @@ mod coverage_tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -4166,7 +4166,7 @@ mod coverage_tests {
                 text!("before"),
                 list_element(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("item"), Element::LineBreak],
+                    elements: Box::new(vec![text!("item"), Element::LineBreak]),
                 }]),
             ];
             cross_relocate_div_break(parser, &mut elements);
@@ -4176,7 +4176,7 @@ mod coverage_tests {
                     if matches!(
                         items.as_slice(),
                         [ListItem::Elements { elements, .. }]
-                            if elements == &vec![text!("item")]
+                            if elements.as_slice() == vec![text!("item")]
                     )
             ));
         });
@@ -4368,13 +4368,13 @@ mod coverage_tests {
             parser.record_wikidot_div_list_ordinal(0);
             let mut elements = vec![list_element(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("item")],
+                elements: Box::new(vec![text!("item")]),
             }])];
             cross_relocate_div_break(parser, &mut elements);
             assert!(
                 matches!(&elements[0], Element::List { items, .. } if matches!(
                     &items[0],
-                    ListItem::Elements { elements, .. } if elements == &vec![text!("item")]
+                    ListItem::Elements { elements, .. } if elements.as_slice() == vec![text!("item")]
                 ))
             );
         });
@@ -4809,13 +4809,13 @@ mod coverage_tests {
     fn unwrap_synthetic_single_cell_table_validates_shape() {
         assert!(unwrap_synthetic_single_cell_table(vec![]).is_none());
         assert!(unwrap_synthetic_single_cell_table(vec![Element::LineBreak]).is_none());
-        let empty_table = Element::Table(Table {
+        let empty_table = Element::Table(Box::new(Table {
             rows: vec![],
             attributes: AttributeMap::new(),
             table_type: TableType::Advanced,
-        });
+        }));
         assert!(unwrap_synthetic_single_cell_table(vec![empty_table]).is_none());
-        let valid = Element::Table(Table {
+        let valid = Element::Table(Box::new(Table {
             rows: vec![TableRow {
                 cells: vec![TableCell {
                     header: false,
@@ -4828,7 +4828,7 @@ mod coverage_tests {
             }],
             attributes: AttributeMap::new(),
             table_type: TableType::Advanced,
-        });
+        }));
         assert_eq!(
             unwrap_synthetic_single_cell_table(vec![valid]),
             Some(vec![Element::Text(Cow::Borrowed("ok"))])
@@ -5149,11 +5149,11 @@ mod coverage_tests {
     #[test]
     fn table_b55_helpers_cover_all_branches() {
         let empty_table = || {
-            Element::Table(Table {
+            Element::Table(Box::new(Table {
                 rows: Vec::new(),
                 attributes: AttributeMap::new(),
                 table_type: TableType::Advanced,
-            })
+            }))
         };
 
         let mut foster = vec![empty_table()];

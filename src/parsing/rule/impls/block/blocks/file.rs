@@ -55,7 +55,7 @@ fn parse_fn<'r, 't>(
         (file, label, false)
     };
 
-    let link = Element::FileLink { file, label };
+    let link = Element::FileLink { file: Box::new(file), label: Box::new(label) };
     if trailing_bracket {
         ok!(Elements::Multiple(vec![link, text!("]")]))
     } else {
@@ -390,8 +390,8 @@ mod tests {
             assert_eq!(
                 paragraph.elements(),
                 [Element::FileLink {
-                    file: cow!(file),
-                    label: cow!(label),
+                    file: Box::new(cow!(file)),
+                    label: Box::new(cow!(label)),
                 }],
             );
         }

@@ -234,11 +234,11 @@ pub(super) fn consume_header_once<'r, 't>(
             Elements::Multiple(elements) => elements,
             Elements::None => Vec::new(),
         };
-        let heading = Elements::Single(Element::Container(Container::new(
+        let heading = Elements::Single(Element::Container(Box::new(Container::new(
             ctype,
             body,
             AttributeMap::new(),
-        )));
+        ))));
         Ok(ParseSuccess::new((heading, None), errors, false))
     } else {
         collect_wikidot_heading_with_barriers(parser, ctype, heading, &close)
@@ -320,20 +320,20 @@ pub(super) fn consume_header_once<'r, 't>(
     {
         if heading.has_toc {
             parser.push_table_of_contents_entry(heading.level, &[]);
-            let empty_heading = Element::Container(Container::new(
+            let empty_heading = Element::Container(Box::new(Container::new(
                 ctype,
                 Vec::new(),
                 AttributeMap::new(),
-            ));
+            )));
             return ok!(false; Elements::Single(empty_heading), all_errors);
         }
         let heading_line_start = parser.source_line_start_at(heading_token.span_start());
         if parser.wikidot_break_join_head(heading_line_start) {
-            let empty_heading = Element::Container(Container::new(
+            let empty_heading = Element::Container(Box::new(Container::new(
                 ctype,
                 Vec::new(),
                 AttributeMap::new(),
-            ));
+            )));
             return ok!(false; Elements::Single(empty_heading), all_errors);
         }
         parser.mark_wikidot_empty_list_marker_boundary();
@@ -477,11 +477,11 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
             let collected =
                 collect_deleting_list_closers(parser, heading, close, &list_closers)?;
             let ((elements, errors), _, _) = collected.into();
-            let content = Elements::Single(Element::Container(Container::new(
+            let content = Elements::Single(Element::Container(Box::new(Container::new(
                 ctype,
                 elements,
                 AttributeMap::new(),
-            )));
+            ))));
             return Ok(crate::parsing::ParseSuccess::new(
                 (content, None),
                 errors,
@@ -507,12 +507,12 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
             let Elements::Single(Element::Container(rest)) = rest else {
                 unreachable!("header collection always returns one container");
             };
-            elements.extend(Vec::<Element>::from(rest));
+            elements.extend(Vec::<Element>::from(*rest));
             errors.extend(rest_errors);
             paragraph_safe &= rest_safe;
         }
         let heading =
-            Element::Container(Container::new(ctype, elements, AttributeMap::new()));
+            Element::Container(Box::new(Container::new(ctype, elements, AttributeMap::new())));
         return Ok(ParseSuccess::new(
             (heading.into(), None),
             errors,
@@ -535,21 +535,21 @@ fn collect_wikidot_replacement_merged_heading<'r, 't>(
     let Elements::Single(Element::Container(container)) = first_elements else {
         unreachable!("header collection always returns one container");
     };
-    let mut elements = Vec::<Element>::from(container);
+    let mut elements = Vec::<Element>::from(*container);
     let second = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
     let (second_elements, second_errors, _) = second.into();
     errors.extend(second_errors);
     let Elements::Single(Element::Container(container)) = second_elements else {
         unreachable!();
     };
-    elements.extend(Vec::<Element>::from(container));
+    elements.extend(Vec::<Element>::from(*container));
     elements.push(Element::LineBreak);
     elements.push(Element::LineBreak);
-    let content = Elements::Single(Element::Container(Container::new(
+    let content = Elements::Single(Element::Container(Box::new(Container::new(
         ctype,
         elements,
         AttributeMap::new(),
-    )));
+    ))));
     Ok(ParseSuccess::new((content, None), errors, paragraph_safe))
 }
 
@@ -819,7 +819,7 @@ fn collect_split_wikidot_heading<'r, 't>(
     {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));
-        let element = Element::Container(Container::new(ctype, label, attributes));
+        let element = Element::Container(Box::new(Container::new(ctype, label, attributes)));
         let mut success =
             ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
         success.split_close_leftover = None;
@@ -827,16 +827,16 @@ fn collect_split_wikidot_heading<'r, 't>(
     }
 
     let mut content: Vec<Element<'t>> = Vec::with_capacity(tail.len() + 1);
-    content.push(Element::Container(Container::new(
+    content.push(Element::Container(Box::new(Container::new(
         ContainerType::HeadingLabel,
         label,
         AttributeMap::new(),
-    )));
+    ))));
     content.extend(tail);
 
     let mut attributes = AttributeMap::new();
     attributes.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-    let element = Element::Container(Container::new(ctype, content, attributes));
+    let element = Element::Container(Box::new(Container::new(ctype, content, attributes)));
     let mut success =
         ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
     success.split_close_leftover = None;
@@ -935,11 +935,11 @@ fn split_wikidot_heading_error_blocks<'t>(
             let label = mem::take(container.elements_mut());
             container
                 .elements_mut()
-                .push(Element::Container(Container::new(
+                .push(Element::Container(Box::new(Container::new(
                     ContainerType::HeadingLabel,
                     label,
                     AttributeMap::new(),
-                )));
+                ))));
             container
                 .attributes_mut()
                 .insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
@@ -962,22 +962,22 @@ fn split_wikidot_heading_error_blocks<'t>(
         if let Some(id) = toc_id {
             attributes.insert("id", id.clone());
         }
-        let mut body = vec![Element::Container(Container::new(
+        let mut body = vec![Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: heading.level,
                 has_toc: false,
             }),
             label,
             attributes,
-        ))];
+        )))];
         body.extend(nested.take());
         let mut attributes = AttributeMap::new();
         attributes.insert("class", cow!("error-block"));
-        nested = Some(Element::Container(Container::new(
+        nested = Some(Element::Container(Box::new(Container::new(
             ContainerType::Div,
             body,
             attributes,
-        )));
+        ))));
     }
     siblings.splice(1..1, nested);
     Elements::Multiple(siblings)
@@ -1000,21 +1000,21 @@ fn build_reopened_heading_image_div<'t>(
         reopen_attrs.insert("id", id.clone());
     }
     let unaligned = Element::Image(img);
-    let reopened = Element::Container(Container::new(
+    let reopened = Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: heading.level,
             has_toc: false,
         }),
         vec![unaligned],
         reopen_attrs,
-    ));
+    )));
     let mut div_attrs = AttributeMap::new();
     div_attrs.insert("class", align.wikidot_image_container_class());
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![reopened],
         div_attrs,
-    ))
+    )))
 }
 
 fn trim_heading_tail_run(run: &mut Vec<Element<'_>>) {
@@ -1065,11 +1065,11 @@ fn flush_heading_aligned_image_tail<'t>(
 ) {
     trim_heading_tail_run(run);
     if !run.is_empty() {
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             mem::take(run),
             AttributeMap::new(),
-        )));
+        ))));
     }
 }
 
@@ -1094,15 +1094,15 @@ fn split_wikidot_heading_aligned_images<'t>(
     let label = mem::take(container.elements_mut());
     let mut header_attrs = container.attributes().clone();
     header_attrs.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-    let header = Element::Container(Container::new(
+    let header = Element::Container(Box::new(Container::new(
         ContainerType::Header(heading),
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::HeadingLabel,
             label,
             AttributeMap::new(),
-        ))],
+        )))],
         header_attrs,
-    ));
+    )));
 
     let mut output = vec![header];
     let mut iter = rest.into_iter().peekable();
@@ -1182,7 +1182,7 @@ fn wikidot_literal_heading<'t>(
     };
     let mut literal = Vec::with_capacity(container.elements().len() + 1);
     literal.push(text!(marker));
-    literal.extend(Vec::from(container));
+    literal.extend(Vec::from(*container));
     literal
 }
 

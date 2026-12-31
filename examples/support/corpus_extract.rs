@@ -229,9 +229,11 @@ fn collect_prose_element(element: &Element<'_>, out: &mut String) {
         }
         Element::List { items, .. } => {
             push_newline(out);
-            for item in items {
+            for item in items.iter() {
                 match item {
-                    ListItem::SubList { element } => collect_prose_element(element, out),
+                    ListItem::SubList { element } => {
+                        collect_prose_element(element.as_ref(), out)
+                    }
                     ListItem::Elements { elements, .. } => {
                         if !elements.is_empty() {
                             collect_prose_elements(elements, out);
@@ -607,13 +609,13 @@ pub fn extract_blocks(
             }
             Element::List { items, .. } => {
                 flush_loose(&mut loose, out);
-                for item in items {
+                for item in items.iter() {
                     match item {
                         ListItem::Elements { elements, .. } => {
-                            if has_block_descendant(elements) {
-                                extract_blocks(elements, depth, quote_depth, out);
+                            if has_block_descendant(elements.as_slice()) {
+                                extract_blocks(elements.as_slice(), depth, quote_depth, out);
                             } else {
-                                let text = render_prose(elements);
+                                let text = render_prose(elements.as_slice());
                                 if !text.is_empty() {
                                     let (kind, eff_depth) = if quote_depth > 0 {
                                         ("blockquote", quote_depth)
@@ -624,7 +626,7 @@ pub fn extract_blocks(
                                         kind,
                                         depth: eff_depth,
                                         title_or_label: None,
-                                        leading_bold: extract_leading_bold(elements),
+                                        leading_bold: extract_leading_bold(elements.iter()),
                                         text,
                                     });
                                 }
@@ -632,7 +634,7 @@ pub fn extract_blocks(
                         }
                         ListItem::SubList { element } => {
                             extract_blocks(
-                                std::slice::from_ref(element),
+                                std::slice::from_ref(element.as_ref()),
                                 depth,
                                 quote_depth,
                                 out,

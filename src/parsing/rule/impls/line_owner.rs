@@ -1104,18 +1104,18 @@ where
             // non-empty attribute; a bare authored div head loses the line.
             let has_non_empty = attributes.get().values().any(|value| !value.is_empty());
             has_non_empty.then(|| {
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     Vec::new(),
                     attributes,
-                ))
+                )))
             })
         }
-        BlockHead::Align(alignment) => Some(Element::Container(Container::new(
+        BlockHead::Align(alignment) => Some(Element::Container(Box::new(Container::new(
             ContainerType::Align(alignment),
             Vec::new(),
             AttributeMap::new(),
-        ))),
+        )))),
         BlockHead::Collapsible(head) => Some(head.into_element(Vec::new())),
         BlockHead::Note => unreachable!(),
     };
@@ -1452,7 +1452,7 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
     let mut parts: Vec<HoistPart<'t>> = Vec::new();
     let mut current: Vec<ListItem<'t>> = Vec::new();
     let mut armed = false;
-    for item in items {
+    for item in items.into_iter() {
         crate::work::record_work(1);
         collect_hoisted_chunk_item(item, &mut parts, &mut current, &mut armed);
     }
@@ -1471,7 +1471,7 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
             HoistPart::Items(items) if !items.is_empty() => Some(vec![Element::List {
                 ltype,
                 attributes: attributes.clone(),
-                items,
+                items: Box::new(items),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
@@ -1519,7 +1519,7 @@ fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
             elements,
             ..
         })) => {
-            for element in elements {
+            for element in elements.into_iter() {
                 crate::work::record_work(1);
                 push_hoisted_seq(out, element);
             }
@@ -1553,7 +1553,7 @@ fn collect_hoisted_chunk_item<'t>(
                     start_new_hoisted_chunk(parts, current);
                     *armed = true;
                 }
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     let frame = hoisted_item_contains_frame(&sub);
                     collect_hoisted_chunk_item(sub, parts, current, armed);
@@ -1578,7 +1578,7 @@ fn collect_hoisted_chunk_item<'t>(
             elements,
         } => {
             let mut sequence = Vec::new();
-            for element in elements {
+            for element in elements.into_iter() {
                 crate::work::record_work(1);
                 push_hoisted_seq(&mut sequence, element);
             }
@@ -1595,7 +1595,7 @@ fn collect_hoisted_chunk_item<'t>(
                     .collect();
                 current.push(ListItem::Elements {
                     attributes,
-                    elements,
+                    elements: Box::new(elements),
                 });
                 return;
             }
@@ -1617,7 +1617,7 @@ fn collect_hoisted_chunk_item<'t>(
                                     start_new_hoisted_chunk(parts, current);
                                     *armed = true;
                                 }
-                                for sub in items {
+                                for sub in items.into_iter() {
                                     crate::work::record_work(1);
                                     let frame = hoisted_item_contains_frame(&sub);
                                     collect_hoisted_chunk_item(
@@ -1629,7 +1629,7 @@ fn collect_hoisted_chunk_item<'t>(
                                 }
                             }
                             Element::List { items, .. } => {
-                                for sub in items {
+                                for sub in items.into_iter() {
                                     crate::work::record_work(1);
                                     collect_hoisted_leaf_items(sub, current);
                                 }
@@ -1707,7 +1707,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
     match item {
         ListItem::SubList { element } => {
             if let Element::List { items, .. } = *element {
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
                 }
@@ -1719,11 +1719,11 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
         } => {
             let mut lists = Vec::new();
             let mut rest = Vec::new();
-            partition_hoisted_elements(elements, &mut lists, &mut rest);
+            partition_hoisted_elements(*elements, &mut lists, &mut rest);
             if lists.is_empty() {
                 leaves.push(ListItem::Elements {
                     attributes,
-                    elements: rest,
+                    elements: Box::new(rest),
                 });
                 return;
             }
@@ -1733,7 +1733,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
             {
                 leaves.push(ListItem::Elements {
                     attributes,
-                    elements: rest,
+                    elements: Box::new(rest),
                 });
             }
             for list in lists {
@@ -1741,7 +1741,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
                 let Element::List { items, .. } = list else {
                     unreachable!("partition_hoisted_elements only pushes List");
                 };
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
                 }
@@ -1762,7 +1762,7 @@ fn partition_hoisted_elements<'t>(
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 elements,
                 ..
-            })) => partition_hoisted_elements(elements, lists, rest),
+            })) => partition_hoisted_elements(*elements, lists, rest),
             Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
                 if let Element::List { .. } = *element {
                     lists.push(*element);
@@ -1870,10 +1870,10 @@ where
                     item_attributes.insert("style", cow!("list-style: none"));
                     vec![Element::List {
                         ltype: ListType::Bullet,
-                        items: vec![ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                        items: Box::new(vec![ListItem::Elements {
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes,
-                        }],
+                        }]),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: false,
                         wikidot_marker_head_spawn: false,
@@ -2009,7 +2009,7 @@ where
             let first_item = items.remove(0);
             quote_loose_control = Some(Element::List {
                 ltype: *ltype,
-                items: vec![first_item],
+                items: Box::new(vec![first_item]),
                 attributes: attributes.clone(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -2058,7 +2058,7 @@ where
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", cow!("list-style: none"));
             items.push(ListItem::Elements {
-                elements: vec![Element::LineBreak],
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: item_attributes,
             });
         }
@@ -2091,14 +2091,14 @@ where
     if stash_anchor && let Some(Element::List { attributes, .. }) = elements.first() {
         let anchor = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::LineBreak],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: {
                     let mut item_attributes = AttributeMap::new();
                     item_attributes.insert("style", cow!("list-style: none"));
                     item_attributes
                 },
-            }],
+            }]),
             attributes: attributes.clone(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2120,14 +2120,14 @@ where
     {
         let anchor = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::LineBreak],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: {
                     let mut item_attributes = AttributeMap::new();
                     item_attributes.insert("style", cow!("list-style: none"));
                     item_attributes
                 },
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2143,7 +2143,7 @@ where
         let dissolved_run_items: Vec<(usize, ListType, Vec<Element<'t>>)> = items
             .into_iter()
             .map(|item| match item {
-                ListItem::Elements { elements, .. } => (run_depth, run_ltype, elements),
+                ListItem::Elements { elements, .. } => (run_depth, run_ltype, *elements),
                 ListItem::SubList { element } => (run_depth, run_ltype, vec![*element]),
             })
             .collect();
@@ -2203,7 +2203,7 @@ fn dissolve_list_items<'t>(
             }
             items
         }
-        _ => Vec::new(),
+        _ => Box::new(Vec::new()),
     };
     items.retain(|item| match item {
         ListItem::Elements { elements, .. } => {
@@ -2214,7 +2214,7 @@ fn dissolve_list_items<'t>(
             _ => true,
         },
     });
-    items
+    *items
 }
 
 fn hoist_first_split_list<'t>(
@@ -2368,11 +2368,11 @@ fn append_residual_list_close<'t>(elements: &mut Vec<Element<'t>>, ltype: ListTy
         container.elements_mut().push(text!(marker));
         return;
     }
-    elements.push(Element::Container(Container::new(
+    elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![text!(marker)],
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 fn current_line_has_quote_owner(parser: &Parser<'_, '_>, required_depth: usize) -> bool {
@@ -2735,7 +2735,7 @@ mod targeted_line_owner_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -2745,7 +2745,7 @@ mod targeted_line_owner_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -2936,7 +2936,7 @@ mod targeted_line_owner_tests {
         partition_hoisted_elements(
             vec![
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                    elements: vec![Element::Text(cow!("x"))],
+                    elements: Box::new(vec![Element::Text(cow!("x"))]),
                     attributes: AttributeMap::new(),
                 })),
                 Element::Partial(PartialElement::ListItem(ListItem::SubList {
@@ -2981,11 +2981,11 @@ mod targeted_line_owner_tests {
         let mut elements = vec![Element::LineBreak];
         trim_trailing_physical_break(&mut elements);
         assert!(elements.is_empty());
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_trailing_physical_break(&mut elements);
         assert!(
             crate::test::element_container(&elements[0])
@@ -3211,9 +3211,9 @@ mod targeted_line_owner_batch5_tests {
         assert!(dissolve_list_items(None, false).is_empty());
         let non_list_sub = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,

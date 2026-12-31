@@ -8782,7 +8782,7 @@ where
         if segments.len() == 1 {
             let elements = segments.into_iter().next().expect("single segment present");
             let container = Container::new(ctype, elements, attributes);
-            return (Elements::Single(Element::Container(container)), None);
+            return (Elements::Single(Element::Container(Box::new(container))), None);
         }
 
         let last_index = segments.len() - 1;
@@ -8800,11 +8800,11 @@ where
                 counts.push((0, paragraph_safe, ParagraphSplitKind::Paragraph));
             } else {
                 counts.push((1, paragraph_safe, ParagraphSplitKind::Paragraph));
-                containers.push(Element::Container(Container::new(
+                containers.push(Element::Container(Box::new(Container::new(
                     ctype,
                     segment,
                     attributes.clone(),
-                )));
+                ))));
             }
         }
 
@@ -8830,7 +8830,7 @@ where
         if self.settings().layout.legacy() {
             let body = self.get_body_elements(block_rule, false)?;
             let (elements, errors, paragraph_safe) = body.into();
-            let element = Element::Container(Container::new(ctype, elements, attributes));
+            let element = Element::Container(Box::new(Container::new(ctype, elements, attributes)));
             return ok!(paragraph_safe; element, errors);
         }
 
@@ -19150,7 +19150,7 @@ mod residual_batch4_tests {
         parser.step().expect("paragraph break");
         let explicit_list = vec![vec![Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: crate::tree::AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,

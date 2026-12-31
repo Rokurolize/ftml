@@ -155,7 +155,7 @@ fn wikidot_suppressed_embed_paragraph(ctx: &HtmlContext, container: &Container) 
         && container.elements().iter().all(|element| {
             matches!(
                 element,
-                Element::Embed(Embed::Iframe { html, .. }) if html.is_empty()
+                Element::Embed(embed) if matches!(embed.as_ref(), Embed::Iframe { html, .. } if html.is_empty())
             )
         })
 }
@@ -757,24 +757,24 @@ fn container_rendering_covers_special_tag_variants() {
 
     let wikijump_tree = SyntaxTree {
         elements: vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::RubyText,
                 vec![Element::Text(cow!("go"))],
                 AttributeMap::new(),
-            )),
-            Element::Container(Container::new(
+            ))),
+            Element::Container(Box::new(Container::new(
                 ContainerType::Monospace,
                 vec![Element::Text(cow!("mono"))],
                 AttributeMap::new(),
-            )),
-            Element::Container(Container::new(
+            ))),
+            Element::Container(Box::new(Container::new(
                 ContainerType::Header(Heading {
                     level: HeadingLevel::Two,
                     has_toc: true,
                 }),
                 vec![Element::Text(cow!("Heading"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ],
         ..SyntaxTree::default()
     };
@@ -799,19 +799,19 @@ fn container_rendering_covers_special_tag_variants() {
     let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let wikidot_tree = SyntaxTree {
         elements: vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Align(Alignment::Right),
                 vec![Element::Text(cow!("right"))],
                 AttributeMap::new(),
-            )),
-            Element::Container(Container::new(
+            ))),
+            Element::Container(Box::new(Container::new(
                 ContainerType::Header(Heading {
                     level: HeadingLevel::Two,
                     has_toc: true,
                 }),
                 vec![Element::Text(cow!("Heading"))],
                 AttributeMap::new(),
-            )),
+            ))),
         ],
         ..SyntaxTree::default()
     };
@@ -834,11 +834,11 @@ fn wikidot_underline_uses_the_live_span_style_dom() {
 
     let page_info = PageInfo::dummy();
     let tree = SyntaxTree {
-        elements: vec![Element::Container(Container::new(
+        elements: vec![Element::Container(Box::new(Container::new(
             ContainerType::Underline,
             vec![Element::Text(cow!("underlined"))],
             AttributeMap::new(),
-        ))],
+        )))],
         ..SyntaxTree::default()
     };
 
@@ -925,11 +925,11 @@ fn internal_ftml_markers_never_emit_as_html_attributes() {
             let mut attrs = AttributeMap::new();
             attrs.insert(marker, "1".into());
             let (tree, _) = SyntaxTree::from_element_result(
-                vec![Element::Container(Container::new(
+                vec![Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![Element::Text("x".into())],
                     attrs,
-                ))],
+                )))],
                 vec![],
                 (vec![], vec![]),
                 vec![],
@@ -961,14 +961,14 @@ mod targeted_container_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut attributes = AttributeMap::new();
         attributes.insert_raw(cow!(crate::tree::WIKIDOT_HEADING_REOPEN_MARKER), cow!(""));
-        let header = Element::Container(Container::new(
+        let header = Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading {
                 level: HeadingLevel::One,
                 has_toc: false,
             }),
             Vec::new(),
             attributes,
-        ));
+        )));
         let color = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: true,

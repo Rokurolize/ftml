@@ -2824,9 +2824,18 @@ where
     };
     let list_lead_is_paragraph = if starts_with_list && !follows_list() {
         wikidot_run_before_list_is_paragraph(parser, content_start, absolute_depth)
+    } else if parser.settings().layout.legacy()
+        && quote_row_fused_explicit_list(&elements)
+        && let Some(lead) =
+            list_lead_len(&parser.full_text().inner()[content_start..line_text_end])
+    {
+        wikidot_run_before_list_is_paragraph(parser, content_start + lead, absolute_depth)
     } else {
         None
     };
+    if !starts_with_list && list_lead_is_paragraph.is_some() {
+        trim_space_before_first_list(&mut elements);
+    }
     let spaced_list_closer = parser.settings().layout.legacy()
         && row_ends_with_spaced_list_closer(
             &elements,
@@ -3884,14 +3893,11 @@ fn build_blockquote_element(
                 }
                 prev_row_spaced_list_closer = row.boundary.spaced_list_closer;
                 if let Some(is_paragraph) = row.boundary.list_lead_is_paragraph
-                    && !stack.current_empty()
+                    && (wrap_fused_leading || !stack.current_empty())
                 {
                     last_list_lead_is_paragraph = Some(is_paragraph);
-                    if is_paragraph {
-                        stack.suppress_wikidot_explicit_pre_dissolve();
-                    } else {
-                        stack.clear_wikidot_explicit_pre_suppression();
-                        stack.mark_current_unwrapped();
+                    if !wrap_fused_leading {
+                        settle_list_lead(&mut stack, is_paragraph);
                     }
                 }
                 prev_row_scored_explicit_list = row_scored_explicit_list
@@ -3934,7 +3940,7 @@ fn build_blockquote_element(
     if wikidot {
         elements = unwrap_scored_alias_quote_paragraphs(elements);
         elements = wrap_wikidot_orphan_quote_list_items(elements);
-        if tail_fused_list {
+        if tail_fused_list && last_list_lead_is_paragraph.is_none() {
             elements = unwrap_all_quote_paragraphs(elements);
         } else if tail_bare_explicit_list && last_list_lead_is_paragraph != Some(true) {
             elements = unwrap_lead_paragraph_before_tail_explicit_list(elements);
@@ -5543,6 +5549,37 @@ fn only_bare_quote_rows_follow(parser: &Parser<'_, '_>) -> bool {
         .all(|line| line.trim_start_matches('>').is_empty())
 }
 
+/// The length of the plain text before the first list head in `row`.
+fn list_lead_len(row: &str) -> Option<usize> {
+    row.match_indices("[[")
+        .map(|(index, _)| index)
+        .find(|index| {
+            row[index + 2..].get(..2).is_some_and(|name| {
+                name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
+            })
+        })
+        .filter(|index| !row[..*index].contains("@@"))
+}
+
+fn trim_space_before_first_list(elements: &mut Vec<Element<'_>>) {
+    while let Some(index) = elements
+        .iter()
+        .position(|element| matches!(element, Element::List { .. }))
+        .filter(|index| *index > 0 && elements[index - 1].is_whitespace())
+    {
+        elements.remove(index - 1);
+    }
+}
+
+fn settle_list_lead(stack: &mut ParagraphStack<'_>, is_paragraph: bool) {
+    if is_paragraph {
+        stack.suppress_wikidot_explicit_pre_dissolve();
+    } else {
+        stack.clear_wikidot_explicit_pre_suppression();
+        stack.mark_current_unwrapped();
+    }
+}
+
 fn ends_with_list_closer(source: &str) -> bool {
     source
         .get(source.len().saturating_sub("[[/ul]]".len())..)
@@ -6062,6 +6099,11 @@ fn push_native_quote_row<'t>(
             row.paragraph_safe
         };
         if matches!(element, Element::List { .. }) {
+            if before_fused_list
+                && let Some(is_paragraph) = row.boundary.list_lead_is_paragraph
+            {
+                settle_list_lead(stack, is_paragraph);
+            }
             before_fused_list = false;
         }
         stack.push_element(element, paragraph_safe);

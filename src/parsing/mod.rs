@@ -8800,4 +8800,44 @@ mod targeted_batch3d_tests {
         let err_depth = Err(depth_err);
         assert!(result_has_recursion_depth_error(&err_depth));
     }
+
+    #[test]
+    fn unwrap_wikidot_literal_blockquote_before_explicit_ul_unwraps_head() {
+        let mut elements = vec![
+            Element::Container(Box::new(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                vec![
+                    Element::Text(Cow::Borrowed("[[")),
+                    Element::Text(Cow::Borrowed("blockquote")),
+                    Element::Text(Cow::Borrowed("]]")),
+                    Element::LineBreak,
+                ],
+                AttributeMap::new(),
+            ))),
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: Box::new(vec![crate::tree::ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Container(Box::new(
+                        crate::tree::Container::new(
+                            ContainerType::Div,
+                            vec![Element::Text(Cow::Borrowed("item"))],
+                            AttributeMap::new(),
+                        ),
+                    ))]),
+                }]),
+                wikidot_explicit_block: true,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+        ];
+        unwrap_wikidot_literal_blockquote_before_explicit_ul(&mut elements);
+        assert_eq!(elements.len(), 5);
+        assert_eq!(elements[0], Element::Text(Cow::Borrowed("[[")));
+        assert_eq!(elements[1], Element::Text(Cow::Borrowed("blockquote")));
+        assert_eq!(elements[2], Element::Text(Cow::Borrowed("]]")));
+        assert_eq!(elements[3], Element::LineBreak);
+        assert!(matches!(elements[4], Element::List { .. }));
+    }
 }

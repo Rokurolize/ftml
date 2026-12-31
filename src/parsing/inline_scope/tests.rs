@@ -469,3 +469,53 @@ fn module_scope_paragraph_edges_split_out() {
     assert_eq!(elements.len(), 2);
     assert!(is_span(&elements[0]));
 }
+
+#[test]
+fn wrap_post_module_span_size_runs_wraps_span_after_module() {
+    let mut elements = vec![
+        Element::Module(Box::new(Module::Backlinks { page: None })),
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![text!("x")],
+            AttributeMap::new(),
+        ))),
+    ];
+    wrap_post_module_span_size_runs(&mut elements);
+    let Element::Container(paragraph) = &elements[1] else {
+        panic!("expected paragraph wrapper, got {:?}", elements[1]);
+    };
+    assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
+    assert!(matches!(
+        paragraph.elements(),
+        [Element::Container(inner)] if inner.ctype() == ContainerType::Span
+    ));
+}
+
+#[test]
+fn unknown_module_error_block_name_rejects_non_url_link() {
+    let mut attributes = AttributeMap::new();
+    attributes.insert("class", cow!("error-block"));
+    let element = Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        vec![
+            text!("[[module "),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Italics,
+                vec![text!("Bogus")],
+                AttributeMap::new(),
+            ))),
+            text!("]] No such module, please "),
+            Element::Link {
+                ltype: LinkType::Direct,
+                link: Box::new(LinkLocation::Page(
+                    crate::data::PageRef::parse("doc").unwrap(),
+                )),
+                label: Box::new(LinkLabel::Text(cow!("check available modules"))),
+                target: None,
+            },
+            text!(" and fix this page."),
+        ],
+        attributes,
+    )));
+    assert_eq!(unknown_module_error_block_name(&element), None);
+}

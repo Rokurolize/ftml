@@ -1143,13 +1143,7 @@ fn normalize_sequence_children<'t>(elements: &mut Vec<Element<'t>>) {
     join_native_list_with_next_scored_explicit_list(elements);
     join_paragraph_tail_with_next_explicit_list(elements);
     join_explicit_list_with_following_run(elements);
-    if !elements.iter().any(|element| {
-        is_segment_container(element)
-            || matches!(
-                element,
-                Element::Table(table) if table.table_type == TableType::Advanced
-            )
-    }) {
+    if !elements.iter().any(is_segment_container) {
         for element in elements.iter_mut() {
             if matches!(
                 element,

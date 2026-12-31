@@ -18,7 +18,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PHP_REPO = Path("/home/roku/src/Rokurolize/wikidot-php-reference")
-HEAVY_BUILD = Path("~/.local/state/wikijump/muse-bhl/tools/heavy-build.sh").expanduser()
+_CANONICAL_HEAVY_BUILD = Path("~/.local/state/orchestrator/tools/heavy-build.sh").expanduser()
+_LEGACY_HEAVY_BUILD = Path("~/.local/state/wikijump/muse-bhl/tools/heavy-build.sh").expanduser()
+HEAVY_BUILD = _CANONICAL_HEAVY_BUILD if _CANONICAL_HEAVY_BUILD.is_file() else _LEGACY_HEAVY_BUILD
 CASE_SCHEMA = "wikijump_syntax_differential.syntax_case.v1"
 DEFAULT_MIN_MODERN_SUITE = 124
 REFCORR_DIR_RE = re.compile(r"^conformance/(refcorr(\d+))$")

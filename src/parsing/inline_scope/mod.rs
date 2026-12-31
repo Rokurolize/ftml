@@ -6045,6 +6045,37 @@ fn trim_prelist_scope_tail_space(element: &mut Element<'_>) {
     }
 }
 
+/// Whether an explicit list cut short a format in this element. A color holds
+/// no such mark, but the list reopens it.
+fn contains_format_cut_by_list(element: &Element<'_>) -> bool {
+    stopped_pre_segment(element)
+        || match element {
+            Element::Container(container) => {
+                container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER)
+                    || container.elements().iter().any(contains_format_cut_by_list)
+            }
+            Element::Anchor { elements, .. } => {
+                elements.iter().any(contains_format_cut_by_list)
+            }
+            _ => false,
+        }
+}
+
+fn list_has_color(element: &Element<'_>) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    items.iter().any(|item| match item {
+        ListItem::Elements { elements, .. } => {
+            subtree_has_color(elements) || elements.iter().any(list_has_color)
+        }
+        ListItem::SubList { element } => list_has_color(element),
+    })
+}
+
 fn merge_frame_prelist_chunks<'t>(children: &mut Vec<Element<'t>>) {
     let is_explicit_block_list = |element: &Element<'_>| {
         matches!(
@@ -6073,6 +6104,10 @@ fn merge_frame_prelist_chunks<'t>(children: &mut Vec<Element<'t>>) {
             children[list_index - 1],
             Element::LineBreak | Element::LineBreaks(_)
         )
+        && (list_has_color(&children[list_index])
+            || children[..list_index]
+                .iter()
+                .any(contains_format_cut_by_list))
         && children[..list_index].iter().all(prelist_inline_element)
         && sequence_contains_format_container(&children[..list_index])
         && sequence_has_inline_content(&children[..list_index])
@@ -17694,11 +17729,37 @@ mod targeted_inline_scope_helper_tests {
     }
 
     #[test]
+    fn list_has_color_looks_into_nested_lists() {
+        let color = Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text("a")],
+            attributes: AttributeMap::new(),
+        }));
+        let item = |elements| ListItem::Elements {
+            elements,
+            attributes: AttributeMap::new(),
+        };
+        let nested = |elements| {
+            list(
+                vec![ListItem::SubList {
+                    element: Box::new(list(vec![item(elements)], true)),
+                }],
+                true,
+            )
+        };
+        assert!(list_has_color(&nested(vec![color])));
+        assert!(!list_has_color(&nested(vec![text("a")])));
+    }
+
+    #[test]
     fn merge_frame_prelist_chunks_wraps_leading_format_run() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         let scoped = Element::Container(Container::new(
             ContainerType::Bold,
             vec![text("format")],
-            AttributeMap::new(),
+            attributes,
         ));
         let mut children = vec![text("lead"), scoped, list(Vec::new(), true)];
         merge_frame_prelist_chunks(&mut children);

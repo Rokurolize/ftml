@@ -5694,6 +5694,9 @@ impl<'r, 't> Parser<'r, 't> {
     fn inline_container_body_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let cache = self.shared.store.cursor.borrow();
+        if cache.inline_container_body_names.is_empty() {
+            return 0;
+        }
         let mut hasher = std::hash::DefaultHasher::new();
         cache.inline_container_body_names.hash(&mut hasher);
         hasher.finish()

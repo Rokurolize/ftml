@@ -24,6 +24,8 @@
 //! starts before that blank line. Explicit list tags are not blocks, so the run
 //! reaches past them, into later items and beyond the list.
 
+use super::Parser;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     AfterClose,
@@ -42,10 +44,13 @@ enum Follower {
     Html,
     Math,
     Tabview,
+    Bibliography,
+    Toc,
     Align,
     AlignedImage,
     Image,
     LineBlock,
+    Clear,
     NativeList,
     DefinitionList,
     CenterLine,
@@ -60,11 +65,26 @@ pub(super) fn wikidot_last_run_is_paragraph(
     remainder: &str,
     quote_depth: usize,
 ) -> Option<bool> {
+    run_is_paragraph(remainder, quote_depth, 1, |_| None)
+}
+
+/// `verdict_at` can overrule the general rule for what follows the lists at an
+/// offset in `remainder`.
+fn run_is_paragraph(
+    remainder: &str,
+    quote_depth: usize,
+    mut depth: usize,
+    verdict_at: impl Fn(usize) -> Option<Option<bool>>,
+) -> Option<bool> {
+    let in_list = depth > 0;
     let mut position = Position::AfterClose;
-    let mut depth = 1usize;
     let mut newlines = 0usize;
+    let mut spaced_close = false;
+    let mut next_line_start = 0usize;
     for (index, line) in remainder.split('\n').enumerate() {
         crate::work::record_work(1);
+        let line_start = next_line_start;
+        next_line_start += line.len() + 1;
         let mut rest = line;
         if index > 0 {
             newlines += 1;
@@ -74,12 +94,20 @@ pub(super) fn wikidot_last_run_is_paragraph(
             rest = body;
         }
         loop {
-            rest = rest.trim_matches([' ', '\t', '\r']);
+            let spaced = rest.starts_with([' ', '\t']);
+            rest = rest.trim_start_matches([' ', '\t', '\r']);
             if rest.is_empty() {
+                spaced_close |= spaced && newlines == 0 && depth == 0;
                 break;
             }
             let blank = newlines > 1;
-            if let Some(tag) = list_tag(rest) {
+            if spaced_close && blank {
+                return Some(true);
+            }
+            let blank = blank || spaced_close;
+            if let Some(tag) = list_tag(rest)
+                .filter(|tag| in_list || depth > 0 || !tag.item && !tag.close)
+            {
                 if position == Position::ItemText && blank {
                     return Some(true);
                 }
@@ -100,6 +128,7 @@ pub(super) fn wikidot_last_run_is_paragraph(
                     }
                 }
                 newlines = 0;
+                spaced_close = false;
                 rest = &rest[tag.len..];
                 continue;
             }
@@ -107,7 +136,10 @@ pub(super) fn wikidot_last_run_is_paragraph(
             match position {
                 Position::AfterClose if depth > 0 => return None,
                 Position::AfterClose => {
-                    return Some(!stays_bare_after_list(follower, blank));
+                    let offset = line_start + line.len() - rest.len();
+                    return verdict_at(offset).unwrap_or_else(|| {
+                        Some(!stays_bare_after_list(follower, blank))
+                    });
                 }
                 Position::ItemText if blank => return Some(true),
                 Position::AfterNestedList
@@ -139,12 +171,43 @@ pub(super) fn wikidot_last_run_is_paragraph(
     (depth == 0).then_some(false)
 }
 
+/// Whether Wikidot wraps the run before the list at `list_start` in a
+/// paragraph. Returns `None` when the text after the list does not settle it.
+pub(crate) fn wikidot_run_before_list_is_paragraph(
+    parser: &Parser<'_, '_>,
+    list_start: usize,
+) -> Option<bool> {
+    let source = parser.full_text().inner();
+    run_is_paragraph(&source[list_start..], 0, 0, |offset| {
+        let byte = list_start + offset;
+        if let Some(pair) = parser.wikidot_block_pair_at_closer_byte(byte) {
+            return pair.scored.then_some(Some(false));
+        }
+        let next = &source[byte..];
+        if next.starts_with("[[a_") || next.starts_with("[[span_") {
+            let heads_block = next
+                .split_once('\n')
+                .is_some_and(|(_, body)| follower(body) == Follower::LineBlock);
+            return Some(heads_block.then_some(false));
+        }
+        let block_inside_line = next
+            .split('\n')
+            .next()
+            .unwrap_or(next)
+            .match_indices("[[")
+            .any(|(at, _)| at > 0 && follower(&next[at..]) == Follower::Div);
+        let unpaired_block = follower(next) == Follower::Div
+            && parser.wikidot_block_pair_at_head_byte(byte).is_none();
+        (block_inside_line || unpaired_block).then_some(None)
+    })
+}
+
 fn stays_bare_after_list(follower: Follower, blank: bool) -> bool {
     use Follower::*;
     if blank {
         matches!(follower, PipeTable | Image | DefinitionList)
     } else {
-        matches!(follower, Div | LineBlock | Image)
+        matches!(follower, Div | LineBlock | Bibliography | Image)
     }
 }
 
@@ -201,13 +264,21 @@ fn follower(line: &str) -> Follower {
     use Follower::*;
     if let Some(tag) = line.strip_prefix("[[") {
         let end = tag.find([']', ' ', '\t']).unwrap_or(tag.len());
+        let ends_line = tag.split_once("]]").is_none_or(|(_, tail)| {
+            tail.lines()
+                .next()
+                .is_none_or(|tail| tail.trim().is_empty())
+        });
         return match tag[..end].to_ascii_lowercase().as_str() {
+            "div" | "div_" | "note" | "collapsible" if !ends_line => Text,
             "div" | "div_" | "note" | "collapsible" => Div,
             "code" => Code,
             "table" => Table,
             "html" | "iframe" => Html,
             "math" => Math,
             "tabview" | "tabs" => Tabview,
+            "bibliography" => Bibliography,
+            "toc" => Toc,
             "=" | "==" | "<" | ">" => Align,
             "image" => Image,
             "=image" | "<image" | ">image" | "f<image" | "f>image" => AlignedImage,
@@ -217,10 +288,11 @@ fn follower(line: &str) -> Follower {
     let pluses = line.bytes().take_while(|byte| *byte == b'+').count();
     if (1..=6).contains(&pluses) && line[pluses..].starts_with(' ')
         || line.starts_with("----")
-        || line.starts_with("~~~~")
         || line.starts_with('>')
     {
         LineBlock
+    } else if line.starts_with("~~~~") {
+        Clear
     } else if line.starts_with("||") {
         PipeTable
     } else if line.starts_with("* ") || line.starts_with("# ") {
@@ -277,6 +349,11 @@ mod tests {
                 false,
             ),
             ("[[/li]]\n[[li]]\n[[table]]\n[[/li]]\n[[/ul]]", true),
+            ("[[/li]]\n[[li]]y\n[[toc]]\n[[/li]]\n[[/ul]]", true),
+            (
+                "[[/li]]\n[[li]]\n[[bibliography]]\n: a : b\n[[/bibliography]]\n[[/li]]\n[[/ul]]\ntext",
+                false,
+            ),
             ("[[/li]]\n[[li]]\n[[=]]\nc\n[[/=]]\n[[/li]]\n[[/ul]]", true),
             ("[[/li]]\n[[li]]\n[[=image a]]\n[[/li]]\n[[/ul]]", true),
             (
@@ -315,6 +392,16 @@ mod tests {
                 false,
             ),
             ("[[/li]]\n[[/ul]]\n[[list]]", true),
+            ("[[/li]]\n[[/ul]]\n~~~~", true),
+            ("[[/li]]\n[[li]][[div]]d[[/div]][[/li]]\n[[/ul]]", false),
+            (
+                "[[/li]]\n[[li]][[div]]d[[/div]][[/li]]\n[[/ul]]\ntext",
+                true,
+            ),
+            ("[[/li]]\n[[/ul]] \n+ h", true),
+            ("[[/li]]\n[[/ul]] \n||a||", false),
+            ("[[/li]]\n[[/ul]] \n\n||a||", true),
+            ("[[/li]]\n[[/ul]] \n[[ul]]\n[[li]]y[[/li]]\n[[/ul]]", false),
         ] {
             assert_eq!(
                 wikidot_last_run_is_paragraph(remainder, 0),

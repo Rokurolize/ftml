@@ -433,11 +433,18 @@ pub(super) fn split_wikidot_upper_cell_blank_paragraph<'t>(
     Some(trailing)
 }
 
-pub(super) fn wikidot_list_closer_residual_is_blank(parser: &Parser<'_, '_>) -> bool {
+pub(super) fn wikidot_list_closer_residual_is_ignored(
+    parser: &Parser<'_, '_>,
+    quoted: bool,
+) -> bool {
     let inner = parser.full_text().inner();
     let rest = inner.get(parser.current().span.start..).unwrap_or("");
-    let line = rest.split('\n').next().unwrap_or("");
-    !line.is_empty() && line.chars().all(|c| c == ' ' || c == '\t')
+    let residual = if quoted {
+        rest.split('\n').next().unwrap_or("")
+    } else {
+        rest
+    };
+    !residual.is_empty() && residual.chars().all(|c| c == ' ' || c == '\t')
 }
 
 pub(super) fn wikidot_list_items_have_blank_line(items: &[ListItem<'_>]) -> bool {

@@ -45,6 +45,7 @@ use std::borrow::Cow;
 use self::blank_head::*;
 use self::crossed_tail::*;
 use self::last_run::wikidot_last_run_is_paragraph;
+pub(crate) use self::last_run::wikidot_run_before_list_is_paragraph;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;
 pub(crate) use self::row_tail::WikidotListRowTail;

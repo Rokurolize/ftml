@@ -48,6 +48,7 @@ use super::parser::{
 };
 use super::prelude::*;
 use super::rule::Rule;
+use super::rule::impls::wikidot_run_before_list_is_paragraph;
 use super::token::Token;
 use crate::tree::{
     AttributeMap, ColorElement, Container, ContainerType, ListItem, ListType,
@@ -1461,6 +1462,10 @@ where
                             || explicit_list_holds_block(&elements))
                             && explicit_list_begins_with_loose_item(&elements)
                             && stack.wikidot_current_run_is_plain_prose())
+                        || (!parser.full_text().inner()[..rule_start].ends_with('\n')
+                            && !stack.current_empty()
+                            && wikidot_run_before_list_is_paragraph(parser, rule_start)
+                                == Some(true))
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
@@ -1527,16 +1532,26 @@ where
                         &elements,
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
-                    } else if explicit_list_elements_start_with_block(&elements)
-                        || wikidot_unscored_explicit_list_bare_lead_at_boundary(
-                            full_text,
-                            rule_start,
-                            after_start,
-                        )
-                        || explicit_list_deflist_dissolves_lead(&elements)
-                    {
-                        stack.clear_wikidot_explicit_pre_suppression();
-                        stack.mark_current_unwrapped();
+                    } else {
+                        let lead_is_paragraph = if stack.current_empty() {
+                            None
+                        } else {
+                            wikidot_run_before_list_is_paragraph(parser, rule_start)
+                        };
+                        if lead_is_paragraph == Some(false)
+                            || explicit_list_elements_start_with_block(&elements)
+                            || wikidot_unscored_explicit_list_bare_lead_at_boundary(
+                                full_text,
+                                rule_start,
+                                after_start,
+                            )
+                            || explicit_list_deflist_dissolves_lead(&elements)
+                        {
+                            stack.clear_wikidot_explicit_pre_suppression();
+                            stack.mark_current_unwrapped();
+                        } else if lead_is_paragraph == Some(true) {
+                            stack.suppress_wikidot_explicit_pre_dissolve();
+                        }
                     }
                 }
                 if let Some(mut counts) = split_batch {
@@ -1752,6 +1767,17 @@ where
             }
             if list_has_same_line_residual || hoisted_list_same_line_residual {
                 stack.mark_next_unwrapped_after_block();
+            }
+            if parser.settings().layout.legacy()
+                && ends_with_explicit_list
+                && parser.current().token == Token::Whitespace
+                && parser
+                    .look_ahead(0)
+                    .is_some_and(|next| next.token == Token::LineBreak)
+            {
+                parser.step()?;
+                stack.mark_next_unwrapped_after_block();
+                stack.push_element(text!(""), true);
             }
             if post_list_blank_break {
                 stack.mark_paragraph_break_separated();

@@ -452,6 +452,7 @@ pub use self::later::BLOCK_LATER;
 pub use self::lines::BLOCK_LINES;
 pub(crate) use self::list::WikidotListRowTail;
 pub(crate) use self::list::parse_wikidot_implicit_list_block;
+pub(crate) use self::list::wikidot_run_before_list_is_paragraph;
 pub use self::list::{BLOCK_LI, BLOCK_OL, BLOCK_UL};
 pub use self::mark::BLOCK_MARK;
 pub use self::math::BLOCK_MATH;

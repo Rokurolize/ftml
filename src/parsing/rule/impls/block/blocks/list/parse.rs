@@ -426,11 +426,13 @@ fn collect_explicit_list_body<'r: 't, 't>(
     let body = body?;
     let fused_close = parser.wikidot_body_closed_with_fused_close(block_rule);
     let list_end = parser.current().span.start;
-    let closer_has_same_line_residual =
-        !matches!(
-            parser.current().token,
-            Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-        ) && !wikidot_list_closer_residual_is_blank(parser);
+    let closer_has_same_line_residual = !matches!(
+        parser.current().token,
+        Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
+    ) && !wikidot_list_closer_residual_is_ignored(
+        parser,
+        parser.in_native_blockquote_line() || parser.in_quote_body(),
+    );
     // A closer on a list-item line (`* [[/ul]]`, `# [[/ul]]`) leaves no
     // post-list break in live: with a bullet marker the break is dropped,
     // with a numbered marker an empty unclosed anchor list takes its

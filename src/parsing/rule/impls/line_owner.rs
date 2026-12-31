@@ -1102,17 +1102,14 @@ where
         BlockHead::Div(attributes) => {
             // Live keeps an empty shell only when the authored head carries a
             // non-empty attribute; a bare authored div head loses the line.
-            attributes
-                .get()
-                .values()
-                .any(|value| !value.is_empty())
-                .then(|| {
-                    Element::Container(Container::new(
-                        ContainerType::Div,
-                        Vec::new(),
-                        attributes,
-                    ))
-                })
+            let has_non_empty = attributes.get().values().any(|value| !value.is_empty());
+            has_non_empty.then(|| {
+                Element::Container(Container::new(
+                    ContainerType::Div,
+                    Vec::new(),
+                    attributes,
+                ))
+            })
         }
         BlockHead::Align(alignment) => Some(Element::Container(Container::new(
             ContainerType::Align(alignment),

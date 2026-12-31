@@ -53,7 +53,7 @@ mod variables;
 
 pub use self::align::*;
 pub use self::anchor::*;
-pub use self::attribute::AttributeMap;
+pub use self::attribute::{AttributeEntries, AttributeEntriesIter, AttributeMap};
 pub use self::bibliography::*;
 pub use self::button::*;
 pub use self::clear_float::*;

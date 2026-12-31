@@ -187,6 +187,7 @@ pub(crate) enum LostOwnerKind {
 }
 
 type QuoteScanKey = (&'static str, usize, bool, usize);
+type TripleRunCloseEvents = Rc<Vec<(usize, usize)>>;
 type BlockEndScanKey = (&'static str, usize, bool);
 type LostOwnerScanKey = (&'static str, LostOwnerKind, usize, usize, bool);
 
@@ -663,6 +664,8 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
     wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
     wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
+    triple_run_closes:
+        FastMemoMap<(std::mem::Discriminant<Token>, u8), TripleRunCloseEvents>,
     wikidot_table_region_end_memo: RefCell<FastMemoMap<WikidotTableRegionScanKey, usize>>,
     wikidot_div_stream_marks: BTreeMap<usize, wikidot_state::WikidotDivStreamMark>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
@@ -990,6 +993,7 @@ pub struct Parser<'r, 't> {
 
     current: &'r ExtractedToken<'t>,
     remaining: &'r [ExtractedToken<'t>],
+    tokens: &'r [ExtractedToken<'t>],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -1101,12 +1105,10 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
     legacy: bool,
 ) -> usize {
     let source = parser.full_text().inner();
-    // The scan is a deterministic walk over search positions, so the
-    // count from any position is a pure function of that position:
-    // memoize it per position and unwind the fresh tail of the walk.
-    // (This used to rescan to EOF for every anchor opener.)
     let mut path: Vec<(usize, usize)> = Vec::new();
     let mut pos = from_byte.min(source.len());
+    let close_open_finder = memchr::memmem::Finder::new(b"[[/");
+    let close_end_finder = memchr::memmem::Finder::new(b"]]");
     let base = loop {
         if let Some(&cached) = parser
             .shared
@@ -1119,7 +1121,7 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
         {
             break cached;
         }
-        let Some(rel) = source[pos..].find("[[/") else {
+        let Some(rel) = close_open_finder.find(&source.as_bytes()[pos..]) else {
             parser
                 .shared
                 .store
@@ -1138,7 +1140,7 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
             pos = start;
             continue;
         }
-        let Some(close_rel) = rest.find("]]") else {
+        let Some(close_rel) = close_end_finder.find(rest.as_bytes()) else {
             parser
                 .shared
                 .store
@@ -1247,6 +1249,58 @@ fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usiz
         table.push((search, depth));
     }
     table
+}
+
+fn triple_run_close_events(
+    tokens: &[ExtractedToken<'_>],
+    token: Token,
+    delimiter: u8,
+    bytes: &[u8],
+) -> Vec<(usize, usize)> {
+    let mut events = Vec::new();
+    if token == Token::Subscript {
+        for index in 0..bytes.len() {
+            if bytes[index] != delimiter
+                || index == 0
+                || !matches!(bytes[index - 1], b' ' | b'\t')
+            {
+                continue;
+            }
+            let mut run_end = index;
+            while bytes.get(run_end) == Some(&delimiter) {
+                run_end += 1;
+            }
+            if run_end - index >= 3 {
+                events.push((index, run_end));
+            }
+        }
+        return events;
+    }
+
+    for (index, closer) in tokens.iter().enumerate() {
+        if closer.token != token
+            || closer.span.end - closer.span.start != 2
+            || closer.span.start == 0
+            || !matches!(bytes[closer.span.start - 1], b' ' | b'\t')
+        {
+            continue;
+        }
+        let run_start = closer.span.start;
+        let mut run_end = run_start;
+        for following in &tokens[index..] {
+            if following.span.start != run_end
+                || following.slice.is_empty()
+                || !following.slice.bytes().all(|byte| byte == delimiter)
+            {
+                break;
+            }
+            run_end = following.span.end;
+        }
+        if run_end - run_start >= 3 {
+            events.push((index, run_end));
+        }
+    }
+    events
 }
 
 fn segment_has_tab_panel(elements: &[Element<'_>]) -> bool {
@@ -1359,6 +1413,7 @@ impl<'r, 't> Parser<'r, 't> {
             user_info: UserInfoResolverRef::new(user_info),
             current,
             remaining,
+            tokens: tokenization.tokens(),
             full_text,
             delayed_markers: tokenization.delayed_markers(),
             rule: RULE_PAGE,
@@ -5639,6 +5694,9 @@ impl<'r, 't> Parser<'r, 't> {
     fn inline_container_body_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let cache = self.shared.store.cursor.borrow();
+        if cache.inline_container_body_names.is_empty() {
+            return 0;
+        }
         let mut hasher = std::hash::DefaultHasher::new();
         cache.inline_container_body_names.hash(&mut hasher);
         hasher.finish()
@@ -5853,6 +5911,7 @@ impl<'r, 't> Parser<'r, 't> {
             || after.code_block_index != before.code_block_index
             || after.table_of_contents_index != before.table_of_contents_index
             || after.bibliography_index != before.bibliography_index
+            || after.bibliography_split_tail_next != before.bibliography_split_tail_next
         {
             return;
         }
@@ -6144,6 +6203,43 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_collapsible_outer_div_memo
             .insert((collapsible_head_byte, collapsible_close_byte), outcome);
         outcome
+    }
+
+    pub(crate) fn triple_run_close_after(
+        &self,
+        token: Token,
+        delimiter: u8,
+    ) -> Option<(usize, usize)> {
+        let scan_start = if token == Token::Subscript {
+            self.current().span.end
+        } else {
+            self.tokens.len() - self.remaining.len()
+        };
+        let key = (mem::discriminant(&token), delimiter);
+        let events = {
+            let mut memos = self.shared.store.memos.borrow_mut();
+            if let Some(events) = memos.triple_run_closes.get(&key) {
+                Rc::clone(events)
+            } else {
+                let events = Rc::new(triple_run_close_events(
+                    self.tokens,
+                    token,
+                    delimiter,
+                    self.full_text().inner().as_bytes(),
+                ));
+                memos.triple_run_closes.insert(key, Rc::clone(&events));
+                events
+            }
+        };
+        let event_index =
+            events.partition_point(|(event_position, _)| *event_position < scan_start);
+        let (event_position, run_end) = events.get(event_index).copied()?;
+        let run_start = if token == Token::Subscript {
+            event_position
+        } else {
+            self.tokens[event_position].span.start
+        };
+        Some((run_start, run_end))
     }
 
     pub(crate) fn wikidot_anchor_shielded_region_contains(&self, offset: usize) -> bool {
@@ -6811,6 +6907,11 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index: self.shared.code_blocks.borrow().len(),
             table_of_contents_index: self.shared.table_of_contents.borrow().entries.len(),
             bibliography_index: self.shared.bibliographies.borrow().next_index(),
+            bibliography_split_tail_next: self
+                .shared
+                .bibliographies
+                .borrow()
+                .last_split_tail_next(),
             has_footnote_block: self.boundary.has_footnote_block,
         }
     }
@@ -6823,6 +6924,7 @@ impl<'r, 't> Parser<'r, 't> {
             code_block_index,
             table_of_contents_index,
             bibliography_index,
+            bibliography_split_tail_next,
             has_footnote_block,
         }: ParserMutableState,
     ) {
@@ -6844,6 +6946,9 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.raw.truncate(table_of_contents_index);
         let mut bibliographies = self.shared.bibliographies.borrow_mut();
         bibliographies.truncate(bibliography_index);
+        if let Some(split_tail_next) = bibliography_split_tail_next {
+            bibliographies.set_last_split_tail_next(split_tail_next);
+        }
         self.boundary.has_footnote_block = has_footnote_block;
     }
 
@@ -6868,20 +6973,6 @@ impl<'r, 't> Parser<'r, 't> {
         table_of_contents.entries = snapshot.table_of_contents;
         table_of_contents.raw = snapshot.toc_label_elements;
         *self.shared.bibliographies.borrow_mut() = snapshot.bibliographies;
-    }
-
-    pub(crate) fn shared_registries_differ(
-        &self,
-        snapshot: &SharedRegistries<'t>,
-    ) -> bool {
-        *self.shared.footnotes.borrow() != snapshot.footnotes
-            || *self.shared.footnote_row_tails.borrow() != snapshot.footnote_row_tails
-            || *self.shared.html_blocks.borrow() != snapshot.html_blocks
-            || *self.shared.code_blocks.borrow() != snapshot.code_blocks
-            || self.shared.table_of_contents.borrow().entries
-                != snapshot.table_of_contents
-            || self.shared.table_of_contents.borrow().raw != snapshot.toc_label_elements
-            || *self.shared.bibliographies.borrow() != snapshot.bibliographies
     }
 
     pub fn check_page_syntax(&self) -> Result<(), ParseError> {
@@ -7803,13 +7894,14 @@ impl SharedRegistries<'_> {
     }
 }
 
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct ParserMutableState {
     footnote_index: usize,
     html_block_index: usize,
     code_block_index: usize,
     table_of_contents_index: usize,
     bibliography_index: usize,
+    bibliography_split_tail_next: Option<usize>,
     has_footnote_block: bool,
 }
 
@@ -8158,6 +8250,13 @@ fn parser_mutable_state_helpers_reset_and_remove_collections() {
     let mut bibliography = Bibliography::new();
     bibliography.add(cow!("alpha"), vec![text!("reference")]);
     assert_eq!(parser.push_bibliography(bibliography), 0);
+
+    let split_state = parser.get_mutable_state();
+    assert_eq!(parser.allocate_bibliography_split_citation(), 2);
+    assert_eq!(parser.allocate_bibliography_split_citation(), 3);
+    assert_ne!(parser.get_mutable_state(), split_state);
+    parser.reset_mutable_state(split_state);
+    assert_eq!(parser.allocate_bibliography_split_citation(), 2);
 
     let bibliographies = parser.remove_bibliographies();
     assert_eq!(bibliographies.next_index(), 1);

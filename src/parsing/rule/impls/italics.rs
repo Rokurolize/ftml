@@ -227,7 +227,7 @@ fn has_ambiguous_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
 
     let tokens = parser.remaining();
     let mut saw_intermediate_bold = false;
-    let mut open_blocks: Vec<String> = Vec::new();
+    let mut open_blocks = Vec::new();
     let mut result = false;
     for (index, token) in tokens.iter().enumerate().skip(1) {
         match token.token {
@@ -302,7 +302,7 @@ fn has_crossed_bold_pair(parser: &Parser<'_, '_>) -> bool {
     }
 
     let tokens = parser.remaining();
-    let mut open_blocks: Vec<String> = Vec::new();
+    let mut open_blocks = Vec::new();
     let mut result = false;
     for (index, token) in tokens.iter().enumerate().skip(1) {
         match token.token {

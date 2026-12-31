@@ -845,11 +845,11 @@ mod targeted_tests {
                 key_elements: vec![table()],
                 value_elements: vec![list()],
             }]),
-            Element::Partial(PartialElement::TableRow(row(vec![
+            Element::Partial(PartialElement::TableRow(Box::new(row(vec![
                 cell(vec![table()]),
                 cell(vec![list()]),
-            ]))),
-            Element::Partial(PartialElement::TableCell(cell(both()))),
+            ])))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell(both())))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
                 elements: both(),
@@ -861,8 +861,8 @@ mod targeted_tests {
                     AttributeMap::new(),
                 ))),
             })),
-            Element::Partial(PartialElement::WikidotFoster(both())),
-            Element::Partial(PartialElement::Tab(tab(both()))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(both()))),
+            Element::Partial(PartialElement::Tab(Box::new(tab(both())))),
         ];
         for element in &wrappers {
             assert!(element_contains_outer_table(element), "{element:?}");

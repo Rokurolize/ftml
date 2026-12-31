@@ -124,19 +124,19 @@ pub(super) fn consume_after_math_opener<'r, 't>(
             out.push(text!(residual_closer));
         }
         if closed_outer_span {
-            out.push(Element::Partial(PartialElement::InlineSpanClose(cow!(
+            out.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
                 "[[/span]]"
-            ))));
+            )))));
         }
         if closed_outer_size {
-            out.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
+            out.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
                 "[[/size]]"
-            ))));
+            )))));
         }
         if closed_outer_anchor {
-            out.push(Element::Partial(PartialElement::InlineAnchorClose(cow!(
+            out.push(Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
                 "[[/a]]"
-            ))));
+            )))));
         }
         success_elements(out)
     }

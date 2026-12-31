@@ -186,7 +186,7 @@ fn parse_text<'r, 't>(
         elements,
         attributes,
     };
-    let element = Element::Partial(PartialElement::RubyText(ruby_text));
+    let element = Element::Partial(PartialElement::RubyText(Box::new(ruby_text)));
 
     ok!(paragraph_safe; element, errors)
 }

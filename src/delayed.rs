@@ -1508,27 +1508,29 @@ mod targeted_delayed_tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(Cow::Borrowed("x"))),
             })),
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![cell.clone()],
-            })),
-            Element::Partial(PartialElement::TableCell(cell)),
-            Element::Partial(PartialElement::WikidotFoster(Vec::new())),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(Vec::new())),
+            }))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(Vec::new()))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(
+                Vec::new(),
+            ))),
             Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab"),
                 elements: Vec::new(),
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: Vec::new(),
-            })),
+            }))),
             Element::Partial(PartialElement::WikidotEquationNumber(
                 NonZeroUsize::new(1).unwrap(),
-                Vec::new(),
+                Box::new(Vec::new()),
             )),
         ]
     }
@@ -1734,10 +1736,10 @@ mod targeted_delayed_tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Delayed(DelayedElement::runtime_text("x"))),
             })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Delayed(DelayedElement::runtime_text("x"))],
-            })),
+            }))),
         ];
         assert!(elements_contain_delayed(&check_elements));
 
@@ -1857,10 +1859,10 @@ mod targeted_delayed_core_tests {
         let sublist = Element::Partial(PartialElement::ListItem(ListItem::SubList {
             element: Box::new(Element::Delayed(runtime())),
         }));
-        let ruby = Element::Partial(PartialElement::RubyText(RubyText {
+        let ruby = Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: vec![Element::Delayed(runtime())],
-        }));
+        })));
         for element in [frame, sublist, ruby] {
             assert!(
                 elements_contain_delayed(std::slice::from_ref(&element)),

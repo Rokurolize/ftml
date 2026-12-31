@@ -115,20 +115,20 @@ fn projcov_repair_child_elements_recurses_through_containers() {
                 AttributeMap::new(),
             ))),
         })),
-        Element::Partial(PartialElement::TableRow(row(cell(host())))),
-        Element::Partial(PartialElement::TableCell(cell(host()))),
-        Element::Partial(PartialElement::WikidotFoster(host())),
-        Element::Partial(PartialElement::WikidotCollapsibleTail(host())),
-        Element::Partial(PartialElement::Tab(Tab {
+        Element::Partial(PartialElement::TableRow(Box::new(row(cell(host()))))),
+        Element::Partial(PartialElement::TableCell(Box::new(cell(host())))),
+        Element::Partial(PartialElement::WikidotFoster(Box::new(host()))),
+        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(host()))),
+        Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: Cow::Borrowed("t"),
             elements: host(),
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
-        })),
-        Element::Partial(PartialElement::RubyText(RubyText {
+        }))),
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: host(),
-        })),
+        }))),
         Element::Partial(PartialElement::InlineColorClose),
         projcov_text("plain"),
     ];

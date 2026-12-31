@@ -1793,10 +1793,10 @@ impl FootnoteInlineScopeKind {
     fn close_element<'t>(self) -> Element<'t> {
         match self {
             FootnoteInlineScopeKind::Span => Element::Partial(
-                PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")),
+                PartialElement::InlineSpanClose(Box::new(Cow::Borrowed("[[/span]]"))),
             ),
             FootnoteInlineScopeKind::Size => Element::Partial(
-                PartialElement::InlineSizeClose(Cow::Borrowed("[[/size]]")),
+                PartialElement::InlineSizeClose(Box::new(Cow::Borrowed("[[/size]]"))),
             ),
         }
     }
@@ -1811,12 +1811,20 @@ enum FootnoteInlineScope<'t> {
 impl<'t> FootnoteInlineScope<'t> {
     fn into_open_element(self) -> Element<'t> {
         match self {
-            FootnoteInlineScope::Span(attributes) => Element::Partial(
-                PartialElement::InlineSpanOpen(attributes, Cow::Borrowed(""), false),
-            ),
-            FootnoteInlineScope::Size(value, head, empty_raw_units) => Element::Partial(
-                PartialElement::InlineSizeOpen(value, head, empty_raw_units),
-            ),
+            FootnoteInlineScope::Span(attributes) => {
+                Element::Partial(PartialElement::InlineSpanOpen(
+                    attributes,
+                    Box::new(Cow::Borrowed("")),
+                    false,
+                ))
+            }
+            FootnoteInlineScope::Size(value, head, empty_raw_units) => {
+                Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                    Box::new(value),
+                    Box::new(head),
+                    empty_raw_units.and_then(|u| u32::try_from(u).ok()),
+                ))))
+            }
         }
     }
 }
@@ -1834,18 +1842,16 @@ fn collect_unclosed_footnote_inline_scopes<'t>(
             {
                 unclosed.push((footnote_idx, FootnoteInlineScope::Span(attrs.clone())));
             }
-            Element::Partial(PartialElement::InlineSizeOpen(
-                value,
-                head,
-                empty_raw_units,
-            )) if kind == FootnoteInlineScopeKind::Size => {
+            Element::Partial(PartialElement::InlineSizeOpen(data))
+                if kind == FootnoteInlineScopeKind::Size =>
+            {
+                let (value, head, empty_raw_units) = data.as_ref();
+                let value = value.as_ref().clone();
+                let head = head.as_ref().clone();
+                let empty_raw_units = empty_raw_units.map(|u| u as usize);
                 unclosed.push((
                     footnote_idx,
-                    FootnoteInlineScope::Size(
-                        value.clone(),
-                        head.clone(),
-                        *empty_raw_units,
-                    ),
+                    FootnoteInlineScope::Size(value, head, empty_raw_units),
                 ));
             }
             partial if kind.is_close(partial) => {
@@ -2528,9 +2534,11 @@ mod targeted_footnote_helpers_tests {
         assert!(!element_contains_footnoteblock(&Element::LineBreak));
 
         let mut footnotes = vec![vec![Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("[[size]]"),
-            cow!("120%"),
-            None,
+            Box::new((
+                Box::new(cow!("[[size]]")),
+                Box::new(cow!("120%")),
+                None,
+            )),
         ))]];
         let mut elements = vec![Element::Text(cow!("no footer"))];
         resolve_wikidot_footnote_trailing_inline_scopes(

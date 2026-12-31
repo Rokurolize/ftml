@@ -983,7 +983,12 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
                 .div()
                 .attr(attr!("class" => "collapsible-block-unfolded-link"))
                 .inner(|ctx| {
-                    render_wikidot_frame_link(ctx, hide_text.as_deref(), false, &[])
+                    render_wikidot_frame_link(
+                        ctx,
+                        hide_text.as_deref().map(std::borrow::Cow::as_ref),
+                        false,
+                        &[],
+                    )
                 });
             for _ in 0..2 {
                 ctx.push_raw_str("</div>");
@@ -1063,13 +1068,13 @@ mod targeted_element_tests {
                     title: None,
                     hide: false,
                 },
-                Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+                Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
                     Element::Text(cow!("tail")),
-                ])),
+                ]))),
                 Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd),
-                Element::Partial(PartialElement::WikidotFoster(vec![Element::Text(
-                    cow!("foster"),
-                )])),
+                Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
+                    Element::Text(cow!("foster")),
+                ]))),
                 Element::LiteralText(cow!("literal")),
             ],
             ..SyntaxTree::default()

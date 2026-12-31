@@ -673,24 +673,24 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
                 wikidot_marker_head_spawn: false,
             }),
         })),
-        Element::Partial(PartialElement::TableRow(row(cell(vec![projcov_para(
+        Element::Partial(PartialElement::TableRow(Box::new(row(cell(vec![projcov_para(
             donated,
-        )])))),
-        Element::Partial(PartialElement::TableCell(cell(vec![projcov_para(donated)]))),
-        Element::Partial(PartialElement::WikidotFoster(vec![projcov_para(donated)])),
-        Element::Partial(PartialElement::WikidotCollapsibleTail(vec![projcov_para(
+        )]))))),
+        Element::Partial(PartialElement::TableCell(Box::new(cell(vec![projcov_para(donated)])))),
+        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_para(donated)]))),
+        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![projcov_para(
             donated,
-        )])),
-        Element::Partial(PartialElement::Tab(Tab {
+        )]))),
+        Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: Cow::Borrowed("t"),
             elements: vec![projcov_para(donated)],
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
-        })),
-        Element::Partial(PartialElement::RubyText(RubyText {
+        }))),
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: vec![projcov_para(donated)],
-        })),
+        }))),
     ];
     for (index, element) in wrap_cases.into_iter().enumerate() {
         let mut elements = vec![element];
@@ -755,9 +755,9 @@ fn projcov_foster_donation_rejects_without_table_tail() {
     ];
     assert_eq!(foster_donation(&mut elements, 1), None);
     let mut foster_first = vec![
-        Element::Partial(PartialElement::WikidotFoster(vec![projcov_text(
+        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_text(
             "still no closer",
-        )])),
+        )]))),
         Element::Table(table(vec![row(cell(vec![projcov_para("b")]))])),
     ];
     assert_eq!(foster_donation(&mut foster_first, 1), None);

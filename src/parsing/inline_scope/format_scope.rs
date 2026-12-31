@@ -609,7 +609,7 @@ pub(super) fn format_explicit_list_segments<'t>(
             strip_format_label_list_close_tail_markers(attributes);
             let mut replacement = Vec::with_capacity(elements.len() + 2);
             replacement.push(Element::Partial(PartialElement::InlineColorOpen(
-                color_clone,
+                Box::new(color_clone),
                 bg_clone,
             )));
             replacement.extend(std::mem::take(elements));
@@ -1514,7 +1514,9 @@ mod targeted_format_scope_branch_tests {
                         None,
                     )),
                     list(vec![item(vec![text!("item")])], true),
-                    Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+                        "[[/a]]"
+                    )))),
                 ],
                 attributes,
             ));

@@ -4473,7 +4473,7 @@ fn apply_marker_roles<'t>(
             }
             Some(PairRole::ColorOpen(color, background)) => {
                 output.push(Element::Partial(PartialElement::InlineColorOpen(
-                    color.clone(),
+                    Box::new(color.clone()),
                     *background,
                 )));
             }
@@ -4505,7 +4505,7 @@ fn push_edge_replacement<'t>(
         }
         Some(PairRole::ColorOpen(color, background)) => {
             output.push(Element::Partial(PartialElement::InlineColorOpen(
-                color.clone(),
+                Box::new(color.clone()),
                 *background,
             )));
         }
@@ -4531,7 +4531,7 @@ fn push_edge_replacement<'t>(
                 if let FormatShell::Color { color, background } = shell {
                     if open_edge {
                         output.push(Element::Partial(PartialElement::InlineColorOpen(
-                            color.clone(),
+                            Box::new(color.clone()),
                             *background,
                         )));
                     } else {
@@ -6331,7 +6331,7 @@ fn dash_flatten_edge<'t>(shell: &FormatShell<'t>, open: bool) -> Element<'t> {
         FormatShell::Color { color, background } => {
             if open {
                 Element::Partial(PartialElement::InlineColorOpen(
-                    color.clone(),
+                    Box::new(color.clone()),
                     *background,
                 ))
             } else {
@@ -7319,7 +7319,9 @@ mod tests {
     }
 
     fn span_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")))
+        Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
+            "[[/span]]",
+        ))))
     }
 
     fn strike(children: Vec<Element<'static>>) -> Element<'static> {
@@ -7547,23 +7549,29 @@ mod tests {
         let balanced = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]"))),
-            Element::Partial(PartialElement::InlineSizeOpen(
-                Cow::Borrowed("[[size]]"),
-                Cow::Borrowed("120%"),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
+                "[[/span]]",
+            )))),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                Box::new(Cow::Borrowed("[[size]]")),
+                Box::new(Cow::Borrowed("120%")),
                 None,
-            )),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed("[[/size]]"))),
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
+                "[[/size]]",
+            )))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed("[[/a]]"))),
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
+                "[[/a]]",
+            )))),
             Element::Partial(PartialElement::WikidotEmptyInlineOwner),
         ];
         assert!(segment_partials_balanced(&balanced));
         assert!(!segment_partials_balanced(&[Element::Partial(
-            PartialElement::WikidotFoster(Vec::new()),
+            PartialElement::WikidotFoster(Box::new(Vec::new())),
         )]));
         assert!(!segment_partials_balanced(&[list_element(
             Vec::new(),
@@ -7747,17 +7755,17 @@ mod tests {
                 InlineFormatKind::Strikethrough,
             )),
             19 => Element::Partial(PartialElement::InlineColorOpen(
-                Cow::Borrowed("red"),
+                Box::new(Cow::Borrowed("red")),
                 false,
             )),
             20 => Element::Partial(PartialElement::InlineColorClose),
             21 => Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
-            22 => Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
-                "[[/span]]",
+            22 => Element::Partial(PartialElement::InlineSpanClose(Box::new(
+                Cow::Borrowed("[[/span]]"),
             ))),
             23 => Element::Partial(PartialElement::WikidotEmptyInlineOwner),
             24 => container_element(ContainerType::Bold, vec![text("b")]),
@@ -8635,7 +8643,7 @@ mod coverage_batch5_inline_format_tests {
             ContainerType::Bold,
             vec![Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             ))],
             AttributeMap::new(),

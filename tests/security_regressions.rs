@@ -658,21 +658,21 @@ fn malformed_partial_elements_render_fallback_html() {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(Cow::Borrowed("sublist"))),
             })),
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
-            Element::Partial(PartialElement::TableCell(table_cell("cell"))),
-            Element::Partial(PartialElement::Tab(Tab {
+            }))),
+            Element::Partial(PartialElement::TableCell(Box::new(table_cell("cell")))),
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby"))],
-            })),
+            }))),
         ],
         ..SyntaxTree::default()
     };
@@ -712,30 +712,30 @@ fn malformed_partial_elements_render_fallback_text() {
             "sublist",
         ),
         (
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
+            }))),
             "row-cell",
         ),
         (
-            Element::Partial(PartialElement::TableCell(table_cell("cell"))),
+            Element::Partial(PartialElement::TableCell(Box::new(table_cell("cell")))),
             "cell",
         ),
         (
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             "tab-label\ntab-body",
         ),
         (
-            Element::Partial(PartialElement::RubyText(RubyText {
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby"))],
-            })),
+            }))),
             "(ruby)",
         ),
     ];
@@ -758,19 +758,19 @@ fn malformed_partial_elements_render_fallback_text() {
             "prefix\npartial",
         ),
         (
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
+            }))),
             "prefix\nrow-cell",
         ),
         (
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             "prefix\ntab-label\ntab-body",
         ),
     ] {

@@ -715,18 +715,19 @@ fn parse_fn<'r, 't>(
                 else {
                     continue;
                 };
-                if *head >= body_start {
+                let head_usize = usize::try_from(*head).unwrap_or(usize::MAX);
+                if head_usize >= body_start {
                     continue;
                 }
                 let Some(hide_text) =
-                    wikidot_crossed_collapsible_bottom(source, parser, *head)
+                    wikidot_crossed_collapsible_bottom(source, parser, head_usize)
                 else {
                     continue;
                 };
                 *element = Element::Partial(PartialElement::WikidotBlockClose(
                     WikidotBlockCloseKind::CollapsibleCrossedBottom {
                         head: *head,
-                        hide_text,
+                        hide_text: hide_text.map(Box::new),
                     },
                 ));
             }
@@ -782,8 +783,8 @@ fn parse_fn<'r, 't>(
         return ok!(block, errors);
     }
     let close = WikidotBlockCloseKind::BibliographyCrossed {
-        head: opener_start,
-        frames,
+        head: crate::tree::byte_index_u32(opener_start),
+        frames: crate::tree::byte_index_u32(frames),
     };
     ok!(
         vec![

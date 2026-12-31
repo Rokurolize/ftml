@@ -185,7 +185,7 @@ pub fn parse_alignment_block<'r, 't>(
         // consumed above.
         consume_wikidot_flat_head_break(parser, false)?;
         let shell = WikidotBlockShell::Align {
-            head: opener_start,
+            head: crate::tree::byte_index_u32(opener_start),
             alignment,
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };

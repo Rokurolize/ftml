@@ -1768,7 +1768,7 @@ where
     }
     let source = parser.full_text().inner();
     elements.push(Element::Partial(PartialElement::InlineSpanClose(
-        source[close_start..close_end].into(),
+        Box::new(source[close_start..close_end].into()),
     )));
     parser.update(&close);
     Ok(true)
@@ -1984,7 +1984,7 @@ where
     }
     let source = parser.full_text().inner();
     elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-        source[close_start..close_end].into(),
+        Box::new(source[close_start..close_end].into()),
     )));
     close.leave_wikidot_anchor_body();
     parser.update(&close);

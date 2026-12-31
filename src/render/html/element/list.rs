@@ -76,7 +76,7 @@ fn render_scope_math_pair(
     if number_will_render {
         children.push(Element::Partial(PartialElement::WikidotEquationNumber(
             assigned,
-            wikidot_block_open_elements.to_vec(),
+            Box::new(wikidot_block_open_elements.to_vec()),
         )));
     }
     let merged =

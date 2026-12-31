@@ -586,13 +586,13 @@ fn wikidot_shadow_head_elements<'t>(head: &str) -> Vec<Element<'t>> {
 fn wikidot_shadow_size_open_elements<'t>(head_source: Cow<'t, str>) -> Elements<'t> {
     let mut elements = wikidot_shadow_head_elements(&head_source);
     for _ in 0..2 {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-            Cow::Borrowed(""),
-            Cow::Borrowed(""),
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(Cow::Borrowed("")),
+            Box::new(Cow::Borrowed("")),
             None,
-        )));
+        )))));
         elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     Elements::Multiple(elements)
@@ -743,11 +743,11 @@ fn parse_fn<'r, 't>(
                     .get(body_start..closer_start)
                     .and_then(wikidot_size_empty_raw_units)
             });
-        let size_open = Element::Partial(PartialElement::InlineSizeOpen(
-            Cow::Owned(size),
-            head_source,
-            empty_raw_units,
-        ));
+        let size_open = Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(Cow::Owned(size)),
+            Box::new(head_source),
+            empty_raw_units.and_then(|u| u32::try_from(u).ok()),
+        ))));
         let leading_break_separator = parser.current().token == Token::Whitespace
             && parser
                 .look_ahead(0)

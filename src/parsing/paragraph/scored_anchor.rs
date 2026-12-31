@@ -77,7 +77,7 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                 p_elems.insert(
                     insert_at,
                     Element::Partial(PartialElement::InlineAnchorClose(
-                        std::borrow::Cow::Borrowed("[[/a]]"),
+                        Box::new(std::borrow::Cow::Borrowed("[[/a]]")),
                     )),
                 );
                 if hoisted_space {
@@ -114,7 +114,7 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                     p_elems.insert(
                         open_pos,
                         Element::Partial(PartialElement::InlineAnchorClose(
-                            std::borrow::Cow::Borrowed("[[/a]]"),
+                            Box::new(std::borrow::Cow::Borrowed("[[/a]]")),
                         )),
                     );
                     open_pos += 1;
@@ -2513,7 +2513,7 @@ mod tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     #[test]
@@ -2593,7 +2593,7 @@ mod tests {
         }
         Element::Partial(PartialElement::InlineSpanOpen(
             attrs,
-            cow!("[[span_]]"),
+            Box::new(cow!("[[span_]]")),
             false,
         ))
     }
@@ -3767,7 +3767,7 @@ mod coverage_batch5_scored_anchor_tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
     }
 
     fn scored_open() -> Element<'static> {
@@ -3837,7 +3837,7 @@ mod coverage_batch5_scored_anchor_tests {
                 elements: vec![
                     Element::Partial(PartialElement::InlineAnchorOpen(attrs, None)),
                     text!("a"),
-                    Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+                    Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
                 ],
                 attributes: AttributeMap::new(),
             }],

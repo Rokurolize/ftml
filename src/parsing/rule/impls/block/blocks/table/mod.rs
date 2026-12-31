@@ -481,7 +481,7 @@ fn extract_table_rows<'r, 't>(
                     .as_deref_mut()
                     .expect("checked in guard")
                     .push(Element::Table(mangled));
-                split_ejected_rows.push(row);
+                split_ejected_rows.push(*row);
                 post_row_foster_start = foster.len();
             }
 
@@ -878,7 +878,7 @@ fn extract_table_rows<'r, 't>(
         placement.breaks = breaks;
     }
 
-    Ok((rows, residuals, foster))
+    Ok((rows.into_iter().map(|r| *r).collect(), residuals, foster))
 }
 
 enum TableRegionScanStep {
@@ -1435,7 +1435,7 @@ where
                         row,
                     ))) = success.item
                 {
-                    rows.push(row);
+                    rows.push(*row);
                     errors.extend(success.errors);
                     scan.update(&candidate);
                     continue;
@@ -2353,7 +2353,7 @@ fn parse_table_inner<'r, 't>(
                     fostered.push(Element::Text(residual));
                 }
             }
-            elements.push(Element::Partial(PartialElement::WikidotFoster(fostered)));
+            elements.push(Element::Partial(PartialElement::WikidotFoster(Box::new(fostered))));
         }
         elements.extend(table_elements);
         if fused_close {
@@ -2708,7 +2708,7 @@ where
     {
         foster.pop();
     }
-    Some((rows, foster, errors))
+    Some((rows.into_iter().map(|r| *r).collect(), foster, errors))
 }
 
 fn table_body_opens_with_footnote(elements: &[Element<'_>]) -> bool {
@@ -2775,7 +2775,7 @@ where
                 };
                 match success.item {
                     Elements::Single(Element::Partial(PartialElement::TableRow(row))) => {
-                        rows.push(row);
+                        rows.push(*row);
                         errors.extend(success.errors);
                         last_row_end = Some(row_probe.current().span_start());
                         scan.update(&row_probe);
@@ -3002,7 +3002,7 @@ fn parse_row<'r, 't>(
         record_active_span(parser, TableSpanKind::Row, (opener_start, source_end));
     }
     let row = TableRow { cells, attributes };
-    let element = Element::Partial(PartialElement::TableRow(row));
+    let element = Element::Partial(PartialElement::TableRow(Box::new(row)));
     if residuals.is_empty() && foster.is_empty() {
         ok!(false; element, errors)
     } else {
@@ -3050,7 +3050,7 @@ fn clip_wikidot_table_anchor_cell<'t>(
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     *pending += anchors + nested_anchors;
@@ -3075,7 +3075,7 @@ fn close_nested_anchor_scopes<'t>(elements: &mut Vec<Element<'t>>) -> usize {
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     closed + anchors
@@ -3490,7 +3490,7 @@ where
         attributes,
     };
     Some(ParseSuccess::new(
-        Elements::Single(Element::Partial(PartialElement::TableCell(cell))),
+        Elements::Single(Element::Partial(PartialElement::TableCell(Box::new(cell)))),
         Vec::new(),
         false,
     ))
@@ -3677,7 +3677,7 @@ fn parse_cell<'r, 't>(
         elements,
         attributes,
     };
-    let element = Element::Partial(PartialElement::TableCell(cell));
+    let element = Element::Partial(PartialElement::TableCell(Box::new(cell)));
 
     if foster.is_empty() {
         ok!(false; element, errors)
@@ -3945,7 +3945,7 @@ fn foster_flat_table_residuals<'t>(residuals: Vec<Cow<'t, str>>) -> Element<'t> 
             fostered.push(Element::Text(residual));
         }
     }
-    Element::Partial(PartialElement::WikidotFoster(fostered))
+    Element::Partial(PartialElement::WikidotFoster(Box::new(fostered)))
 }
 
 fn should_expand_nested_failed_table_close(
@@ -4570,10 +4570,10 @@ mod coverage_tests {
     fn direct_extraction_and_recovery_guard_paths() {
         with_parser_mut("x", |parser| {
             let elements = vec![
-                Element::Partial(PartialElement::TableRow(TableRow {
+                Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                     attributes: AttributeMap::new(),
                     cells: Vec::new(),
-                })),
+                }))),
                 Element::Text(Cow::Borrowed("\u{5b}\u{5b}/cell]]")),
                 Element::Text(Cow::Borrowed("\u{5b}\u{5b}/hcell]]")),
                 Element::Text(Cow::Borrowed(

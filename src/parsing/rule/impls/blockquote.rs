@@ -7029,7 +7029,7 @@ mod helper_coverage_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))))
     }
 
     #[test]
@@ -7294,7 +7294,7 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
     }
 
     fn wiki(source: &str) -> String {
@@ -7503,12 +7503,12 @@ mod targeted_blockquote_batch4_tests {
         let mut escaped_rows = Vec::new();
         let span_open = Element::Partial(PartialElement::InlineSpanOpen(
             scored_span_attrs(),
-            cow!("\u{5b}\u{5b}span_]]"),
+            Box::new(cow!("\u{5b}\u{5b}span_]]")),
             false,
         ));
-        let span_close = Element::Partial(PartialElement::InlineSpanClose(cow!(
+        let span_close = Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
             "\u{5b}\u{5b}/span]]"
-        )));
+        ))));
         let mut depths = vec![
             (0, (), quote_row(vec![table_element(TableType::Simple)])),
             (0, (), quote_row(vec![span_open, span_close])),
@@ -8215,7 +8215,7 @@ mod targeted_blockquote_batch5_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("\u{5b}\u{5b}/a]]"))))
     }
 
     #[test]

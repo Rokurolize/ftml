@@ -506,7 +506,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         reference_elements.push(Element::Footnote(reference));
         if yielded_span {
             reference_elements.push(Element::Partial(PartialElement::InlineSpanClose(
-                cow!("[[/span]]"),
+                Box::new(cow!("[[/span]]")),
             )));
         }
     }
@@ -3488,32 +3488,32 @@ mod targeted_footnote_batch4_tests {
         let span_open = || {
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}span]]")),
                 false,
             ))
         };
         let elements = vec![
             span_open(),
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/span]]",
-            ))),
-            Element::Partial(PartialElement::InlineSizeOpen(
-                Cow::Borrowed("\u{5b}\u{5b}size 1]]"),
-                Cow::Borrowed("1"),
+            )))),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}size 1]]")),
+                Box::new(Cow::Borrowed("1")),
                 None,
-            )),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/size]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineColorOpen(
-                Cow::Borrowed("\u{5b}\u{5b}color red]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}color red]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineColorClose),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/a]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::InlineFormatOpen(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
@@ -3535,21 +3535,21 @@ mod targeted_footnote_batch4_tests {
                 omit_close: false,
                 outer_close_eof: false,
             })),
-            Element::Partial(PartialElement::WikidotFoster(vec![span_open()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![span_open()])),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![span_open()]))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![span_open()]))),
         ];
         assert!(wikidot_scope_open_at(&elements));
         let elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/span]]",
-            ))),
-            Element::Partial(PartialElement::InlineSizeClose(Cow::Borrowed(
+            )))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/size]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineColorClose),
-            Element::Partial(PartialElement::InlineAnchorClose(Cow::Borrowed(
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(Cow::Borrowed(
                 "\u{5b}\u{5b}/a]]",
-            ))),
+            )))),
             Element::Partial(PartialElement::InlineFormatClose(InlineFormatKind::Bold)),
             Element::Partial(PartialElement::WikidotBlockClose(
                 WikidotBlockCloseKind::Note { head: 0 },
@@ -3675,7 +3675,7 @@ mod targeted_footnote_batch4_extra_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed("\u{5b}\u{5b}span]]"),
+                Box::new(Cow::Borrowed("\u{5b}\u{5b}span]]")),
                 false,
             )),
             Element::Text(Cow::Borrowed("||")),

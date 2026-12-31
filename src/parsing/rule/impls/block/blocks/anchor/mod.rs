@@ -682,7 +682,7 @@ fn parse_fn<'r, 't>(
             wikidot_deferred_outer_anchor_duplicate_prefix(source, opener_start)
         {
             let close_outer =
-                Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+                Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
             let reopen_outer =
                 Element::Partial(PartialElement::InlineAnchorOpen(outer_attrs, None));
             return ok!(Elements::Multiple(vec![close_outer, reopen_outer, anchor]));

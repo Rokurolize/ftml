@@ -1195,7 +1195,7 @@ pub(super) fn push_wikidot_trailing_gap_lines<'t>(
             skipped_inline_close = true;
             if let Some(ejected) = post_table_ejected.as_deref_mut() {
                 ejected.push(Element::Partial(PartialElement::InlineSpanClose(
-                    Cow::Owned(line_trimmed.to_owned()),
+                    Box::new(Cow::Owned(line_trimmed.to_owned())),
                 )));
             }
             continue;
@@ -1204,7 +1204,7 @@ pub(super) fn push_wikidot_trailing_gap_lines<'t>(
             skipped_inline_close = true;
             if let Some(ejected) = post_table_ejected.as_deref_mut() {
                 ejected.push(Element::Partial(PartialElement::InlineAnchorClose(
-                    Cow::Owned(line_trimmed.to_owned()),
+                    Box::new(Cow::Owned(line_trimmed.to_owned())),
                 )));
             }
             continue;

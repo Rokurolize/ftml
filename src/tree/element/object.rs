@@ -1261,18 +1261,20 @@ mod targeted_tests {
             walk(footnote);
         }
         let partials = [
-            PartialElement::WikidotFoster(vec![Element::Text(cow!("foster"))]),
-            PartialElement::WikidotCollapsibleTail(vec![Element::Text(cow!("tail"))]),
-            PartialElement::Tab(Tab {
+            PartialElement::WikidotFoster(Box::new(vec![Element::Text(cow!("foster"))])),
+            PartialElement::WikidotCollapsibleTail(Box::new(vec![Element::Text(cow!(
+                "tail"
+            ))])),
+            PartialElement::Tab(Box::new(Tab {
                 label: cow!("tab"),
                 elements: vec![Element::Text(cow!("content"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            }),
-            PartialElement::RubyText(RubyText {
+            })),
+            PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(cow!("ruby"))],
-            }),
+            })),
         ];
         for partial in partials {
             let mut element = Element::Partial(partial);
@@ -1364,8 +1366,8 @@ mod targeted_tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(cow!("partial-sub"))),
             })),
-            Element::Partial(PartialElement::TableRow(row)),
-            Element::Partial(PartialElement::TableCell(cell)),
+            Element::Partial(PartialElement::TableRow(Box::new(row))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell))),
         ];
         let mut elements = vec![table, frame, sublist, definition_list];
         elements.extend(partials);
@@ -1381,7 +1383,7 @@ mod targeted_tests {
         }
         let equation = Element::Partial(PartialElement::WikidotEquationNumber(
             std::num::NonZeroUsize::new(1).unwrap(),
-            vec![Element::Text(cow!("equation"))],
+            Box::new(vec![Element::Text(cow!("equation"))]),
         ));
         let mut visited = 0usize;
         let mut equation = equation;

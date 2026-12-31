@@ -12,7 +12,9 @@ pub(super) fn splice_wikidot_foster<'t>(elements: &mut Vec<Element<'t>>) {
     let mut spliced = Vec::with_capacity(elements.len());
     for element in elements.drain(..) {
         match element {
-            Element::Partial(PartialElement::WikidotFoster(tail)) => spliced.extend(tail),
+            Element::Partial(PartialElement::WikidotFoster(tail)) => {
+                spliced.extend(*tail)
+            }
             element => spliced.push(element),
         }
     }

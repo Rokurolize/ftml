@@ -2083,19 +2083,19 @@ mod tests {
         let tree = SyntaxTree {
             elements: vec![
                 include_with(vec![text!("included")]),
-                Element::Partial(PartialElement::Tab(Tab {
+                Element::Partial(PartialElement::Tab(Box::new(Tab {
                     label: cow!("Partial"),
                     elements: vec![text!("content")],
                     wikidot_label_spans: Vec::new(),
                     wikidot_row_cut: None,
-                })),
+                }))),
                 Element::Partial(PartialElement::ListItem(ListItem::SubList {
                     element: Box::new(text!("sub")),
                 })),
-                Element::Partial(PartialElement::RubyText(RubyText {
+                Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                     attributes: AttributeMap::new(),
                     elements: vec![text!("ruby")],
-                })),
+                }))),
                 Element::Footnote(1.into()),
                 Element::Footnote(1.into()),
                 Element::Footnote(3.into()),
@@ -2227,12 +2227,12 @@ mod tests {
                     element: Box::new(row_tail_view()),
                 }],
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
                 elements: vec![row_tail_view()],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
                 elements: vec![row_tail_view()],
@@ -2240,16 +2240,22 @@ mod tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(row_tail_view()),
             })),
-            Element::Partial(PartialElement::TableRow(row_with(vec![row_tail_view()]))),
-            Element::Partial(PartialElement::TableCell(cell_with(vec![row_tail_view()]))),
-            Element::Partial(PartialElement::WikidotFoster(vec![row_tail_view()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+            Element::Partial(PartialElement::TableRow(Box::new(row_with(vec![
                 row_tail_view(),
-            ])),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            ])))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell_with(vec![
+                row_tail_view(),
+            ])))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
+                row_tail_view(),
+            ]))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+                row_tail_view(),
+            ]))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![row_tail_view()],
-            })),
+            }))),
         ];
         for element in &row_variants {
             assert!(element_contains_row_tail_view(element));
@@ -2274,12 +2280,12 @@ mod tests {
                     element: Box::new(stray_close_view()),
                 }],
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
                 elements: vec![stray_close_view()],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
                 elements: vec![stray_close_view()],
@@ -2287,20 +2293,22 @@ mod tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(stray_close_view()),
             })),
-            Element::Partial(PartialElement::TableRow(row_with(
-                vec![stray_close_view()],
-            ))),
-            Element::Partial(PartialElement::TableCell(cell_with(vec![
+            Element::Partial(PartialElement::TableRow(Box::new(row_with(vec![
+                stray_close_view(),
+            ])))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell_with(vec![
+                stray_close_view(),
+            ])))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
                 stray_close_view(),
             ]))),
-            Element::Partial(PartialElement::WikidotFoster(vec![stray_close_view()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
                 stray_close_view(),
-            ])),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            ]))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![stray_close_view()],
-            })),
+            }))),
         ];
         for element in &stray_variants {
             assert!(elements_contain_stray_tab_close(std::slice::from_ref(

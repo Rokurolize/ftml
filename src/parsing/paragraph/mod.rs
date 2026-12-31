@@ -1138,7 +1138,7 @@ where
                 )) = &elements
                 && wikidot_note_head_eaten_by_scored_anchor(
                     parser.full_text().inner(),
-                    *head,
+                    usize::try_from(*head).unwrap_or(usize::MAX),
                 )
             {
                 let after_start = parser.current().span_start();

@@ -203,17 +203,17 @@ fn clip_wikidot_inline_scopes_at_cell_boundary<'t>(
     });
     for _ in 0..spans {
         elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..sizes {
         elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     pending.spans += spans;
@@ -261,17 +261,17 @@ fn close_wikidot_inline_scopes<'t>(
     }
     for _ in 0..spans {
         elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..sizes {
         elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     (spans, sizes, anchors)
@@ -492,17 +492,17 @@ fn close_nested_inline_scopes<'t>(
     }
     for _ in 0..spans {
         elements.push(Element::Partial(PartialElement::InlineSpanClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..sizes {
         elements.push(Element::Partial(PartialElement::InlineSizeClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     for _ in 0..anchors {
         elements.push(Element::Partial(PartialElement::InlineAnchorClose(
-            Cow::Borrowed(""),
+            Box::new(Cow::Borrowed("")),
         )));
     }
     (
@@ -4406,7 +4406,7 @@ fn try_consume_inner_with<'r, 't>(
                                             )
                                         {
                                             interior.push(Element::Partial(
-                                                PartialElement::WikidotFoster(suffix),
+                                                PartialElement::WikidotFoster(Box::new(suffix)),
                                             ));
                                         } else {
                                             if !suffix_empty {
@@ -4440,7 +4440,7 @@ fn try_consume_inner_with<'r, 't>(
                                             {
                                                 interior.push(Element::Partial(
                                                     PartialElement::WikidotFoster(
-                                                        Vec::new(),
+                                                        Box::new(Vec::new()),
                                                     ),
                                                 ));
                                             }
@@ -5457,7 +5457,7 @@ mod coverage_tests {
     fn inline_scope_helpers_cover_anchor_and_size_branches() {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
-            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
         ];
         assert_eq!(close_wikidot_inline_scopes(&mut elements), (0, 0, 1));
@@ -5468,7 +5468,7 @@ mod coverage_tests {
         ));
 
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
             text!("kept"),
         ];
         let mut spans = 0usize;
@@ -5485,7 +5485,11 @@ mod coverage_tests {
         assert_eq!(anchors, 0);
 
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSizeOpen(cow!("1em"), cow!(""), None)),
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(cow!("1em")),
+            Box::new(cow!("")),
+            None,
+        )))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
         ];
         assert_eq!(close_nested_inline_scopes(&mut elements), (0, 1, 1));

@@ -2712,7 +2712,7 @@ fn parse_fn<'r, 't>(
                 let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
                 arguments.insert_explicit_empty_marker(&mut attributes);
                 let shell = WikidotBlockShell::Div {
-                    head: opener_start,
+                    head: crate::tree::byte_index_u32(opener_start),
                     attributes,
                     scored: flag_score,
                     outer_close_eof: false,
@@ -2965,7 +2965,7 @@ fn parse_fn<'r, 't>(
             );
         }
         let shell = WikidotBlockShell::Div {
-            head: opener_start,
+            head: crate::tree::byte_index_u32(opener_start),
             attributes,
             scored: flag_score,
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
@@ -3069,7 +3069,7 @@ fn parse_fn<'r, 't>(
             let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
             arguments.insert_explicit_empty_marker(&mut attributes);
             let shell = WikidotBlockShell::Div {
-                head: sibling_opener_start,
+                head: crate::tree::byte_index_u32(sibling_opener_start),
                 attributes,
                 scored: flag_score,
                 outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
@@ -3481,7 +3481,7 @@ where
         )
     {
         let shell = WikidotBlockShell::Div {
-            head: opener_start,
+            head: crate::tree::byte_index_u32(opener_start),
             attributes,
             scored: false,
             outer_close_eof: false,
@@ -3575,7 +3575,7 @@ where
     {
         if let Some(prefix) = wikidot_div_swallowed_inline_closer_prefix(raw_body) {
             let shell = WikidotBlockShell::Div {
-                head: opener_start,
+                head: crate::tree::byte_index_u32(opener_start),
                 attributes,
                 scored: true,
                 outer_close_eof: false,
@@ -4382,10 +4382,10 @@ fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
     let mut prefix: Vec<Element<'t>> = elements.drain(..first_anchor_idx).collect();
     let mut inserted_dup = false;
     if let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut prefix) {
-        let close_outer = Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+        let close_outer = Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
         let reopen_outer =
             Element::Partial(PartialElement::InlineAnchorOpen(outer_attrs, None));
-        let close_dup = Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+        let close_dup = Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
         prefix.push(close_outer);
         prefix.push(reopen_outer);
         prefix.push(close_dup);
@@ -4411,9 +4411,9 @@ fn wikidot_hoist_scored_div_outer_anchor_space<'t>(
                 if open_depth > 0
                     && let Some(ws) = wikidot_pop_trailing_hws_past_nl(&mut out)
                 {
-                    out.push(Element::Partial(PartialElement::InlineAnchorClose(cow!(
+                    out.push(Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
                         ""
-                    ))));
+                    )))));
                     out.push(Element::Text(Cow::Owned(ws)));
                     promoted_closes += 1;
                 }

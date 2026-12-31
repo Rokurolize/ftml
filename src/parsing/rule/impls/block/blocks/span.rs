@@ -431,7 +431,7 @@ fn parse_fn<'r, 't>(
             || leading_break_separator;
         let span = Element::Partial(PartialElement::InlineSpanOpen(
             attributes,
-            head_source,
+            Box::new(head_source),
             leading_separator,
         ));
         if in_head
@@ -902,7 +902,7 @@ where
     attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));
     let open_span = Element::Partial(PartialElement::InlineSpanOpen(
         attributes,
-        head_source,
+        Box::new(head_source),
         false,
     ));
 
@@ -951,7 +951,7 @@ where
 
     let mut out = stack.into_elements();
     out.push(Element::Partial(PartialElement::InlineSpanClose(
-        Cow::Borrowed("[[/span]]"),
+        Box::new(Cow::Borrowed("[[/span]]")),
     )));
 
     let Ok(size_parsed) = super::super::RULE_BLOCK.try_consume(&mut probe) else {

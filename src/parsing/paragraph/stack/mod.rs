@@ -4615,7 +4615,7 @@ mod tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     fn scored_span_open() -> Element<'static> {
@@ -4623,13 +4623,13 @@ mod tests {
         attrs.insert("data-ftml-score-span", cow!(""));
         Element::Partial(PartialElement::InlineSpanOpen(
             attrs,
-            cow!("[[span_]]"),
+            Box::new(cow!("[[span_]]")),
             false,
         ))
     }
 
     fn span_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+        Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))))
     }
 
     #[test]
@@ -4769,7 +4769,7 @@ mod tests {
         let nested_span = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span_]]"),
+                Box::new(cow!("[[span_]]")),
                 false,
             )),
             scored_span_open(),
@@ -4799,7 +4799,7 @@ mod tests {
         let finished = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span_]]"),
+                Box::new(cow!("[[span_]]")),
                 false,
             )),
             span_close(),
@@ -5229,7 +5229,7 @@ mod tests {
         stack.push_element(
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
             false,

@@ -2560,7 +2560,7 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
                     ..
                 } = color.as_mut();
                 output.push(Element::Partial(PartialElement::InlineColorOpen(
-                    color.clone(),
+                    Box::new(color.clone()),
                     *background,
                 )));
                 output.extend(mem::take(children));
@@ -8543,21 +8543,17 @@ fn lower_sequence<'t>(
         if matches!(&element, Element::Text(text) if spaced_alloc_separator(text)) {
             active.note_spaced_alloc_separator();
         }
-        if let Element::Partial(PartialElement::InlineSizeOpen(
-            style,
-            head_source,
-            empty_raw_units,
-        )) = element
-        {
+        if let Element::Partial(PartialElement::InlineSizeOpen(data)) = element {
+            let (style, head_source, empty_raw_units) = *data;
             lower_inline_size_open(
                 &mut state,
                 &mut source,
                 valid,
                 ordinal,
                 active,
-                style,
-                head_source,
-                empty_raw_units,
+                *style,
+                *head_source,
+                empty_raw_units.map(|u| u as usize),
             );
             continue;
         }
@@ -8568,7 +8564,7 @@ fn lower_sequence<'t>(
                 valid,
                 ordinal,
                 active,
-                close_source,
+                *close_source,
             );
             continue;
         }
@@ -8611,7 +8607,7 @@ fn lower_sequence<'t>(
                 active,
                 trim_next_break,
                 attributes,
-                head_source,
+                *head_source,
                 body_separator,
             );
             continue;
@@ -8624,7 +8620,7 @@ fn lower_sequence<'t>(
                 ordinal,
                 active,
                 trim_next_break,
-                close_source,
+                *close_source,
             );
             continue;
         }
@@ -8655,7 +8651,7 @@ fn lower_sequence<'t>(
                 after_collapsible,
                 after_table,
                 after_closed_block,
-                close_source,
+                *close_source,
             );
             continue;
         }
@@ -8740,7 +8736,10 @@ fn lower_sequence<'t>(
             if valid.contains(&current) {
                 active.push(
                     ScopeKind::Color,
-                    ScopeWrapper::Color { color, background },
+                    ScopeWrapper::Color {
+                        color: *color,
+                        background,
+                    },
                     false,
                 );
                 active.record_open_instance(current);
@@ -13743,7 +13742,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 self.close_kind(kind);
             }
             Element::Partial(PartialElement::WikidotCollapsibleTail(tail)) => {
-                self.top().extend(tail);
+                self.top().extend(*tail);
             }
             Element::Partial(PartialElement::WikidotCollapsibleHeadingEnd) => {
                 self.force_close_wikidot_reopen();
@@ -13791,6 +13790,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 scored,
                 outer_close_eof,
             } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.stack.push(WikidotFrameBuild {
                     head,
                     attributes,
@@ -13804,6 +13804,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 head,
                 outer_close_eof,
             } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.note_opens.insert(head);
                 self.stack.push(WikidotFrameBuild {
                     head,
@@ -13819,6 +13820,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 alignment,
                 outer_close_eof,
             } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.stack.push(WikidotFrameBuild {
                     head,
                     attributes: wikidot_frame_attributes(&[(
@@ -13833,14 +13835,18 @@ impl<'t> WikidotFrameAssembly<'t> {
             }
             WikidotBlockShell::Collapsible {
                 head,
-                start_open,
-                show_text,
-                hide_text,
-                show_top,
-                show_bottom,
-                reopen_heading,
+                data,
                 outer_close_eof,
             } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
+                let crate::tree::WikidotCollapsibleShellData {
+                    start_open,
+                    show_text,
+                    hide_text,
+                    show_top,
+                    show_bottom,
+                    reopen_heading,
+                } = *data;
                 self.collapsible_closes.insert(
                     head,
                     WikidotCollapsibleClose {
@@ -14075,6 +14081,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 self.pop_frame(keep_break);
             }
             WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
                 self.pop_frame(false);
                 let close = self.collapsible_closes.remove(&head);
@@ -14094,6 +14101,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 self.pop_frame(false);
             }
             WikidotBlockCloseKind::Collapsible { head } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 if self.forced_collapsible_closes.remove(&head) {
                     if matches!(self.top().last(), Some(Element::LineBreak)) {
                         self.top().pop();
@@ -14141,6 +14149,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 self.pop_frame(false);
             }
             WikidotBlockCloseKind::Note { head } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
                 let opened = self.note_opens.remove(&head);
                 if self.stack.is_empty() {
@@ -14155,6 +14164,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                 crossed_li_tail,
                 ..
             } => {
+                let head = usize::try_from(head).unwrap_or(usize::MAX);
                 self.strip_paragraph_before_close(WikidotTrailingRawShape::Other);
                 let trailing_break = crossed_li_tail
                     && self.stack.last().is_some_and(|frame| {
@@ -14398,8 +14408,8 @@ impl<'t> WikidotFrameAssembly<'t> {
                             && close.show_bottom
                         {
                             *kind = WikidotBlockCloseKind::CollapsibleCrossedBottom {
-                                head,
-                                hide_text: close.hide_text.clone(),
+                                head: crate::tree::byte_index_u32(head),
+                                hide_text: close.hide_text.clone().map(Box::new),
                             };
                         }
                     }
@@ -15767,16 +15777,16 @@ mod targeted_inline_scope_tests {
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::LiteralText(cow!("sublist"))),
             })),
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("tab"),
                 elements: vec![Element::LiteralText(cow!("tab"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::LiteralText(cow!("ruby"))],
-            })),
+            }))),
         ];
         assert_ne!(scan_tree_features(&elements) & TREE_FEAT_LITERAL_TEXT, 0);
     }
@@ -16078,13 +16088,13 @@ mod targeted_inline_scope_tests {
         ]));
         assert!(!chunk_has_blank_break(&[Element::LineBreak]));
 
-        let size_open = Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("font-size: 100%;"),
-            cow!(""),
+        let size_open = Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            Box::new(cow!("font-size: 100%;")),
+            Box::new(cow!("")),
             None,
-        ));
+        ))));
         let size_close =
-            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]")));
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]"))));
         assert!(label_scope_straddles_list(&[
             size_open,
             list(vec![], true),
@@ -16247,17 +16257,17 @@ mod targeted_inline_scope_tests {
                 element: Box::new(paragraph(vec![text("child")])),
             }));
         visit_children(&partial_item, &mut |children| seen += children.len());
-        let partial_tab = Element::Partial(PartialElement::Tab(Tab {
+        let partial_tab = Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: cow!("tab"),
             elements: vec![text("tab")],
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
-        }));
+        })));
         visit_children(&partial_tab, &mut |children| seen += children.len());
-        let partial_ruby = Element::Partial(PartialElement::RubyText(RubyText {
+        let partial_ruby = Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: vec![text("ruby")],
-        }));
+        })));
         visit_children(&partial_ruby, &mut |children| seen += children.len());
         assert!(seen >= 4);
 
@@ -16288,7 +16298,7 @@ mod targeted_inline_scope_tests {
     #[test]
     fn materialize_frame_blank_tails_skips_paragraph_without_list() {
         let mut children = vec![paragraph(vec![Element::Partial(
-            PartialElement::InlineSpanClose(cow!("[[/span]]")),
+            PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))),
         )])];
         materialize_frame_blank_tails(&mut children);
         assert_eq!(children.len(), 1);
@@ -16568,7 +16578,7 @@ mod targeted_inline_scope_more_tests {
         );
         crossed.close_kind(WikidotBlockCloseKind::CollapsibleCrossedBottom {
             head: 1,
-            hide_text: Some(cow!("hide")),
+            hide_text: Some(Box::new(cow!("hide"))),
         });
         assert_eq!(crossed.output.len(), 1);
 
@@ -16882,7 +16892,7 @@ mod targeted_inline_scope_more_tests {
             elements: vec![paragraph(vec![
                 Element::Partial(PartialElement::InlineSpanOpen(
                     AttributeMap::new(),
-                    cow!(""),
+                    Box::new(cow!("")),
                     false,
                 )),
                 Element::LineBreak,
@@ -17092,7 +17102,7 @@ mod targeted_inline_scope_edge_tests {
         let mut pending = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             )),
             Element::Partial(PartialElement::InlineSpanOpen(
@@ -17101,10 +17111,10 @@ mod targeted_inline_scope_edge_tests {
                     attributes.insert("data-ftml-score-span", Cow::Borrowed(""));
                     attributes
                 },
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
         ];
         let valid = BTreeSet::new();
         let mut ordinal = 0;
@@ -17945,7 +17955,7 @@ mod targeted_inline_scope_helper_tests {
         );
 
         let mut elements = vec![Element::Partial(PartialElement::InlineColorOpen(
-            cow!("red"),
+            Box::new(cow!("red")),
             false,
         ))];
         let mut ordinal = 0;
@@ -18008,9 +18018,9 @@ mod targeted_inline_scope_helper_tests {
         let stopped = Element::Color(Box::new(ColorElement {
             color: cow!("red"),
             background: false,
-            elements: vec![Element::Partial(PartialElement::InlineAnchorClose(cow!(
+            elements: vec![Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
                 "[[/a]]"
-            )))],
+            ))))],
             attributes: stopped_attributes,
         }));
         let mut elements = vec![stopped, Element::LineBreak];
@@ -18096,7 +18106,7 @@ mod targeted_inline_scope_helper_tests {
             background: false,
             elements: vec![Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             ))],
             attributes: AttributeMap::new(),
@@ -18161,7 +18171,7 @@ mod targeted_inline_scope_helper_tests {
                     AttributeMap::new(),
                     None,
                 )),
-                Element::Partial(PartialElement::InlineColorOpen(cow!("blue"), false)),
+                Element::Partial(PartialElement::InlineColorOpen(Box::new(cow!("blue")), false)),
             ],
             attributes: AttributeMap::new(),
         }));
@@ -18771,16 +18781,18 @@ mod targeted_inline_scope_residual_tests {
         let mut reopen_shell = WikidotFrameAssembly::new(true, false);
         reopen_shell.open_shell(WikidotBlockShell::Collapsible {
             head: 1,
-            start_open: true,
-            show_text: None,
-            hide_text: None,
-            show_top: true,
-            show_bottom: true,
-            reopen_heading: Some(HeadingReopen {
-                level: HeadingLevel::One,
-                id: None,
-                label_empty: false,
-                label_had_trailing_space: false,
+            data: Box::new(crate::tree::WikidotCollapsibleShellData {
+                start_open: true,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: true,
+                reopen_heading: Some(HeadingReopen {
+                    level: HeadingLevel::One,
+                    id: None,
+                    label_empty: false,
+                    label_had_trailing_space: false,
+                }),
             }),
             outer_close_eof: false,
         });
@@ -18791,7 +18803,7 @@ mod targeted_inline_scope_residual_tests {
     #[test]
     fn lower_sequence_color_invalid_and_align_anchor_false_branches() {
         let mut elements = vec![Element::Partial(PartialElement::InlineColorOpen(
-            cow!("red"),
+            Box::new(cow!("red")),
             false,
         ))];
         let valid = BTreeSet::new();
@@ -19220,7 +19232,7 @@ mod targeted_inline_scope_residual_tests {
         active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(cow!("")))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
             AttributeMap::new(),
         );
         let mut ordinal = 0;
@@ -19259,7 +19271,7 @@ mod targeted_inline_scope_residual_tests {
         let mut container = Container::new(
             ContainerType::Paragraph,
             vec![
-                Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+                Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("")))),
                 Element::Anchor {
                     elements: vec![Element::Partial(
                         PartialElement::WikidotEmptyInlineOwner,
@@ -19306,7 +19318,7 @@ mod targeted_inline_scope_residual_tests {
         let mut trim_next_break = false;
         lower_root_block_element(
             &mut state,
-            Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("")))),
             None,
             &valid,
             &mut ordinal,
@@ -19319,9 +19331,9 @@ mod targeted_inline_scope_residual_tests {
         attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         let stopped = Element::Container(Container::new(
             ContainerType::Bold,
-            vec![Element::Partial(PartialElement::InlineAnchorClose(cow!(
+            vec![Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
                 ""
-            )))],
+            ))))],
             attributes,
         ));
         let mut elements = vec![stopped, Element::LineBreak];
@@ -19419,12 +19431,12 @@ mod coverage_batch5_inline_scope_tests {
         vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             )),
             text("a"),
             text(" "),
-            Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("")))),
         ]
     }
 
@@ -19446,7 +19458,7 @@ mod coverage_batch5_inline_scope_tests {
         };
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(cow!("")))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19499,7 +19511,7 @@ mod coverage_batch5_inline_scope_tests {
         active.scopes[anchor].lifecycle.state = ScopeMaterialization::Pending;
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSpanClose(cow!("")))],
+            vec![Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(""))))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19535,7 +19547,7 @@ mod coverage_batch5_inline_scope_tests {
         active.push(ScopeKind::Span, span_wrapper(id_attributes), false);
         let mut container = Container::new(
             ContainerType::Paragraph,
-            vec![Element::Partial(PartialElement::InlineSizeClose(cow!("")))],
+            vec![Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(""))))],
             AttributeMap::new(),
         );
         let valid = BTreeSet::from([0]);
@@ -19574,7 +19586,7 @@ mod coverage_batch5_inline_scope_tests {
                 wikidot_marker_head_spawn: false,
             },
             Element::LineBreak,
-            Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("")))),
             paragraph(vec![text("p")]),
         ];
         let valid = BTreeSet::new();
@@ -19665,7 +19677,7 @@ mod coverage_batch5_inline_scope_tests {
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
-            Element::Partial(PartialElement::InlineAnchorClose(cow!(""))),
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
             Element::HorizontalRule,
         ];
         let valid = BTreeSet::new();
@@ -19851,7 +19863,7 @@ mod coverage_batch5_inline_scope_tests {
         let label = Element::Container(Container::new(
             ContainerType::HeadingLabel,
             vec![
-                Element::Partial(PartialElement::InlineSpanClose(cow!(""))),
+                Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("")))),
                 Element::Anchor {
                     target: None,
                     attributes: AttributeMap::new(),

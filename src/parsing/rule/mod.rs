@@ -289,7 +289,7 @@ mod targeted_rule_cache_tests {
         let output = ParseSuccess::new(
             Elements::Single(Element::Partial(PartialElement::WikidotEquationNumber(
                 NonZeroUsize::new(1).expect("nonzero"),
-                Vec::new(),
+                Box::new(Vec::new()),
             ))),
             Vec::new(),
             true,

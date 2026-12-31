@@ -867,7 +867,7 @@ where
         parser.wikidot_li_cross_tail_terminator() == Some(closer_byte);
     Some(match pair.kind {
         WikidotBlockKind::Div => WikidotBlockCloseKind::Div {
-            head: pair.head_byte,
+            head: crate::tree::byte_index_u32(pair.head_byte),
             scored: pair.scored,
             keep_trailing_break,
             trailing_raw: wikidot_trailing_raw_shape(
@@ -886,16 +886,16 @@ where
                 ),
         },
         WikidotBlockKind::Collapsible => WikidotBlockCloseKind::Collapsible {
-            head: pair.head_byte,
+            head: crate::tree::byte_index_u32(pair.head_byte),
         },
         WikidotBlockKind::Note => WikidotBlockCloseKind::Note {
-            head: pair.head_byte,
+            head: crate::tree::byte_index_u32(pair.head_byte),
         },
         WikidotBlockKind::AlignCenter
         | WikidotBlockKind::AlignRight
         | WikidotBlockKind::AlignLeft
         | WikidotBlockKind::AlignJustify => WikidotBlockCloseKind::Align {
-            head: pair.head_byte,
+            head: crate::tree::byte_index_u32(pair.head_byte),
             crossed_blockquote: wikidot_flat_align_crossed_blockquote(
                 parser.full_text().inner(),
                 pair.head_byte,
@@ -1857,12 +1857,16 @@ where
         if scored_close || !parser.in_wikidot_size_body() {
             return Ok(None);
         }
-        Element::Partial(PartialElement::InlineSizeClose(close_source_cow.clone()))
+        Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            close_source_cow.clone(),
+        )))
     } else if normalized.eq_ignore_ascii_case("span") {
         if scored_close {
             return Ok(None);
         }
-        Element::Partial(PartialElement::InlineSpanClose(close_source_cow.clone()))
+        Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            close_source_cow.clone(),
+        )))
     } else if normalized.eq_ignore_ascii_case("a") {
         if !scored_close
             && !parser.in_wikidot_anchor_body()
@@ -1873,7 +1877,9 @@ where
         if scored_close {
             Element::Text(close_source_cow.clone())
         } else {
-            Element::Partial(PartialElement::InlineAnchorClose(close_source_cow.clone()))
+            Element::Partial(PartialElement::InlineAnchorClose(Box::new(
+                close_source_cow.clone(),
+            )))
         }
     } else if !parser.discarding_hidden_body()
         && parser.rule().name() == "block-table-row"
@@ -1884,7 +1890,10 @@ where
     } else if let Some(kind) = wikidot_flat_close_kind_at_byte(parser, start) {
         if let WikidotBlockCloseKind::Align { head, .. } = &kind
             && parser.wikidot_in_scored_div_direct_body()
-            && wikidot_flat_align_head_in_quote_row(parser.full_text().inner(), *head)
+            && wikidot_flat_align_head_in_quote_row(
+                parser.full_text().inner(),
+                usize::try_from(*head).unwrap_or(usize::MAX),
+            )
         {
             parser.update(&close);
             let literal = if residual_close_bracket {
@@ -3980,7 +3989,7 @@ fn try_consume_wikidot_inline_marker<'r, 't>(
                 parser.step()?;
             }
             let open = Element::Partial(PartialElement::InlineColorOpen(
-                Cow::Owned(color),
+                Box::new(Cow::Owned(color)),
                 false,
             ));
             if body_prefix.is_empty() {

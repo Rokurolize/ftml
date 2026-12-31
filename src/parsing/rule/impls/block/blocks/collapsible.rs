@@ -464,13 +464,15 @@ fn parse_fn<'r, 't>(
         let label_empty = reopen_heading.label_empty;
         let reopen_label_had_trailing_space = reopen_heading.label_had_trailing_space;
         let shell = WikidotBlockShell::Collapsible {
-            head: opener_start,
-            start_open: head.start_open,
-            show_text: head.show_text,
-            hide_text: head.hide_text,
-            show_top: head.show_top,
-            show_bottom: head.show_bottom,
-            reopen_heading: Some(reopen_heading),
+            head: crate::tree::byte_index_u32(opener_start),
+            data: Box::new(crate::tree::WikidotCollapsibleShellData {
+                start_open: head.start_open,
+                show_text: head.show_text,
+                hide_text: head.hide_text,
+                show_top: head.show_top,
+                show_bottom: head.show_bottom,
+                reopen_heading: Some(reopen_heading),
+            }),
             outer_close_eof: false,
         };
         let mut elements =
@@ -488,7 +490,9 @@ fn parse_fn<'r, 't>(
             });
         let mut errors = Vec::new();
         let close = Element::Partial(PartialElement::WikidotBlockClose(
-            crate::tree::WikidotBlockCloseKind::Collapsible { head: opener_start },
+            crate::tree::WikidotBlockCloseKind::Collapsible {
+                head: crate::tree::byte_index_u32(opener_start),
+            },
         ));
         if let Some(stop) = same_line_closer {
             let conditions = [
@@ -532,22 +536,22 @@ fn parse_fn<'r, 't>(
                     .insert(WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER, cow!(""));
             }
             elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                body_elements,
+                Box::new(body_elements),
             )));
             elements.push(close);
             if line_tail.is_empty() {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    line_tail,
+                    Box::new(line_tail),
                 )));
             } else {
                 let mut tail_attributes = AttributeMap::new();
                 tail_attributes.insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Container::new(
                         ContainerType::Paragraph,
                         line_tail,
                         tail_attributes,
-                    ))],
+                    ))]),
                 )));
             }
             return ok!(false; Elements::Multiple(elements), errors);
@@ -585,7 +589,7 @@ fn parse_fn<'r, 't>(
             }
             if label_empty {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    body,
+                    Box::new(body),
                 )));
                 elements.push(Element::Partial(
                     PartialElement::WikidotCollapsibleHeadingEnd,
@@ -603,7 +607,7 @@ fn parse_fn<'r, 't>(
                         .insert(WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER, cow!(""));
                 }
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    body_elements,
+                    Box::new(body_elements),
                 )));
             }
             elements.push(close);
@@ -615,7 +619,7 @@ fn parse_fn<'r, 't>(
         if tail_inside_heading {
             if !tail.item.is_empty() {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    tail.item,
+                    Box::new(tail.item),
                 )));
             }
             elements.push(Element::Partial(
@@ -630,11 +634,11 @@ fn parse_fn<'r, 't>(
                 tail_attributes
                     .insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Container::new(
                         ContainerType::Paragraph,
                         tail.item,
                         tail_attributes,
-                    ))],
+                    ))]),
                 )));
             }
         }
@@ -655,7 +659,7 @@ fn parse_fn<'r, 't>(
         let (body_elements, mut body_errors, _) = body?.into();
         errors.append(&mut body_errors);
         elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-            wikidot_heading_collapsible_body(body_elements),
+            Box::new(wikidot_heading_collapsible_body(body_elements)),
         )));
         elements.push(close);
         return ok!(false; Elements::Multiple(elements), errors);
@@ -666,13 +670,15 @@ fn parse_fn<'r, 't>(
     {
         consume_wikidot_flat_head_break(parser, true)?;
         let shell = WikidotBlockShell::Collapsible {
-            head: opener_start,
-            start_open: head.start_open,
-            show_text: head.show_text,
-            hide_text: head.hide_text,
-            show_top: head.show_top,
-            show_bottom: head.show_bottom,
-            reopen_heading: None,
+            head: crate::tree::byte_index_u32(opener_start),
+            data: Box::new(crate::tree::WikidotCollapsibleShellData {
+                start_open: head.start_open,
+                show_text: head.show_text,
+                hide_text: head.hide_text,
+                show_top: head.show_top,
+                show_bottom: head.show_bottom,
+                reopen_heading: None,
+            }),
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
         return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));

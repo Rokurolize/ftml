@@ -1040,7 +1040,7 @@ fn parse_tabview<'r, 't>(
             Element::Partial(PartialElement::Tab(tab)) => {
                 after_size_tab_break = false;
                 close_content_run(&mut run, &mut items, &mut runs, !legacy);
-                items.push(TabViewItem::Tab(tab));
+                items.push(TabViewItem::Tab(*tab));
             }
 
             Element::LineBreaks(count)
@@ -3182,7 +3182,7 @@ fn parse_tab<'r, 't>(
         ensure_leading_break_for_tab_foster(&mut tail);
         tail.insert(
             0,
-            Element::Partial(PartialElement::WikidotFoster(Vec::new())),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(Vec::new()))),
         );
         row_suffix = tail;
     }
@@ -3237,12 +3237,12 @@ fn parse_tab<'r, 't>(
         });
     }
 
-    let element = Element::Partial(PartialElement::Tab(Tab {
+    let element = Element::Partial(PartialElement::Tab(Box::new(Tab {
         label,
         elements,
         wikidot_label_spans: Vec::new(),
         wikidot_row_cut: tab_row_cut,
-    }));
+    })));
 
     let trailing_size_tab_break = legacy
         && row_suffix.is_empty()
@@ -4223,7 +4223,7 @@ body
         let open_plain =
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None));
         let close = Element::Partial(PartialElement::InlineAnchorClose(
-            std::borrow::Cow::Borrowed("a"),
+            Box::new(std::borrow::Cow::Borrowed("a")),
         ));
         let text = Element::Text(std::borrow::Cow::Borrowed("x"));
         assert!(is_single_scored_anchor_elements(&[

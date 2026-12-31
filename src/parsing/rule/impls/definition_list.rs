@@ -3673,12 +3673,12 @@ mod targeted_definition_list_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 crate::tree::AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineSpanOpen(
                 crate::tree::AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
         ];
@@ -3818,12 +3818,12 @@ mod targeted_definition_batch4_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("\u{5b}\u{5b}span]]"),
+                Box::new(cow!("\u{5b}\u{5b}span]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("\u{5b}\u{5b}span]]"),
+                Box::new(cow!("\u{5b}\u{5b}span]]")),
                 false,
             )),
         ];

@@ -767,7 +767,7 @@ fn body_element_text_into(element: &Element<'_>, text: &mut String) {
             }
         }
         Element::Partial(PartialElement::WikidotFoster(elements)) => {
-            for child in elements {
+            for child in elements.iter() {
                 body_element_text_into(child, text);
             }
         }
@@ -1628,9 +1628,9 @@ mod targeted_bold_tests {
         ))]);
         assert!(body_contains_literal_note_region(&nested));
         assert!(body_contains_literal_footnote_close(&Elements::Multiple(
-            vec![Element::Partial(PartialElement::WikidotFoster(vec![
+            vec![Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
                 Element::Text(cow!("[[/footnote]]"))
-            ]))]
+            ])))]
         )));
         assert_eq!(literal_note_head_at("[[notex [[note]]"), Some(8));
         assert!(stampable_container_index(&Elements::None).is_none());

@@ -639,7 +639,7 @@ mod targeted_text_tests {
             },
             Element::Partial(PartialElement::WikidotEquationNumber(
                 NonZeroUsize::new(3).unwrap(),
-                Vec::new(),
+                Box::new(Vec::new()),
             )),
         ];
         let mut bibliography = Bibliography::new();

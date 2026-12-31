@@ -1223,7 +1223,7 @@ mod targeted_center_tests {
         assert_eq!(elements, vec![Element::Text(cow!("a"))]);
         let mut elements = vec![
             Element::Text(cow!("a")),
-            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
         ];
         trim_trailing_ascii_space_elements(&mut elements);
         assert_eq!(elements.len(), 2);
@@ -1232,7 +1232,7 @@ mod targeted_center_tests {
             Element::Text(cow!("x   ")),
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
         ];
@@ -1242,7 +1242,7 @@ mod targeted_center_tests {
             Element::Text(cow!("x   ")),
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
         ];
@@ -1251,7 +1251,7 @@ mod targeted_center_tests {
             Element::Text(cow!("   ")),
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
         ];
@@ -1262,21 +1262,21 @@ mod targeted_center_tests {
         assert_eq!(elements.len(), 2);
 
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
             Element::Text(cow!("   x")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
             Element::Text(cow!("   ")),
             Element::Text(cow!("keep")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
             Element::Text(cow!("plain")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
@@ -1331,7 +1331,7 @@ mod targeted_center_extra_tests {
             Element::LineBreak,
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
         ];
@@ -1340,7 +1340,7 @@ mod targeted_center_extra_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("[[span]]"),
+                Box::new(cow!("[[span]]")),
                 false,
             )),
             Element::Text(cow!("x ")),
@@ -1348,13 +1348,13 @@ mod targeted_center_extra_tests {
         trim_trailing_ascii_space_before_inline_opens(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
             Element::LineBreak,
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);
         assert_eq!(elements.len(), 2);
         let mut elements = vec![
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]")))),
             Element::Text(cow!(" x")),
         ];
         trim_leading_ascii_space_after_inline_closes(&mut elements);

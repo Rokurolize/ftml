@@ -313,16 +313,16 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                     }),
                 }],
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("Detached"),
                 elements: vec![Element::Text(Cow::Borrowed("partial body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby fallback"))],
-            })),
+            }))),
         ],
         table_of_contents: vec![Element::Text(Cow::Borrowed("TOC entry"))],
         footnotes: vec![vec![Element::Text(Cow::Borrowed("Footnote body"))]],

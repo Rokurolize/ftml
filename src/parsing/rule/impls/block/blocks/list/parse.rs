@@ -6373,7 +6373,7 @@ pub(super) fn parse_list_item<'r, 't>(
             elements.push(text!("]"));
         }
         if post_yield_scope {
-            let element = Element::Partial(PartialElement::WikidotFoster(elements));
+            let element = Element::Partial(PartialElement::WikidotFoster(Box::new(elements)));
             return success_elements_with_paragraph_safety(false, element, errors);
         }
         if elements.iter().any(|element| {
@@ -9632,11 +9632,11 @@ mod crossed_pipe_follower_tests {
     fn tabview_break_span_depth_shapes() {
         let open = Element::Partial(PartialElement::InlineSpanOpen(
             AttributeMap::new(),
-            Cow::Borrowed("[[span]]"),
+            Box::new(Cow::Borrowed("[[span]]")),
             false,
         ));
         let close =
-            Element::Partial(PartialElement::InlineSpanClose(Cow::Borrowed("[[/span]]")));
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(Cow::Borrowed("[[/span]]"))));
         let segment = vec![
             open.clone(),
             close,

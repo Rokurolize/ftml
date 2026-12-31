@@ -220,7 +220,7 @@ fn parse_note_block<'r, 't>(
     {
         consume_wikidot_flat_head_break(parser, false)?;
         let shell = WikidotBlockShell::Note {
-            head: opener_start,
+            head: crate::tree::byte_index_u32(opener_start),
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
         return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));

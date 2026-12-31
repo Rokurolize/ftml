@@ -199,7 +199,7 @@ pub(super) fn flatten_anchor_container_items<'t>(
             let mut children = mem::take(children);
             flatten_anchor_container_items(&mut children, true);
             output.push(Element::Partial(PartialElement::InlineColorOpen(
-                color.clone(),
+                Box::new(color.clone()),
                 *background,
             )));
             output.extend(children);
@@ -1210,7 +1210,7 @@ mod targeted_anchor_scope_tests {
     }
 
     fn anchor_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))))
     }
 
     fn anchor(elements: Vec<Element<'static>>) -> Element<'static> {
@@ -1324,10 +1324,12 @@ mod targeted_anchor_scope_tests {
         let mut elements = vec![paragraph(vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!(""),
+                Box::new(cow!("")),
                 false,
             )),
-            Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]"))),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
             text!("\n\n"),
         ])];
         split_scored_anchor_after_blank_anchor(&mut elements);

@@ -695,8 +695,8 @@ fn wikidot_crossed_text_source<'a>(element: &'a Element<'a>) -> Option<&'a str> 
         | Element::Partial(crate::tree::PartialElement::InlineAnchorClose(marker)) => {
             Some(marker)
         }
-        Element::Partial(crate::tree::PartialElement::InlineSizeOpen(marker, _, _)) => {
-            Some(marker)
+        Element::Partial(crate::tree::PartialElement::InlineSizeOpen(data)) => {
+            Some(data.0.as_ref())
         }
         _ => None,
     }
@@ -5999,12 +5999,12 @@ mod deflist_span_tests {
             Element::LineBreak,
             Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed(&span_source[11..19]),
+                Box::new(Cow::Borrowed(&span_source[11..19])),
                 false,
             )),
             Element::Text(Cow::Borrowed(&span_source[19..20])),
             Element::Partial(crate::tree::PartialElement::InlineSpanClose(
-                Cow::Borrowed("[[/span]]"),
+                Box::new(Cow::Borrowed("[[/span]]")),
             )),
         ];
         assert_eq!(
@@ -6163,9 +6163,9 @@ mod deflist_span_tests {
         wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut missing_tail);
         assert_eq!(missing_tail.len(), 1);
         let mut foster_tail: Vec<Element<'static>> = vec![Element::Partial(
-            crate::tree::PartialElement::WikidotFoster(vec![Element::Text(
+            crate::tree::PartialElement::WikidotFoster(Box::new(vec![Element::Text(
                 Cow::Borrowed(&bail_source[5..9]),
-            )]),
+            )])),
         )];
         wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut foster_tail);
         assert_eq!(foster_tail.len(), 1);
@@ -6250,9 +6250,11 @@ mod deflist_span_tests {
     #[test]
     fn crossed_element_offset_and_end_shapes() {
         let size_open = Element::Partial(crate::tree::PartialElement::InlineSizeOpen(
-            Cow::Borrowed("[[size]]"),
-            Cow::Borrowed("120%"),
-            None,
+            Box::new((
+                Box::new(Cow::Borrowed("[[size]]")),
+                Box::new(Cow::Borrowed("120%")),
+                None,
+            )),
         ));
         assert_eq!(wikidot_crossed_text_source(&size_open), Some("[[size]]"));
         assert_eq!(wikidot_crossed_text_source(&Element::HorizontalRule), None);
@@ -6267,7 +6269,7 @@ mod deflist_span_tests {
         let span_source: &'static str = "x[[span]]y";
         let span_open = Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
             AttributeMap::new(),
-            Cow::Borrowed(&span_source[1..9]),
+            Box::new(Cow::Borrowed(&span_source[1..9])),
             false,
         ));
         assert_eq!(

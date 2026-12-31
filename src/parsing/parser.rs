@@ -9331,6 +9331,25 @@ mod targeted_batch3d_tests {
     }
 
     #[test]
+    fn comment_literal_region_is_eagerly_initialized_for_code_comments() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let tokenization = crate::tokenize("[[code]]\nA[!--x--]B");
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let memos = parser.shared.store.memos.borrow();
+        let index = memos
+            .comment_literal_region_index
+            .as_ref()
+            .expect("comment literal regions must be initialized eagerly");
+        assert!(
+            index
+                .ranges()
+                .iter()
+                .any(|range| range.start <= 10 && 10 < range.end)
+        );
+    }
+
+    #[test]
     fn two_end_scan_cache_skips_crowded_entries() {
         let page_info = PageInfo::dummy();
         let settings = settings_for(Layout::Wikidot);

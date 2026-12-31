@@ -7967,6 +7967,19 @@ mod tests {
         assert!(opaque.contains(&body_range), "{opaque:?}");
     }
 
+    #[test]
+    fn tab_head_with_tab_prefix_is_not_space_indented() {
+        let page_info = PageInfo::dummy();
+        with_scanner("\t[[tab One]]", &page_info, |scanner| {
+            let tab = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftBlock)
+                .expect("tab head token");
+            assert!(!scanner.line_head_space_indented(tab));
+        });
+    }
+
     fn with_scanner<'t, R, F>(source: &'t str, page_info: &PageInfo<'t>, f: F) -> R
     where
         F: for<'a> FnOnce(&mut Scanner<'a, 't>) -> R,

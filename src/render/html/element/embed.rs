@@ -93,13 +93,13 @@ fn embed_renders_script_variants() {
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
     let tree = SyntaxTree {
         elements: vec![
-            Element::Embed(Embed::GithubGist {
+            Element::Embed(Box::new(Embed::GithubGist {
                 username: cow!("octocat"),
                 hash: cow!("abc123"),
-            }),
-            Element::Embed(Embed::GitlabSnippet {
+            })),
+            Element::Embed(Box::new(Embed::GitlabSnippet {
                 snippet_id: cow!("98765"),
-            }),
+            })),
         ],
         ..SyntaxTree::default()
     };

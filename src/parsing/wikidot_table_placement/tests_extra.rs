@@ -32,11 +32,11 @@ fn projcov_find_host_region_rejects_table_closed_in_host() {
     assert!(!region.last_chunk_paragraph);
     let with_block_sibling = vec![
         projcov_para("host"),
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             Vec::new(),
             AttributeMap::new(),
-        )),
+        ))),
     ];
     assert!(find_host_region(&with_block_sibling, 0, unclosed, 0).is_none());
 }
@@ -48,14 +48,14 @@ fn projcov_repair_child_elements_recurses_through_containers() {
     let mut ctx = projcov_ctx(&page, &settings);
     let host = || {
         vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Header(Heading {
                     level: HeadingLevel::One,
                     has_toc: false,
                 }),
                 vec![projcov_text("[[table]][[row]][[cell]]")],
                 AttributeMap::new(),
-            )),
+            ))),
             projcov_para("b"),
             projcov_para("[[/cell]][[/row]][[/table]] z"),
         ]
@@ -65,7 +65,7 @@ fn projcov_repair_child_elements_recurses_through_containers() {
         Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: host(),
+            elements: Box::new(host()),
         },
         Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
@@ -106,29 +106,29 @@ fn projcov_repair_child_elements_recurses_through_containers() {
         }]),
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: host(),
+            elements: Box::new(host()),
         })),
         Element::Partial(PartialElement::ListItem(ListItem::SubList {
-            element: Box::new(Element::Container(Container::new(
+            element: Box::new(Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 host(),
                 AttributeMap::new(),
-            ))),
+            )))),
         })),
-        Element::Partial(PartialElement::TableRow(row(cell(host())))),
-        Element::Partial(PartialElement::TableCell(cell(host()))),
-        Element::Partial(PartialElement::WikidotFoster(host())),
-        Element::Partial(PartialElement::WikidotCollapsibleTail(host())),
-        Element::Partial(PartialElement::Tab(Tab {
+        Element::Partial(PartialElement::TableRow(Box::new(row(cell(host()))))),
+        Element::Partial(PartialElement::TableCell(Box::new(cell(host())))),
+        Element::Partial(PartialElement::WikidotFoster(Box::new(host()))),
+        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(host()))),
+        Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: Cow::Borrowed("t"),
             elements: host(),
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
-        })),
-        Element::Partial(PartialElement::RubyText(RubyText {
+        }))),
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: host(),
-        })),
+        }))),
         Element::Partial(PartialElement::InlineColorClose),
         projcov_text("plain"),
     ];
@@ -285,24 +285,24 @@ fn projcov_host_table_definition_list_value_forms_table() {
 }
 
 fn projcov_heading(text: &str) -> Element<'static> {
-    Element::Container(Container::new(
+    Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: HeadingLevel::One,
             has_toc: false,
         }),
         vec![projcov_text(text)],
         AttributeMap::new(),
-    ))
+    )))
 }
 
 fn projcov_list(item_elements: Vec<Element<'static>>) -> Element<'static> {
     Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::new(),
-        items: vec![ListItem::Elements {
+        items: Box::new(vec![ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: item_elements,
-        }],
+            elements: Box::new(item_elements),
+        }]),
         wikidot_explicit_block: false,
         wikidot_unclosed: false,
         wikidot_marker_head_spawn: false,
@@ -407,7 +407,7 @@ fn projcov_repair_heading_within_line_continue_arms() {
         "[[table]][[row]][[cell]]b[[/cell]][[/row]][[/table]]",
     )];
     assert!(!repair_heading_within_line(&mut ctx, &mut single_span, 0));
-    let mut multiline = vec![Element::Container(Container::new(
+    let mut multiline = vec![Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: HeadingLevel::One,
             has_toc: false,
@@ -418,7 +418,7 @@ fn projcov_repair_heading_within_line_continue_arms() {
             projcov_text("b[[/cell]][[/row]][[/table]]"),
         ],
         AttributeMap::new(),
-    ))];
+    )))];
     assert!(!repair_heading_within_line(&mut ctx, &mut multiline, 0));
 }
 

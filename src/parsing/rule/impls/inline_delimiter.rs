@@ -77,7 +77,7 @@ fn list_items_have_content_before_code(elements: &[Element<'_>]) -> bool {
     for element in elements {
         match element {
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     if item_has_content_before_code(item) {
                         return true;
                     }
@@ -123,7 +123,7 @@ fn scope_has_content_before_code(elements: &[Element<'_>], content: &mut bool) -
                 *content = true;
             }
             Element::List { items, .. } => {
-                for item in items {
+                for item in items.iter() {
                     if item_has_content_before_code(item) {
                         return true;
                     }
@@ -148,11 +148,12 @@ fn scope_has_content_before_code(elements: &[Element<'_>], content: &mut bool) -
 }
 
 pub(crate) fn is_wikidot_underscore_break(
-    first: &ExtractedToken<'_>,
-    rest: &[ExtractedToken<'_>],
+    source: &str,
+    first: &ExtractedToken,
+    rest: &[ExtractedToken],
 ) -> bool {
     first.token == Token::Whitespace
-        && first.slice == " "
+        && first.slice_in(source) == " "
         && rest
             .first()
             .is_some_and(|token| token.token == Token::Underscore)
@@ -168,13 +169,17 @@ pub(super) fn assert_unpadded_open<'r, 't>(
     assert_step(parser, token)?;
     if parser.settings().layout.legacy()
         && parser.current().token == Token::DiscardedControl
-        && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+        && matches!(parser.current_slice(), "\u{000b}" | "\u{000c}")
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     if parser.current().token == Token::Whitespace
         && !(parser.settings().layout.legacy()
-            && is_wikidot_underscore_break(parser.current(), parser.remaining()))
+            && is_wikidot_underscore_break(
+                parser.full_text().inner(),
+                parser.current(),
+                parser.remaining(),
+            ))
     {
         Err(parser.make_err(ParseErrorKind::RuleFailed))
     } else {
@@ -265,7 +270,7 @@ const BLOCK_BARRIER_NAMES: &[&str] = &[
     "tab",
 ];
 
-fn post_list_gap_before(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn post_list_gap_before(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
     let mut pos = index;
     loop {
         if pos == 0 {
@@ -286,8 +291,8 @@ fn post_list_gap_before(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
         match tokens[pos].token {
             Token::Whitespace | Token::LineBreak => {}
             Token::Identifier
-                if tokens[pos].slice.eq_ignore_ascii_case("ul")
-                    || tokens[pos].slice.eq_ignore_ascii_case("ol") =>
+                if tokens[pos].slice_in(source).eq_ignore_ascii_case("ul")
+                    || tokens[pos].slice_in(source).eq_ignore_ascii_case("ol") =>
             {
                 break;
             }
@@ -349,7 +354,7 @@ fn close_on_vanished_definition_line(parser: &Parser<'_, '_>, byte: usize) -> bo
     true
 }
 
-fn closer_bare_before(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn closer_bare_before(tokens: &[ExtractedToken], index: usize) -> bool {
     let mut pos = index;
     while pos > 0 {
         pos -= 1;
@@ -362,7 +367,11 @@ fn closer_bare_before(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     true
 }
 
-fn paragraph_break_after_list_close(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn paragraph_break_after_list_close(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> bool {
     if tokens
         .get(index)
         .is_none_or(|token| token.token != Token::ParagraphBreak)
@@ -391,11 +400,11 @@ fn paragraph_break_after_list_close(tokens: &[ExtractedToken<'_>], index: usize)
     close.token == Token::RightBlock
         && open.token == Token::LeftBlockEnd
         && name.token == Token::Identifier
-        && (name.slice.eq_ignore_ascii_case("ul")
-            || name.slice.eq_ignore_ascii_case("ol"))
+        && (name.slice_in(source).eq_ignore_ascii_case("ul")
+            || name.slice_in(source).eq_ignore_ascii_case("ol"))
 }
 
-fn block_start_at_line_start_slice(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn block_start_at_line_start_slice(tokens: &[ExtractedToken], index: usize) -> bool {
     let mut pos = index;
     while pos > 0 {
         pos -= 1;
@@ -437,20 +446,20 @@ fn opener_on_wikidot_center_line(parser: &Parser<'_, '_>, byte: usize) -> bool {
 
 fn wikidot_extraction_block_boundary(
     parser: &Parser<'_, '_>,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
 ) -> bool {
     if !parser.settings().layout.legacy()
         || tokens[index].token != Token::LeftBlock
         || !matches!(
-            &*block_name_at(tokens, index),
+            &*block_name_at(parser.full_text().inner(), tokens, index),
             "bibliography" | "collapsible" | "toc"
         )
     {
         return false;
     }
     let source = parser.full_text().inner();
-    let byte = tokens[index].span.start;
+    let byte = tokens[index].span_start();
     block_start_at_line_start(source, byte)
         || wikidot_quoted_own_line_prefix(source, byte)
 }
@@ -481,7 +490,7 @@ pub(super) fn format_body_is_control_only(
         return false;
     }
     let source = parser.full_text().inner();
-    let Some(span) = source.get(opener_end..parser.current().span.start) else {
+    let Some(span) = source.get(opener_end..parser.current().span_start()) else {
         return false;
     };
     let Some(delimiter) = source.as_bytes().get(opener_end.saturating_sub(1)).copied()
@@ -497,8 +506,9 @@ pub(super) fn format_body_is_control_only(
 }
 
 fn vertical_control_at_body_edge(
+    source: &str,
     token: Token,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     close_index: usize,
 ) -> bool {
     if !matches!(
@@ -511,9 +521,9 @@ fn vertical_control_at_body_edge(
     ) {
         return false;
     }
-    let is_vertical_control = |body: &ExtractedToken<'_>| {
+    let is_vertical_control = |body: &ExtractedToken| {
         body.token == Token::DiscardedControl
-            && matches!(body.slice, "\u{000b}" | "\u{000c}")
+            && matches!(body.slice_in(source), "\u{000b}" | "\u{000c}")
     };
     tokens.first().is_some_and(is_vertical_control)
         || close_index
@@ -523,9 +533,10 @@ fn vertical_control_at_body_edge(
 }
 
 fn unicode_space_body_at_anchor_close(
+    source: &str,
     token: Token,
     name: &str,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
 ) -> bool {
     matches!(
@@ -538,7 +549,7 @@ fn unicode_space_body_at_anchor_close(
     ) && (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
         && index == 1
         && tokens[0].token == Token::Other
-        && tokens[0].slice == "\u{a0}"
+        && tokens[0].slice_in(source) == "\u{a0}"
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -557,7 +568,7 @@ pub(super) fn triple_run_close(
     if parser.current().token != token {
         return None;
     }
-    let open_end = parser.current().span.end;
+    let open_end = parser.current().span_end();
     let (run_start, run_end) = parser.triple_run_close_after(token, delimiter)?;
     Some(TripleRunClose {
         open_end,
@@ -573,10 +584,10 @@ pub(super) fn complete_triple_run_close<'r, 't>(
     close: TripleRunClose,
     delimiter: char,
 ) -> Result<(), ParseError> {
-    if parser.current().span.start < close.run_start + 2 {
+    if parser.current().span_start() < close.run_start + 2 {
         return Ok(());
     }
-    while parser.current().span.start < close.run_end {
+    while parser.current().span_start() < close.run_end {
         parser.step()?;
     }
     if let Elements::Single(Element::Container(container)) = &mut collected.item {
@@ -603,7 +614,7 @@ pub(super) fn validate_reachable_close(
     mode: ReachableCloseMode,
     triple: Option<TripleRunClose>,
 ) -> Result<(), ParseError> {
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     let tokens = parser.remaining();
     let scan_start = parser.ahead_token_index();
     let blocks_can_reject = block_end_can_reject(parser, mode);
@@ -652,21 +663,22 @@ pub(super) fn validate_reachable_close(
     let source = parser.full_text().inner();
     while index < tokens.len() {
         if tokens[index].token == Token::Other
-            && tokens[index].slice == "`"
+            && tokens[index].slice_in(source) == "`"
             && let Some(end) =
-                super::wikidot_code_token_end(source, tokens[index].span.start)
+                super::wikidot_code_token_end(source, tokens[index].span_start())
         {
-            while index < tokens.len() && tokens[index].span.start < end {
+            while index < tokens.len() && tokens[index].span_start() < end {
                 index += 1;
             }
             continue;
         }
         if parser.settings().layout.legacy() {
             if matches!(tokens[index].token, Token::Raw | Token::LeftRaw)
-                && let Some(span) = parser.wikidot_raw_span_from(tokens[index].span.start)
-                && span.start == tokens[index].span.start
+                && let Some(span) =
+                    parser.wikidot_raw_span_from(tokens[index].span_start())
+                && span.start == tokens[index].span_start()
             {
-                while index < tokens.len() && tokens[index].span.start < span.end {
+                while index < tokens.len() && tokens[index].span_start() < span.end {
                     index += 1;
                 }
                 continue;
@@ -697,14 +709,19 @@ pub(super) fn validate_reachable_close(
         }
         count_scan_token_visit();
         if let Some(delimiter) = split
-            && delimiter.is_half(&tokens[index])
+            && delimiter.is_half(&tokens[index], source)
             && tokens.get(index + 1).is_some_and(|next| {
                 matches!(next.token, Token::LeftBlock | Token::LeftComment)
             })
-            && TokenWindow::from_slice(&tokens[index..]).is_some_and(|window| {
-                split_delimiter_end(window, SegmentCtx::from_parser(parser), delimiter)
+            && TokenWindow::from_slice(&tokens[index..], parser.full_text().inner())
+                .is_some_and(|window| {
+                    split_delimiter_end(
+                        window,
+                        SegmentCtx::from_parser(parser),
+                        delimiter,
+                    )
                     .is_some()
-            })
+                })
         {
             if let Some(error) = paragraph_error {
                 return Err(error);
@@ -714,8 +731,8 @@ pub(super) fn validate_reachable_close(
                 && tokens[index - 1].token == Token::Whitespace
                 && !closer_whitespace_is_quote_row_prefix(
                     parser.full_text().inner(),
-                    tokens[index - 1].span.start,
-                    tokens[index - 1].span.end,
+                    tokens[index - 1].span_start(),
+                    tokens[index - 1].span_end(),
                 )
             {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -723,20 +740,20 @@ pub(super) fn validate_reachable_close(
             if forgave_post_list_gap {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            if close_on_vanished_definition_line(parser, tokens[index].span.start) {
+            if close_on_vanished_definition_line(parser, tokens[index].span_start()) {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             return Ok(());
         }
         match tokens[index].token {
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(source, tokens, index);
                 if is_block_name(&name) {
                     pb_stack.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(source, tokens, index);
                 if is_block_name(&name)
                     && let Some(pos) = pb_stack.iter().rposition(|n| *n == name)
                 {
@@ -761,7 +778,7 @@ pub(super) fn validate_reachable_close(
                         .get(index + 1)
                         .is_some_and(|t| t.token == Token::Quote)
                     && tokens.get(index + 2).is_some_and(|t| {
-                        t.token == Token::Whitespace && t.slice == " "
+                        t.token == Token::Whitespace && t.slice_in(source) == " "
                     })
                     && tokens.get(index + 3).is_some_and(|t| {
                         matches!(
@@ -807,11 +824,11 @@ pub(super) fn validate_reachable_close(
                     && !parser.in_wikidot_span_body()
                     && !parser.in_wikidot_size_body()
                     && !parser.in_wikidot_anchor_body()
-                    && paragraph_break_after_list_close(tokens, index);
+                    && paragraph_break_after_list_close(source, tokens, index);
                 if gap_forgiveness
                     && pb_stack.is_empty()
                     && !opener_bare
-                    && post_list_gap_before(tokens, index)
+                    && post_list_gap_before(source, tokens, index)
                 {
                     forgave_post_list_gap = true;
                 } else if !post_list_gap && (!suppress_breaks || pb_stack.is_empty()) {
@@ -822,12 +839,12 @@ pub(super) fn validate_reachable_close(
             }
             Token::LeftBlock | Token::LeftBlockStar if blocks_can_reject => {
                 saw_block_pairing = true;
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(source, tokens, index);
                 if is_block_name(&name) {
                     let at_line_start = match mode {
                         ReachableCloseMode::BlockBarrier => block_start_at_line_start(
                             parser.full_text().inner(),
-                            tokens[index].span.start,
+                            tokens[index].span_start(),
                         ),
                         ReachableCloseMode::Standard => {
                             block_start_at_line_start_slice(tokens, index)
@@ -838,13 +855,13 @@ pub(super) fn validate_reachable_close(
             }
             Token::LeftLink if blocks_can_reject => {
                 saw_block_pairing = true;
-                if let Some(name) = link_name_at(tokens, index) {
+                if let Some(name) = link_name_at(source, tokens, index) {
                     open_blocks.push((name, true));
                 }
             }
             Token::LeftBlockEnd if blocks_can_reject => {
                 saw_block_pairing = true;
-                let name = block_name_at(tokens, index);
+                let name = block_name_at(source, tokens, index);
                 if !is_block_name(&name) {
                     // Symbol-named blocks (the alignment blocks `=`, `<`,
                     // `>`) never enter `open_blocks`, so a closer with
@@ -883,7 +900,9 @@ pub(super) fn validate_reachable_close(
                     }
                     open_blocks.truncate(pos);
                 } else if end_block_fails(parser, &name, mode)
-                    && !unicode_space_body_at_anchor_close(token, &name, tokens, index)
+                    && !unicode_space_body_at_anchor_close(
+                        source, token, &name, tokens, index,
+                    )
                     && !(mode == ReachableCloseMode::BlockBarrier
                         && crossed_list_item
                         && matches!(&*name, "table" | "row" | "cell" | "hcell"))
@@ -903,12 +922,12 @@ pub(super) fn validate_reachable_close(
                     return Err(error);
                 }
                 let in_close_run = triple.is_some_and(|close| {
-                    tokens[index].span.start >= close.run_start
-                        && tokens[index].span.start <= close.close_byte
+                    tokens[index].span_start() >= close.run_start
+                        && tokens[index].span_start() <= close.close_byte
                 });
                 let entirely_before_close = triple.is_some_and(|close| {
-                    tokens[index].span.start >= close.run_start
-                        && tokens[index].span.end <= close.close_byte
+                    tokens[index].span_start() >= close.run_start
+                        && tokens[index].span_end() <= close.close_byte
                 });
                 if entirely_before_close {
                     index += 1;
@@ -922,7 +941,7 @@ pub(super) fn validate_reachable_close(
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 if parser.settings().layout.legacy()
-                    && vertical_control_at_body_edge(token, tokens, index)
+                    && vertical_control_at_body_edge(source, token, tokens, index)
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
@@ -932,8 +951,8 @@ pub(super) fn validate_reachable_close(
                     && tokens[index - 1].token == Token::Whitespace
                     && !closer_whitespace_is_quote_row_prefix(
                         parser.full_text().inner(),
-                        tokens[index - 1].span.start,
-                        tokens[index - 1].span.end,
+                        tokens[index - 1].span_start(),
+                        tokens[index - 1].span_end(),
                     )
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -941,7 +960,7 @@ pub(super) fn validate_reachable_close(
                 if forgave_post_list_gap && closer_bare_before(tokens, index) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                if close_on_vanished_definition_line(parser, tokens[index].span.start) {
+                if close_on_vanished_definition_line(parser, tokens[index].span_start()) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 return Ok(());
@@ -1059,13 +1078,13 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
         }
         match token.token {
             Token::LeftBlock | Token::LeftBlockStar => {
-                let name = block_name_at(&tokens, index);
+                let name = block_name_at(parser.full_text().inner(), &tokens, index);
                 if !name.is_empty() && name != "li" {
                     blocks.push(name);
                 }
             }
             Token::LeftBlockEnd => {
-                let name = block_name_at(&tokens, index);
+                let name = block_name_at(parser.full_text().inner(), &tokens, index);
                 if blocks.is_empty() {
                     if matches!(&*name, "li" | "ul" | "ol") {
                         return true;
@@ -1081,7 +1100,8 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
 }
 
 pub(super) fn block_name_at<'t>(
-    tokens: &[ExtractedToken<'t>],
+    source: &'t str,
+    tokens: &[ExtractedToken],
     index: usize,
 ) -> Cow<'t, str> {
     enum Name<'t> {
@@ -1114,14 +1134,14 @@ pub(super) fn block_name_at<'t>(
             | Token::ParagraphBreak
             | Token::RightBlock => break,
             Token::LeftBlockStar => {}
-            Token::LeftBlock => match segment_close_at(tokens, pos) {
+            Token::LeftBlock => match segment_close_at(source, tokens, pos) {
                 Some(next) => {
                     pos = next;
                     continue;
                 }
-                None => name.push(tok.slice),
+                None => name.push(tok.slice_in(source)),
             },
-            _ => name.push(tok.slice),
+            _ => name.push(tok.slice_in(source)),
         }
         pos += 1;
     }
@@ -1145,7 +1165,7 @@ pub(super) fn block_name_at<'t>(
     }
 }
 
-fn segment_head_at(tokens: &[ExtractedToken<'_>], pos: usize) -> Option<usize> {
+fn segment_head_at(source: &str, tokens: &[ExtractedToken], pos: usize) -> Option<usize> {
     let mut inner = pos + 1;
     if tokens
         .get(inner)
@@ -1155,8 +1175,8 @@ fn segment_head_at(tokens: &[ExtractedToken<'_>], pos: usize) -> Option<usize> {
     }
     let tok = tokens.get(inner)?;
     if tok.token == Token::Identifier
-        && (tok.slice.eq_ignore_ascii_case("iftags")
-            || tok.slice.eq_ignore_ascii_case("ifcategory"))
+        && (tok.slice_in(source).eq_ignore_ascii_case("iftags")
+            || tok.slice_in(source).eq_ignore_ascii_case("ifcategory"))
     {
         Some(inner + 1)
     } else {
@@ -1164,8 +1184,12 @@ fn segment_head_at(tokens: &[ExtractedToken<'_>], pos: usize) -> Option<usize> {
     }
 }
 
-fn segment_close_at(tokens: &[ExtractedToken<'_>], start: usize) -> Option<usize> {
-    segment_head_at(tokens, start)?;
+fn segment_close_at(
+    source: &str,
+    tokens: &[ExtractedToken],
+    start: usize,
+) -> Option<usize> {
+    segment_head_at(source, tokens, start)?;
     let mut depth = 1usize;
     let mut pos = start + 1;
     while let Some(tok) = tokens.get(pos) {
@@ -1174,12 +1198,12 @@ fn segment_close_at(tokens: &[ExtractedToken<'_>], start: usize) -> Option<usize
                 return None;
             }
             Token::LeftBlock => {
-                if segment_head_at(tokens, pos).is_some() {
+                if segment_head_at(source, tokens, pos).is_some() {
                     depth += 1;
                 }
             }
             Token::LeftBlockEnd => {
-                if let Some(after_name) = segment_head_at(tokens, pos) {
+                if let Some(after_name) = segment_head_at(source, tokens, pos) {
                     depth -= 1;
                     if depth == 0 {
                         return match tokens.get(after_name).map(|tok| tok.token) {
@@ -1206,18 +1230,19 @@ pub(super) fn is_block_name(name: &str) -> bool {
 }
 
 pub(super) fn link_name_at<'t>(
-    tokens: &[ExtractedToken<'t>],
+    source: &'t str,
+    tokens: &[ExtractedToken],
     index: usize,
 ) -> Option<Cow<'t, str>> {
     match tokens.get(index + 1) {
         Some(tok) if tok.token == Token::Identifier => {
-            if tok.slice.chars().any(|character| {
+            if tok.slice_in(source).chars().any(|character| {
                 let mut lowercase = character.to_lowercase();
                 lowercase.next() != Some(character) || lowercase.next().is_some()
             }) {
-                Some(Cow::Owned(tok.slice.to_lowercase()))
+                Some(Cow::Owned(tok.slice_in(source).to_lowercase()))
             } else {
-                Some(Cow::Borrowed(tok.slice))
+                Some(Cow::Borrowed(tok.slice_in(source)))
             }
         }
         _ => None,
@@ -1249,11 +1274,11 @@ pub(super) fn prepend_split_close_leftover<'r, 't>(
             let mut children = Vec::with_capacity(container.elements().len() + 1);
             children.push(Element::Text(Cow::Owned(text)));
             children.extend(container.elements().iter().cloned());
-            Elements::Single(Element::Container(Container::new(
+            Elements::Single(Element::Container(Box::new(Container::new(
                 container.ctype(),
                 children,
                 container.attributes().clone(),
-            )))
+            ))))
         }
         elements => elements,
     })
@@ -1394,10 +1419,7 @@ impl OpenInlineScopes {
 pub(super) fn wikidot_tail_closes_open_inline<'r, 't>(
     parser: &Parser<'r, 't>,
     open: OpenInlineScopes,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut scan = parser.clone();
     loop {
         match scan.current().token {
@@ -1468,23 +1490,20 @@ mod targeted_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AcceptsPartial, AttributeMap, CodeBlock, ContainerType, ListType};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -1494,7 +1513,7 @@ mod targeted_tests {
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -1503,11 +1522,11 @@ mod targeted_tests {
     }
 
     fn container(children: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1562,8 +1581,8 @@ mod targeted_tests {
 
     #[test]
     fn list_gap_definition_line_and_simple_token_helpers() {
-        let empty: Vec<ExtractedToken<'_>> = Vec::new();
-        assert!(!post_list_gap_before(&empty, 0));
+        let empty: Vec<ExtractedToken> = Vec::new();
+        assert!(!post_list_gap_before("", &empty, 0));
 
         let tokens = [
             token(Token::LeftBlockEnd, "[[/li]]", 0..7),
@@ -1573,7 +1592,7 @@ mod targeted_tests {
             token(Token::RightBlock, "]]", 11..13),
             token(Token::Whitespace, " ", 13..14),
         ];
-        assert!(post_list_gap_before(&tokens, 6));
+        assert!(post_list_gap_before("[[/li]] ul ]] ", &tokens, 6));
 
         let page_info = PageInfo::dummy();
         let legacy = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
@@ -1588,8 +1607,9 @@ mod targeted_tests {
             &[token(Token::Whitespace, " ", 0..1)],
             1
         ));
-        assert!(!paragraph_break_after_list_close(&empty, 0));
+        assert!(!paragraph_break_after_list_close("", &empty, 0));
         assert!(!paragraph_break_after_list_close(
+            "\n\n\n",
             &[
                 token(Token::LineBreak, "\n", 0..1),
                 token(Token::ParagraphBreak, "\n\n", 1..3),
@@ -1603,11 +1623,11 @@ mod targeted_tests {
     fn control_only_and_format_validation_branches() {
         let hidden_boundary = Element::Delayed(DelayedElement::typography_boundary());
         let mut elements =
-            Elements::Single(Element::Container(crate::tree::Container::new(
+            Elements::Single(Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 vec![hidden_boundary],
                 AttributeMap::new(),
-            )));
+            ))));
         retain_control_only_format(&mut elements, true);
         assert!(matches!(
             &elements,
@@ -1677,8 +1697,14 @@ mod targeted_tests {
             token(Token::Identifier, "iftags", 30..36),
             token(Token::RightBlock, "]]", 36..38),
         ];
-        assert_eq!(segment_close_at(&tokens, 0), Some(10));
-        assert_eq!(segment_close_at(&tokens[..2], 0), None);
+        assert_eq!(
+            segment_close_at("[[iftags[[iftags[[/iftags]][[/iftags]]", &tokens, 0),
+            Some(10)
+        );
+        assert_eq!(
+            segment_close_at("[[iftags[[iftags[[/iftags]][[/iftags]]", &tokens[..2], 0),
+            None
+        );
     }
 
     #[test]
@@ -1791,16 +1817,13 @@ mod targeted_tests_more {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1899,16 +1922,13 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, ParseSuccess, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1919,12 +1939,9 @@ mod targeted_batch4_tests {
 
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "xxxxxxxx";
-        let tokenization = crate::tokenize(source).with_tokens(vec![token(
-            Token::Other,
-            source,
-            10..10,
-        )]);
+        let source = "xxxxxxxxxx";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "", 10..10)]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let mut collected = ParseSuccess::new(Elements::None, Vec::new(), false);
         let close = TripleRunClose {
@@ -1946,7 +1963,7 @@ mod targeted_batch4_tests {
             token(Token::Identifier, "UPPER", 3..8),
         ];
         assert_eq!(
-            link_name_at(&tokens, 0),
+            link_name_at("[[[UPPER", &tokens, 0),
             Some(Cow::Owned("upper".to_string()))
         );
     }

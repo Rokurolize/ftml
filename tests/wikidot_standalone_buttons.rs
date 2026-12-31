@@ -221,7 +221,7 @@ fn wikidot_set_tags_handler_preserves_live_backslash_but_escapes_other_string_da
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let tree = SyntaxTree {
-        elements: vec![Element::StandaloneButton(StandaloneButton {
+        elements: vec![Element::StandaloneButton(Box::new(StandaloneButton {
             action: StandaloneButtonAction::SetTags(vec![
                 TagAlteration::Add(Cow::Borrowed("quote'")),
                 TagAlteration::Add(Cow::Borrowed("slash\\")),
@@ -230,7 +230,7 @@ fn wikidot_set_tags_handler_preserves_live_backslash_but_escapes_other_string_da
             label: Cow::Borrowed("Set"),
             class: None,
             style: None,
-        })],
+        }))],
         ..SyntaxTree::default()
     };
     let output = HtmlRender.render(&tree, &page_info, &settings);
@@ -375,12 +375,12 @@ fn unsafe_style_is_dropped_while_safe_evidenced_style_is_preserved() {
     let page_info = page_info();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
     let tree = SyntaxTree {
-        elements: vec![Element::StandaloneButton(StandaloneButton {
+        elements: vec![Element::StandaloneButton(Box::new(StandaloneButton {
             action: StandaloneButtonAction::Print,
             label: Cow::Borrowed("print"),
             class: None,
             style: Some(Cow::Borrowed("background:url(javascript:alert(1))")),
-        })],
+        }))],
         ..SyntaxTree::default()
     };
     let direct_output = HtmlRender.render(&tree, &page_info, &settings);

@@ -228,7 +228,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::TableOfContents {
                 attributes: AttributeMap::new(),
                 align: Some(Alignment::Right),
-                wikidot_label_spans: Vec::new(),
+                wikidot_label_spans: Box::new(Vec::new()),
             },
             Element::Math(Box::new(MathElement {
                 name: Some(Cow::Borrowed("eq-main")),
@@ -244,13 +244,13 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
             Element::FootnoteBlock {
                 title: None,
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
             Element::BibliographyCite {
-                label: Cow::Borrowed("missing"),
+                label: Box::new(Cow::Borrowed("missing")),
                 brackets: false,
                 inline: true,
             },
@@ -299,30 +299,32 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(Element::List {
                         ltype: ListType::Numbered,
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: false,
                         wikidot_marker_head_spawn: false,
                         wikidot_unclosed: false,
-                        items: vec![ListItem::Elements {
+                        items: Box::new(vec![ListItem::Elements {
                             attributes: AttributeMap::new(),
-                            elements: vec![Element::Text(Cow::Borrowed("nested"))],
-                        }],
+                            elements: Box::new(vec![Element::Text(Cow::Borrowed(
+                                "nested",
+                            ))]),
+                        }]),
                     }),
-                }],
+                }]),
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("Detached"),
                 elements: vec![Element::Text(Cow::Borrowed("partial body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby fallback"))],
-            })),
+            }))),
         ],
         table_of_contents: vec![Element::Text(Cow::Borrowed("TOC entry"))],
         footnotes: vec![vec![Element::Text(Cow::Borrowed("Footnote body"))]],
@@ -352,4 +354,88 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
 
     let include = IncludeRef::page_only(PageRef::parse("component:theme").unwrap());
     assert_eq!(include.page_ref().page(), "component:theme");
+}
+
+#[test]
+fn parse_tree_outlives_tokenization_storage() {
+    let page_info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let source = "[[div]]\nhello **world**\n[[/div]]";
+    let tokens = ftml::tokenize(source);
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &settings).into();
+    drop(tokens);
+    assert!(errors.is_empty(), "{errors:#?}");
+    let output = HtmlRender.render(&tree, &page_info, &settings);
+    assert!(output.body.contains("hello"));
+    assert!(output.body.contains("<strong>world</strong>"));
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_across_layouts_and_repairs() {
+    let mut tagged_page_info = page_info();
+    tagged_page_info.tags = vec![Cow::Borrowed("a")];
+    for (layout, source) in [
+        (
+            Layout::Wikijump,
+            "[[div]]\n* alpha\n* beta\n[[/div]]\n\n[[span]]ok[[/span]]",
+        ),
+        (
+            Layout::Wikidot,
+            "[[div]]\n* alpha\n* beta\n[[/div]]\n\n[[span]]ok[[/span]]",
+        ),
+        (
+            Layout::Wikijump,
+            "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]",
+        ),
+        (
+            Layout::Wikidot,
+            "[[iftags +a]]yes[[/iftags]]\n\n[[iftags -a]]no[[/iftags]]",
+        ),
+        (Layout::Wikidot, "http://example.com[[footnoteblock]]x"),
+        (
+            Layout::Wikidot,
+            "[http://example.com[[footnoteblock]] label]",
+        ),
+    ] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let tokens = ftml::tokenize(source);
+        let (borrowed_tree, borrowed_errors) =
+            ftml::parse(&tokens, &tagged_page_info, &settings).into();
+        let (owned_tree, owned_errors) =
+            ftml::parse_owned(tokens, &tagged_page_info, &settings).into();
+        assert_eq!(owned_tree, borrowed_tree, "{layout:?}: {source:?}");
+        assert_eq!(owned_errors, borrowed_errors, "{layout:?}: {source:?}");
+    }
+}
+
+#[test]
+fn parse_owned_matches_borrowed_parse_after_recursion_retry() {
+    let page_info = PageInfo::dummy();
+    for (layout, prefix) in [
+        (Layout::Wikijump, ""),
+        (Layout::Wikidot, ""),
+        (Layout::Wikidot, "http://example.com[[footnoteblock]]x"),
+        (
+            Layout::Wikidot,
+            "[http://example.com[[footnoteblock]] label]",
+        ),
+        (
+            Layout::Wikijump,
+            "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]",
+        ),
+    ] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let source = format!(
+            "{prefix}{}leaf{}",
+            "[[div]]".repeat(180),
+            "[[/div]]".repeat(180)
+        );
+        let tokens = ftml::tokenize(&source);
+        let (borrowed_tree, borrowed_errors) =
+            ftml::parse(&tokens, &page_info, &settings).into();
+        let (owned_tree, owned_errors) =
+            ftml::parse_owned(tokens, &page_info, &settings).into();
+        assert_eq!(owned_tree, borrowed_tree, "{layout:?}: {prefix:?}");
+        assert_eq!(owned_errors, borrowed_errors, "{layout:?}: {prefix:?}");
+    }
 }

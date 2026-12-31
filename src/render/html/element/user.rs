@@ -155,7 +155,7 @@ fn refcorr94_anonymous_has_no_profile_anchor() {
     let ctx = crate::render::html::test_utils::context(&info);
     for (name, show_avatar) in [("anonymous", false), ("Anonymous", true)] {
         let element = Element::User {
-            name: Cow::Borrowed(name),
+            name: Box::new(Cow::Borrowed(name)),
             show_avatar,
         };
         assert!(wikidot_anchor_user(&ctx, &element).is_none());

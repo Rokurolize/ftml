@@ -44,7 +44,7 @@ fn try_consume_fn<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create color container");
     let starts_line = parser.start_of_line();
-    let head_start = parser.current().span.start;
+    let head_start = parser.current().span_start();
     assert_step(parser, Token::Color)?;
     try_consume_after_open(parser, starts_line, head_start)
 }
@@ -82,7 +82,7 @@ fn try_consume_after_open<'r, 't>(
     let (first_field, first_terminator) =
         collect_text_resolved(parser, RULE_COLOR, color_close, &color_invalid, None)?;
     let body_pipe_prefix = (legacy && is_table_column_token(first_terminator.token))
-        .then(|| text!(&first_terminator.slice[1..]));
+        .then(|| text!(&parser.token_slice(first_terminator)[1..]));
     let (color, background) = (first_field, false);
     let color: Cow<'t, str> = match &color {
         Cow::Borrowed(text) => {
@@ -96,7 +96,7 @@ fn try_consume_after_open<'r, 't>(
                         let source = parser.full_text().inner();
                         let literal =
                             crate::parsing::discard_wikidot_controls(Cow::Borrowed(
-                                &source[head_start..parser.current().span.start],
+                                &source[head_start..parser.current().span_start()],
                             ));
                         return ok!(Element::Text(literal));
                     }
@@ -148,7 +148,7 @@ fn try_consume_after_open<'r, 't>(
 
     let table_owned = legacy && parser.in_wikidot_simple_table_cell();
     if legacy && body_pipe_prefix.is_none() {
-        let body_start = parser.current().span.start;
+        let body_start = parser.current().span_start();
         let source = parser.full_text().inner();
         let hash_count = source[body_start..]
             .bytes()
@@ -156,7 +156,7 @@ fn try_consume_after_open<'r, 't>(
             .count();
         if hash_count >= 3 {
             let hash_end = body_start + hash_count;
-            while parser.current().span.start < hash_end
+            while parser.current().span_start() < hash_end
                 && parser.current().token != Token::InputEnd
             {
                 parser.step()?;
@@ -213,7 +213,7 @@ fn try_consume_after_open<'r, 't>(
     }
     let close = &[ParseCondition::current(Token::Color)][..];
     let invalid = [ParseCondition::current(Token::ParagraphBreak)];
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let quote_cursor =
         (legacy && !table_owned).then(|| QuoteBodyCursorInstallation::install(parser));
     let format_body = legacy && !table_owned;
@@ -300,7 +300,7 @@ fn try_consume_after_open<'r, 't>(
         elements.clear();
     }
     if legacy && body_was_empty {
-        let body_had_tokens = terminator.span.start != body_start;
+        let body_had_tokens = terminator.span_start() != body_start;
         if body_had_tokens && !table_owned && closed_by_color {
             return ok!(paragraph_safe; Elements::None, errors);
         }
@@ -314,7 +314,7 @@ fn try_consume_after_open<'r, 't>(
         && ws_color_space_survives(
             parser.full_text().inner(),
             head_start,
-            terminator.span.end,
+            terminator.span_end(),
             table_owned,
         );
     let trailing_break_space = legacy
@@ -324,7 +324,7 @@ fn try_consume_after_open<'r, 't>(
         && matches!(elements.last(), Some(Element::LineBreak))
         && trailing_break_space_survives(
             parser.full_text().inner(),
-            terminator.span.end,
+            terminator.span_end(),
             table_owned,
         );
     let leading_run_eaten = legacy
@@ -340,7 +340,7 @@ fn try_consume_after_open<'r, 't>(
             .full_text()
             .inner()
             .as_bytes()
-            .get(first_terminator.span.end)
+            .get(first_terminator.span_end())
             .is_some_and(|byte| matches!(byte, b' ' | b'\t'));
     let element = color_element(spec, elements);
     let mut output = Vec::with_capacity(3);
@@ -424,11 +424,11 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
     rule: Rule,
     close: &[ParseCondition],
     invalid: &[ParseCondition],
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let terminator = loop {
         let body = collect_consume_keep(parser, rule, close, invalid, None)?;
         let ((new_elements, term), new_errors, new_safe) = body.into();
@@ -436,7 +436,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
         paragraph_safe &= new_safe;
         if term.token == Token::Color
             && elements.is_empty()
-            && term.span.start == body_start
+            && term.span_start() == body_start
         {
             elements.push(text!("##"));
             continue;
@@ -467,7 +467,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
 fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
     let remaining = parser.remaining();
     let total = remaining.len() + 1;
-    let token_at = |index: usize| -> &ExtractedToken<'_> {
+    let token_at = |index: usize| -> &ExtractedToken {
         if index == 0 {
             parser.current()
         } else {
@@ -483,7 +483,7 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
             return String::new();
         }
         token_at(cursor)
-            .slice
+            .slice_in(parser.full_text().inner())
             .trim_end_matches('_')
             .to_ascii_lowercase()
     };
@@ -499,8 +499,8 @@ fn swallowed_color_close_url_start(parser: &Parser<'_, '_>) -> Option<usize> {
                 }
             }
             Token::Url | Token::UrlStar => {
-                if wikidot_url_trailing_contains_color_close(token.slice) {
-                    return Some(token.span.start);
+                if wikidot_url_trailing_contains_color_close(parser.token_slice(token)) {
+                    return Some(token.span_start());
                 }
             }
             Token::LeftBlock | Token::LeftBlockStar => {
@@ -537,23 +537,25 @@ fn collect_color_body_swallowed_url_close<'r, 't>(
     _rule: Rule,
     url_start: usize,
     swallowed_tail: &mut Option<String>,
-) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken<'t>)> {
+) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_safe = true;
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let terminator = loop {
         let current = parser.current();
         match current.token {
             Token::ParagraphBreak | Token::InputEnd => {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            Token::Color if current.span.start != body_start || !elements.is_empty() => {
+            Token::Color
+                if current.span_start() != body_start || !elements.is_empty() =>
+            {
                 break current;
             }
             _ => {}
         }
-        let at_url = current.span.start == url_start;
+        let at_url = current.span_start() == url_start;
         let success = consume(parser)?;
         let (step_elements, step_errors, step_safe) = success.into();
         errors.extend(step_errors);
@@ -685,7 +687,7 @@ fn split_swallowed_mono_close<'t>(
     let Element::Container(mono) = elements.remove(mono_index) else {
         unreachable!("split search requires a monospace container");
     };
-    let children: Vec<Element<'t>> = mono.into();
+    let children: Vec<Element<'t>> = (*mono).into();
     let hash_at = children
         .iter()
         .position(|child| matches!(child, Element::Text(text) if text.contains("##")))?;
@@ -706,19 +708,19 @@ fn split_swallowed_mono_close<'t>(
     post.extend(children[hash_at + 1..].iter().cloned());
     elements.insert(
         mono_index,
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Monospace,
             pre,
             AttributeMap::new(),
-        )),
+        ))),
     );
     let mut tail: Vec<Element<'t>> = Vec::new();
     if !post.is_empty() {
-        tail.push(Element::Container(Container::new(
+        tail.push(Element::Container(Box::new(Container::new(
             ContainerType::Monospace,
             post,
             AttributeMap::new(),
-        )));
+        ))));
     }
     tail.extend(elements.drain(mono_index + 1..));
     Some(tail)
@@ -773,7 +775,7 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let Some(Element::Container(strike)) = slot.pop() else {
         unreachable!();
     };
-    let mut children: Vec<Element<'t>> = strike.into();
+    let mut children: Vec<Element<'t>> = (*strike).into();
     children.pop();
     slot.push(text!("--"));
     slot.extend(children);
@@ -862,11 +864,11 @@ fn collect_crossed_bold_color<'r, 't>(
     let (trailing, mut trailing_errors, trailing_safe) = trailing.into();
     errors.append(&mut trailing_errors);
 
-    let colored = Element::Container(Container::new(
+    let colored = Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         colored,
         AttributeMap::new(),
-    ));
+    )));
     let color = color_element(spec, vec![colored]);
     let mut elements = Vec::with_capacity(3);
     if let Some(leading_space) = leading_space {
@@ -874,11 +876,11 @@ fn collect_crossed_bold_color<'r, 't>(
     }
     elements.push(color);
     if !trailing.is_empty() {
-        let trailing = Element::Container(Container::new(
+        let trailing = Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             trailing,
             AttributeMap::new(),
-        ));
+        )));
         elements.push(trailing);
     }
 
@@ -1179,12 +1181,8 @@ mod targeted_color_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -1241,16 +1239,15 @@ mod targeted_color_tests {
     fn color_helper_direct_edges() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let shape = crate::tokenize("");
-
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("[[ ").with_tokens(vec![
             tok(Token::LeftBlock, "[[", 0..2),
             tok(Token::Whitespace, " ", 2..3),
         ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(swallowed_color_close_url_start(&parser).is_none());
 
-        let tokenization = shape.with_tokens(vec![tok(Token::Color, "##", 0..2)]);
+        let tokenization =
+            crate::tokenize("##").with_tokens(vec![tok(Token::Color, "##", 0..2)]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(swallowed_color_close_url_start(&parser).is_none());
 
@@ -1263,16 +1260,16 @@ mod targeted_color_tests {
         assert!(trailing_break_space_survives("##|", 2, false));
 
         for input in ["a##b", "##ab", "ab##", "a##b##c"] {
-            let mut elements = vec![Element::Container(Container::new(
+            let mut elements = vec![Element::Container(Box::new(Container::new(
                 ContainerType::Monospace,
                 vec![Element::Text(Cow::Borrowed(input))],
                 AttributeMap::new(),
-            ))];
+            )))];
             let tail = split_swallowed_mono_close(&mut elements);
             assert!(tail.is_some(), "{input}");
         }
 
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("**##").with_tokens(vec![
             tok(Token::Bold, "**", 0..2),
             tok(Token::Color, "##", 2..4),
             tok(Token::InputEnd, "", 4..4),
@@ -1280,7 +1277,7 @@ mod targeted_color_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!has_crossed_bold_close(&parser));
 
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("**##").with_tokens(vec![
             tok(Token::Bold, "**", 0..2),
             tok(Token::Color, "##", 2..4),
         ]);
@@ -1348,7 +1345,7 @@ mod targeted_batch4_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tok =
-            |token, slice, span| crate::parsing::ExtractedToken { token, slice, span };
+            |token, slice, span| crate::parsing::ExtractedToken::new(token, slice, span);
         let source = "x ##orange| **ORANGE##-PRIME:**";
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::Other, "x", 0..1),

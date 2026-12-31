@@ -57,8 +57,8 @@ fn simple_table_has_following_triple_comma(parser: &Parser<'_, '_>) -> bool {
             continue;
         }
         if tok.token == Token::Other
-            && tok.slice.len() >= 3
-            && tok.slice.bytes().all(|byte| byte == b',')
+            && tok.len() >= 3
+            && parser.token_slice(tok).bytes().all(|byte| byte == b',')
         {
             result = true;
             break;
@@ -96,7 +96,7 @@ fn try_consume_fn<'r, 't>(
         parser.mark_wikidot_simple_table_crossed_closer(Token::Subscript);
         return ok!(Elements::None);
     }
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let triple = triple_run_close(parser, Token::Subscript, b',');
     validate_reachable_close(
@@ -241,16 +241,8 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

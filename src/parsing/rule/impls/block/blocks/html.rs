@@ -83,11 +83,11 @@ fn parse_fn<'r, 't>(
         let source = parser.full_text().inner();
         let mut owner = parser.clone();
         let _ = owner.get_body_text(&BLOCK_HTML)?;
-        let owner_end = owner.current().span.start;
+        let owner_end = owner.current().span_start();
         let generated = owner.generated_in_range(opener_start..owner_end);
         let has_runtime = std::iter::once(parser.current())
             .chain(parser.remaining())
-            .take_while(|token| token.span.start < owner_end)
+            .take_while(|token| token.span_start() < owner_end)
             .any(|token| token.token == Token::RuntimeText);
         if generated.is_empty()
             && !has_runtime
@@ -122,7 +122,7 @@ fn parse_fn<'r, 't>(
         return success_elements(elements);
     }
 
-    let body_content_start = parser.current().span.start;
+    let body_content_start = parser.current().span_start();
     let html = parser.get_body_text(&BLOCK_HTML)?;
     let fused_residual = parser.settings().layout.legacy()
         && parser
@@ -217,7 +217,7 @@ fn parse_fn<'r, 't>(
             || wikidot_preceding_line_opens_inline_scope(
                 source,
                 opener_start,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
             || parser.wikidot_break_join_head(opener_start)
             || after_continued_line);
@@ -239,7 +239,7 @@ fn parse_fn<'r, 't>(
         );
     }
     let element = Element::Html {
-        contents: stored_html.clone(),
+        contents: Box::new(stored_html.clone()),
         attributes,
     };
     parser.push_html_block(stored_html);
@@ -747,7 +747,7 @@ mod targeted_batch4_tests {
         let source = "[[html]]x[[/html]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().unwrap();
         }
         parser.set_native_blockquote_depth(Some(1));
@@ -759,13 +759,13 @@ mod targeted_batch4_tests {
 
         let mut tokens = tokenization.tokens().to_vec();
         for token in &mut tokens {
-            if token.span.start == 8 && token.span.end == 9 {
+            if token.span_start() == 8 && token.span_end() == 9 {
                 token.token = Token::RuntimeText;
             }
         }
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().unwrap();
         }
         let result = parse_fn(&mut parser, "html", 0, false, false, false);

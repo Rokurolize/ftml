@@ -597,10 +597,10 @@ fn multiline_item_newline_policy_is_wikidot_only() {
             panic!("expected two Wikidot items, got {items:?}");
         };
         assert_eq!(
-            alpha,
+            alpha.as_slice(),
             &[Element::Text(Cow::Borrowed("ALPHA")), Element::LineBreak]
         );
-        assert_eq!(beta, &[Element::Text(Cow::Borrowed("BETA"))]);
+        assert_eq!(beta.as_slice(), &[Element::Text(Cow::Borrowed("BETA"))]);
     });
 
     with_parse_layout(source, Layout::Wikijump, |tree, errors| {
@@ -617,9 +617,9 @@ fn multiline_item_newline_policy_is_wikidot_only() {
         else {
             panic!("expected two Wikijump items, got {items:?}");
         };
-        assert_eq!(alpha, &[Element::Text(Cow::Borrowed("ALPHA"))]);
+        assert_eq!(alpha.as_slice(), &[Element::Text(Cow::Borrowed("ALPHA"))]);
         assert_eq!(
-            beta,
+            beta.as_slice(),
             &[
                 Element::LineBreak,
                 Element::Text(Cow::Borrowed("BETA")),

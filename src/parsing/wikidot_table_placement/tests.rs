@@ -375,11 +375,11 @@ fn cap3215_a1_quote_with_nonparagraph_child_rejected() {
 fn container_elements_mut_matches_only_containers() {
     let mut text = Element::Text(Cow::Borrowed("x"));
     assert!(container_elements_mut(&mut text).is_none());
-    let mut container = Element::Container(Container::new(
+    let mut container = Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![Element::LineBreak],
         AttributeMap::new(),
-    ));
+    )));
     let elements = container_elements_mut(&mut container).expect("container");
     assert_eq!(elements.len(), 1);
     elements.push(Element::LineBreak);
@@ -392,30 +392,30 @@ fn container_elements_mut_matches_only_containers() {
 #[test]
 fn split_literal_rejects_non_blockquote_quote_container() {
     let mut children = vec![
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
-        Element::Container(Container::new(
+        ))),
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
+        ))),
         Element::Text(Cow::Borrowed("nested")),
         Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items: Vec::new(),
+            items: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
         },
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        )),
+        ))),
     ];
     let mut pending = table(Vec::new());
     assert!(split_literal(&mut children, &mut pending).is_none());
@@ -565,12 +565,14 @@ pub(super) fn projcov_settings() -> WikitextSettings {
 fn projcov_remove_donated_paragraph_recurses_through_containers() {
     let donated = "donated";
     let wrap_cases: Vec<Element<'static>> = vec![
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![projcov_para(donated)],
             AttributeMap::new(),
-        )),
-        Element::Table(table(vec![row(cell(vec![projcov_para(donated)]))])),
+        ))),
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(
+            donated,
+        )]))]))),
         Element::TabView(vec![TabViewItem::Content(vec![projcov_para(donated)])]),
         Element::TabView(vec![TabViewItem::Tab(Tab {
             label: Cow::Borrowed("t"),
@@ -581,7 +583,7 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
         Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: vec![projcov_para(donated)],
+            elements: Box::new(vec![projcov_para(donated)]),
         },
         Element::Color(Box::new(ColorElement {
             color: Cow::Borrowed("red"),
@@ -618,10 +620,10 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![projcov_para(donated)],
-            }],
+                elements: Box::new(vec![projcov_para(donated)]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -629,19 +631,19 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::List {
                     ltype: ListType::Bullet,
                     attributes: AttributeMap::new(),
-                    items: vec![ListItem::Elements {
+                    items: Box::new(vec![ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![projcov_para(donated)],
-                    }],
+                        elements: Box::new(vec![projcov_para(donated)]),
+                    }]),
                     wikidot_explicit_block: false,
                     wikidot_unclosed: false,
                     wikidot_marker_head_spawn: false,
                 }),
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -658,39 +660,43 @@ fn projcov_remove_donated_paragraph_recurses_through_containers() {
         }]),
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![projcov_para(donated)],
+            elements: Box::new(vec![projcov_para(donated)]),
         })),
         Element::Partial(PartialElement::ListItem(ListItem::SubList {
             element: Box::new(Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![ListItem::Elements {
+                items: Box::new(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![projcov_para(donated)],
-                }],
+                    elements: Box::new(vec![projcov_para(donated)]),
+                }]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: false,
                 wikidot_marker_head_spawn: false,
             }),
         })),
-        Element::Partial(PartialElement::TableRow(row(cell(vec![projcov_para(
+        Element::Partial(PartialElement::TableRow(Box::new(row(cell(vec![
+            projcov_para(donated),
+        ]))))),
+        Element::Partial(PartialElement::TableCell(Box::new(cell(vec![
+            projcov_para(donated),
+        ])))),
+        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_para(
             donated,
-        )])))),
-        Element::Partial(PartialElement::TableCell(cell(vec![projcov_para(donated)]))),
-        Element::Partial(PartialElement::WikidotFoster(vec![projcov_para(donated)])),
-        Element::Partial(PartialElement::WikidotCollapsibleTail(vec![projcov_para(
-            donated,
-        )])),
-        Element::Partial(PartialElement::Tab(Tab {
+        )]))),
+        Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+            projcov_para(donated),
+        ]))),
+        Element::Partial(PartialElement::Tab(Box::new(Tab {
             label: Cow::Borrowed("t"),
             elements: vec![projcov_para(donated)],
             wikidot_label_spans: Vec::new(),
             wikidot_row_cut: None,
-        })),
-        Element::Partial(PartialElement::RubyText(RubyText {
+        }))),
+        Element::Partial(PartialElement::RubyText(Box::new(RubyText {
             attributes: AttributeMap::new(),
             elements: vec![projcov_para(donated)],
-        })),
+        }))),
     ];
     for (index, element) in wrap_cases.into_iter().enumerate() {
         let mut elements = vec![element];
@@ -713,9 +719,11 @@ fn projcov_finish_foster_donation_requires_a_table() {
     let mut not_table = projcov_para("x");
     assert!(!finish_foster_donation(&mut not_table, "donated"));
     let mut all_donated =
-        Element::Table(table(vec![row(cell(vec![projcov_para("donated")]))]));
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para(
+            "donated",
+        )]))])));
     assert!(!finish_foster_donation(&mut all_donated, "donated"));
-    let mut one_missing = Element::Table(Table {
+    let mut one_missing = Element::Table(Box::new(Table {
         table_type: TableType::Advanced,
         attributes: AttributeMap::new(),
         rows: vec![TableRow {
@@ -725,7 +733,7 @@ fn projcov_finish_foster_donation_requires_a_table() {
                 cell(vec![projcov_para("kept")]),
             ],
         }],
-    });
+    }));
     assert!(finish_foster_donation(&mut one_missing, "donated"));
 }
 
@@ -751,19 +759,19 @@ fn projcov_donated_tail_text_strips_closer_chains() {
 fn projcov_foster_donation_rejects_without_table_tail() {
     let mut elements = vec![
         projcov_text("no closer here"),
-        Element::Table(table(vec![row(cell(vec![projcov_para("b")]))])),
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para("b")]))]))),
     ];
     assert_eq!(foster_donation(&mut elements, 1), None);
     let mut foster_first = vec![
-        Element::Partial(PartialElement::WikidotFoster(vec![projcov_text(
+        Element::Partial(PartialElement::WikidotFoster(Box::new(vec![projcov_text(
             "still no closer",
-        )])),
-        Element::Table(table(vec![row(cell(vec![projcov_para("b")]))])),
+        )]))),
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para("b")]))]))),
     ];
     assert_eq!(foster_donation(&mut foster_first, 1), None);
-    let mut at_zero = vec![Element::Table(table(vec![row(cell(vec![projcov_para(
-        "b",
-    )]))]))];
+    let mut at_zero = vec![Element::Table(Box::new(table(vec![row(cell(vec![
+        projcov_para("b"),
+    ]))])))];
     assert_eq!(foster_donation(&mut at_zero, 0), None);
 }
 
@@ -771,17 +779,20 @@ fn projcov_foster_donation_rejects_without_table_tail() {
 fn projcov_repair_host_tables_foster_donation_drains_the_tail_run() {
     let page = PageInfo::dummy();
     let settings = projcov_settings();
-    let heading = Element::Container(Container::new(
+    let heading = Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: HeadingLevel::One,
             has_toc: false,
         }),
         vec![projcov_text("[[table]][[row]][[cell]]")],
         AttributeMap::new(),
-    ));
+    )));
     let mut elements = vec![
         projcov_text("[[/cell]][[/row]][[/table]] z"),
-        Element::Table(table(vec![row(cell(vec![heading, projcov_para("b")]))])),
+        Element::Table(Box::new(table(vec![row(cell(vec![
+            heading,
+            projcov_para("b"),
+        ]))]))),
     ];
     repair_host_tables(&mut elements, &page, &settings);
     assert_eq!(elements.len(), 1);
@@ -794,7 +805,7 @@ fn projcov_repair_host_tables_depth_limit_is_a_no_op() {
     let settings = projcov_settings();
     let mut elements = vec![
         projcov_text("x[[/table]]"),
-        Element::Table(table(vec![row(cell(vec![projcov_para("b")]))])),
+        Element::Table(Box::new(table(vec![row(cell(vec![projcov_para("b")]))]))),
     ];
     HOST_TABLE_DEPTH.with(|cell| cell.set(HOST_TABLE_MAX_DEPTH));
     repair_host_tables(&mut elements, &page, &settings);
@@ -812,17 +823,17 @@ fn projcov_append_to_innermost_descends_into_absorbing_list() {
     let inner_list = Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::new(),
-        items: vec![ListItem::Elements {
+        items: Box::new(vec![ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: inner_elements,
-        }],
+            elements: Box::new(inner_elements),
+        }]),
         wikidot_explicit_block: false,
         wikidot_unclosed: false,
         wikidot_marker_head_spawn: false,
     };
     let mut items = vec![ListItem::Elements {
         attributes: AttributeMap::new(),
-        elements: vec![inner_list],
+        elements: Box::new(vec![inner_list]),
     }];
     append_to_innermost(&mut items, &ctx, vec![projcov_para("rest")]);
     let ListItem::Elements { elements, .. } = &items[0] else {
@@ -987,11 +998,11 @@ fn projcov_remainder_elements_rejects_mismatched_chunks() {
     };
     let not_container = vec![projcov_text("x")];
     assert!(remainder_elements(&not_container, &region(true, vec![0])).is_none());
-    let wrong_container = vec![Element::Container(Container::new(
+    let wrong_container = vec![Element::Container(Box::new(Container::new(
         ContainerType::Div,
         vec![projcov_text("x")],
         AttributeMap::new(),
-    ))];
+    )))];
     assert!(remainder_elements(&wrong_container, &region(true, vec![0])).is_none());
     let text_chunk = vec![projcov_text("tail")];
     assert!(remainder_elements(&text_chunk, &region(false, Vec::new())).is_none());
@@ -1009,27 +1020,27 @@ fn projcov_repair_heading_within_line_rejects_non_headings() {
     assert!(!repair_heading_within_line(&mut ctx, &mut text_only, 0));
     let mut paragraph = vec![projcov_para("x")];
     assert!(!repair_heading_within_line(&mut ctx, &mut paragraph, 0));
-    let mut empty_heading = vec![Element::Container(Container::new(
+    let mut empty_heading = vec![Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: HeadingLevel::One,
             has_toc: false,
         }),
         Vec::new(),
         AttributeMap::new(),
-    ))];
+    )))];
     assert!(!repair_heading_within_line(&mut ctx, &mut empty_heading, 0));
 }
 
 #[test]
 fn projcov_finish_within_line_heading_removes_blank_removable_heading() {
-    let heading = Element::Container(Container::new(
+    let heading = Element::Container(Box::new(Container::new(
         ContainerType::Header(Heading {
             level: HeadingLevel::One,
             has_toc: false,
         }),
         Vec::new(),
         AttributeMap::new(),
-    ));
+    )));
     let mut elements = vec![heading];
     let done = finish_within_line_heading(
         &mut elements,
@@ -1058,9 +1069,9 @@ fn projcov_repair_heading_and_list_host_reject_wrong_hosts() {
     let mut sublist_only = vec![Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::new(),
-        items: vec![ListItem::SubList {
+        items: Box::new(vec![ListItem::SubList {
             element: Box::new(projcov_para("x")),
-        }],
+        }]),
         wikidot_explicit_block: false,
         wikidot_unclosed: false,
         wikidot_marker_head_spawn: false,
@@ -1071,17 +1082,17 @@ fn projcov_repair_heading_and_list_host_reject_wrong_hosts() {
 #[test]
 fn remove_donated_paragraph_descends_into_anchor_and_color() {
     fn donated() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("donated"))],
             AttributeMap::new(),
-        ))
+        )))
     }
 
     let mut elements = vec![Element::Anchor {
         target: None,
         attributes: AttributeMap::new(),
-        elements: vec![donated()],
+        elements: Box::new(vec![donated()]),
     }];
     assert!(remove_donated_paragraph(&mut elements, "donated"));
     assert_eq!(
@@ -1089,7 +1100,7 @@ fn remove_donated_paragraph_descends_into_anchor_and_color() {
         [Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
         }]
     );
 
@@ -1113,7 +1124,7 @@ fn remove_donated_paragraph_descends_into_anchor_and_color() {
     let mut elements = vec![Element::Anchor {
         target: None,
         attributes: AttributeMap::new(),
-        elements: vec![donated()],
+        elements: Box::new(vec![donated()]),
     }];
     assert!(!remove_donated_paragraph(&mut elements, "other"));
 }

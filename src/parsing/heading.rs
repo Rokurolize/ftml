@@ -185,7 +185,7 @@ fn has_tidy_anchor_attribute(attributes: &AttributeMap<'_>) -> bool {
     ["id", "name"].iter().any(|key| {
         attributes
             .get()
-            .get(*key)
+            .get(key)
             .is_some_and(|value| !value.is_empty())
     })
 }
@@ -203,15 +203,19 @@ mod tests {
         has_toc: bool,
         elements: Vec<Element<'t>>,
     ) -> Element<'t> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(Heading { level, has_toc }),
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn span<'t>(elements: Vec<Element<'t>>, attributes: AttributeMap<'t>) -> Element<'t> {
-        Element::Container(Container::new(ContainerType::Span, elements, attributes))
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            elements,
+            attributes,
+        )))
     }
 
     #[cfg(feature = "html")]

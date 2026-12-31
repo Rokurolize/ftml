@@ -171,7 +171,7 @@ fn render_iframe_with_url_and_attributes(
 ) -> String {
     let tree = SyntaxTree {
         elements: vec![Element::Iframe {
-            url: Cow::Borrowed(url),
+            url: Box::new(Cow::Borrowed(url)),
             attributes,
         }],
         ..SyntaxTree::default()
@@ -293,8 +293,8 @@ fn unsafe_triple_url_scheme_is_not_rendered_into_href() {
         let tree = SyntaxTree {
             elements: vec![Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(Cow::Borrowed(url)),
-                label: LinkLabel::Text(Cow::Borrowed("click")),
+                link: Box::new(LinkLocation::Url(Cow::Borrowed(url))),
+                label: Box::new(LinkLabel::Text(Cow::Borrowed("click"))),
                 target: None,
             }],
             ..SyntaxTree::default()
@@ -312,8 +312,8 @@ fn unsafe_triple_url_scheme_is_not_rendered_into_href() {
         let tree = SyntaxTree {
             elements: vec![Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(Cow::Borrowed(url)),
-                label: LinkLabel::Text(Cow::Borrowed("click")),
+                link: Box::new(LinkLocation::Url(Cow::Borrowed(url))),
+                label: Box::new(LinkLabel::Text(Cow::Borrowed("click"))),
                 target: None,
             }],
             ..SyntaxTree::default()
@@ -446,15 +446,15 @@ fn mismatched_link_labels_render_fallback_text() {
         elements: vec![
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Page(PageRef::page_only("target-page")),
-                label: LinkLabel::Url,
+                link: Box::new(LinkLocation::Page(PageRef::page_only("target-page"))),
+                label: Box::new(LinkLabel::Url),
                 target: None,
             },
             Element::Text(Cow::Borrowed(" ")),
             Element::Link {
                 ltype: LinkType::Direct,
-                link: LinkLocation::Url(Cow::Borrowed("https://example.com")),
-                label: LinkLabel::Page,
+                link: Box::new(LinkLocation::Url(Cow::Borrowed("https://example.com"))),
+                label: Box::new(LinkLabel::Page),
                 target: None,
             },
         ],
@@ -653,26 +653,26 @@ fn malformed_partial_elements_render_fallback_html() {
         elements: vec![
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Borrowed("partial"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("partial"))]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(Cow::Borrowed("sublist"))),
             })),
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
-            Element::Partial(PartialElement::TableCell(table_cell("cell"))),
-            Element::Partial(PartialElement::Tab(Tab {
+            }))),
+            Element::Partial(PartialElement::TableCell(Box::new(table_cell("cell")))),
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            }))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby"))],
-            })),
+            }))),
         ],
         ..SyntaxTree::default()
     };
@@ -701,7 +701,7 @@ fn malformed_partial_elements_render_fallback_text() {
         (
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![],
+                elements: Box::new(vec![]),
             })),
             "",
         ),
@@ -712,30 +712,30 @@ fn malformed_partial_elements_render_fallback_text() {
             "sublist",
         ),
         (
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
+            }))),
             "row-cell",
         ),
         (
-            Element::Partial(PartialElement::TableCell(table_cell("cell"))),
+            Element::Partial(PartialElement::TableCell(Box::new(table_cell("cell")))),
             "cell",
         ),
         (
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             "tab-label\ntab-body",
         ),
         (
-            Element::Partial(PartialElement::RubyText(RubyText {
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![Element::Text(Cow::Borrowed("ruby"))],
-            })),
+            }))),
             "(ruby)",
         ),
     ];
@@ -753,24 +753,24 @@ fn malformed_partial_elements_render_fallback_text() {
         (
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(Cow::Borrowed("partial"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("partial"))]),
             })),
             "prefix\npartial",
         ),
         (
-            Element::Partial(PartialElement::TableRow(TableRow {
+            Element::Partial(PartialElement::TableRow(Box::new(TableRow {
                 attributes: AttributeMap::new(),
                 cells: vec![table_cell("row-cell")],
-            })),
+            }))),
             "prefix\nrow-cell",
         ),
         (
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: Cow::Borrowed("tab-label"),
                 elements: vec![Element::Text(Cow::Borrowed("tab-body"))],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             "prefix\ntab-label\ntab-body",
         ),
     ] {

@@ -74,7 +74,7 @@ fn skip_newline<'r, 't>(
                 && parser.wikidot_li_pairing_depth() > 0)
             && !wikidot_explicit_li_first_line_suppresses_at(
                 &next_line,
-                next_line.current().span.start,
+                next_line.current().span_start(),
             )
         {
             return ok!(Elements::None);
@@ -106,7 +106,7 @@ fn skip_newline<'r, 't>(
                 && parser.wikidot_li_pairing_depth() > 0)
             && !wikidot_explicit_li_first_line_suppresses_at(
                 parser,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
         {
             // The deleted comment hid the physical line start; restore it
@@ -124,26 +124,26 @@ fn parse_definition_list<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create a definition list");
 
-    if parser.wikidot_footnote_zone_blocks(parser.current().span.start) {
+    if parser.wikidot_footnote_zone_blocks(parser.current().span_start()) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span.start)
+    if parser.wikidot_scored_div_first_line_suppresses_at(parser.current().span_start())
         || parser
-            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span.end)
+            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span_end())
         || (parser.settings().layout.legacy()
             && (((parser.quote_body_cursor().is_some()
                 || parser.native_blockquote_depth().is_some())
                 && !in_wikidot_bibliography_body(parser)
                 && parser
-                    .wikidot_line_follows_explicit_list(parser.current().span.start))
+                    .wikidot_line_follows_explicit_list(parser.current().span_start()))
                 || wikidot_heading_scored_anchor_close_suppresses_at(
                     parser.full_text().inner(),
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 )
                 || wikidot_deflist_scored_anchor_hr_eof_suppresses_at(
                     parser.full_text().inner(),
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 )))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -156,10 +156,10 @@ fn parse_definition_list<'r, 't>(
         && !parser.in_wikidot_span_body()
         && (line_joins_scored_closer(
             parser.full_text().inner(),
-            parser.current().span.start,
+            parser.current().span_start(),
         ) || line_run_loses_its_end(
             parser.full_text().inner(),
-            parser.current().span.start,
+            parser.current().span_start(),
             &[
                 ScoredConstruct::Anchor,
                 ScoredConstruct::Span,
@@ -174,7 +174,7 @@ fn parse_definition_list<'r, 't>(
     if !in_wikidot_bibliography_body(parser)
         && wikidot_explicit_li_first_line_suppresses_at(
             parser,
-            parser.current().span.start,
+            parser.current().span_start(),
         )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -468,10 +468,7 @@ enum WikidotDefinitionBlock<'t> {
 fn try_wikidot_definition_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<Option<WikidotDefinitionBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<WikidotDefinitionBlock<'t>>, ParseError> {
     let state = parser.get_mutable_state();
     let mut candidate = parser.clone();
     candidate.set_in_wikidot_definition_list_line(true);
@@ -497,7 +494,7 @@ where
 
     if name.eq_ignore_ascii_case("table") {
         let source = candidate.full_text().inner();
-        let start = candidate.current().span.start;
+        let start = candidate.current().span_start();
         let line_end = source[start..]
             .find('\n')
             .map_or(source.len(), |offset| start + offset);
@@ -505,7 +502,7 @@ where
         let mut block_parser = candidate.clone_with_rule(super::RULE_BLOCK);
         block_parser.set_in_wikidot_definition_list_line(false);
         if let Ok(parsed) = super::RULE_BLOCK.try_consume(&mut block_parser)
-            && block_parser.current().span.start <= line_end
+            && block_parser.current().span_start() <= line_end
         {
             let (elements, block_errors, _) = parsed.into();
             let mut value_elements: Vec<Element<'t>> = elements.into_iter().collect();
@@ -533,7 +530,7 @@ where
             }
         }
 
-        while candidate.current().span.start < line_end
+        while candidate.current().span_start() < line_end
             && candidate.current().token != Token::InputEnd
         {
             candidate.step()?;
@@ -598,10 +595,7 @@ where
 fn take_same_line_definition<'r, 't>(
     parser: &mut Parser<'r, 't>,
     errors: &mut Vec<ParseError>,
-) -> Result<Option<DefinitionListItem<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<DefinitionListItem<'t>>, ParseError> {
     if parser.current().token != Token::Whitespace {
         return Ok(None);
     }
@@ -637,10 +631,7 @@ fn scan_item<'r, 't>(
     residue_span_close: &mut Option<Element<'t>>,
     residue_collapsible_body: &mut Option<Vec<Element<'t>>>,
     trailing_after_dl: &mut Vec<Element<'t>>,
-) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>> {
     trace!("Trying to parse a definition list item pair");
 
     let mut errors = Vec::new();
@@ -659,7 +650,7 @@ where
     }
 
     parser.step()?;
-    let prefix_ws_extra = parser.current().slice.chars().count() > 1;
+    let prefix_ws_extra = parser.current_slice().chars().count() > 1;
     parser.step()?;
 
     let restore_line = if parser.settings().layout.legacy() {
@@ -693,7 +684,7 @@ where
                 && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
                     &value_elements,
                 )
-                && !parser.full_text().inner()[..last.span.start]
+                && !parser.full_text().inner()[..last.span_start()]
                     .ends_with([' ', '\t'])
             {
                 parser.set_in_wikidot_definition_list_line(
@@ -733,7 +724,7 @@ where
     };
 
     let mut should_break = matches!(last.token, Token::ParagraphBreak | Token::InputEnd);
-    let before_scored_alias_pos = parser.current().span.start;
+    let before_scored_alias_pos = parser.current().span_start();
     let dl_trailing_space_before_break = parser
         .full_text()
         .inner()
@@ -761,7 +752,7 @@ where
         degrade_wikidot_deflist_post_hr_tail(
             parser.full_text().inner(),
             before_scored_alias_pos,
-            parser.current().span.start,
+            parser.current().span_start(),
             &mut value_elements,
         );
         should_break = true;
@@ -808,7 +799,7 @@ where
         }) || (parser.in_wikidot_anchor_body()
             && super::list::wikidot_innermost_anchor_before_is_scored(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             )))
     {
         let mut close_probe = parser.clone();
@@ -821,7 +812,7 @@ where
         if close_probe
             .full_text()
             .inner()
-            .get(close_probe.current().span.start..)
+            .get(close_probe.current().span_start()..)
             .is_some_and(|rest| {
                 rest.get(..6)
                     .is_some_and(|head| head.eq_ignore_ascii_case("[[/a]]"))
@@ -872,7 +863,7 @@ where
                 && parser
                     .full_text()
                     .inner()
-                    .get(..parser.current().span.start)
+                    .get(..parser.current().span_start())
                     .is_some_and(|prefix| {
                         prefix
                             .trim_end_matches([' ', '\t', '\r', '\n'])
@@ -974,17 +965,14 @@ fn wikidot_scored_explicit_list_tail_follows(source: &str, pos: usize) -> bool {
     false
 }
 
-fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_followed_by_scored_explicit_list<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftBlock
         || parser.in_wikidot_advanced_table_cell_body()
     {
         return false;
     }
-    let pos = parser.current().span.start;
+    let pos = parser.current().span_start();
     let source = parser.full_text().inner();
     let Some(before_nl) = source
         .get(..pos)
@@ -1028,10 +1016,7 @@ fn starts_definition_item<'r, 't>(parser: &Parser<'r, 't>) -> bool {
 /// classification, so the list continues across it; a space after the
 /// comment keeps the follower literal. Probes on a clone, and the caller
 /// consumes the run for real when this holds.
-fn comment_glued_definition_item_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn comment_glued_definition_item_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if !parser.settings().layout.legacy()
         || parser.current().token != Token::LeftComment
         || !parser.start_of_line()
@@ -1125,7 +1110,7 @@ fn starts_wikidot_bibliography_item(parser: &Parser<'_, '_>) -> bool {
         && parser.current().token == Token::Colon
         && wikidot_bibliography_head(
             parser.full_text().inner(),
-            parser.current().span.start,
+            parser.current().span_start(),
         )
         .is_some()
 }
@@ -1204,15 +1189,12 @@ fn wikidot_bibliography_head(
 
 fn scan_wikidot_bibliography_item<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Option<(DefinitionListItem<'t>, bool)>> {
     let mut errors = Vec::new();
     let mut paragraph_safe = false;
 
     let text = parser.full_text().inner();
-    let line_start = parser.current().span.start;
+    let line_start = parser.current().span_start();
     let Some((label_range, value_start, line_end)) =
         wikidot_bibliography_head(text, line_start)
     else {
@@ -1223,7 +1205,7 @@ where
     let previous = parser.in_wikidot_definition_list_line();
     parser.set_in_wikidot_definition_list_line(true);
 
-    while parser.current().span.start < value_start {
+    while parser.current().span_start() < value_start {
         parser.step()?;
     }
 
@@ -1231,7 +1213,7 @@ where
         value_start > line_start && text.as_bytes()[value_start - 1] == b'\n';
     let collected = if value_start == line_end {
         Ok(Vec::new())
-    } else if parser.current().span.start != value_start {
+    } else if parser.current().span_start() != value_start {
         Err(parser.make_err(ParseErrorKind::RuleFailed))
     } else {
         collect_wikidot_bibliography_value(
@@ -1266,10 +1248,7 @@ fn collect_wikidot_bibliography_value<'r, 't>(
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
     value_at_line_start: bool,
-) -> Result<Vec<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Vec<Element<'t>>, ParseError> {
     let mut prefix = Vec::new();
     if value_at_line_start
         && matches!(
@@ -1287,7 +1266,7 @@ where
                 | Token::ClearFloatRight
         )
     {
-        prefix.push(Element::Text(parser.current().slice.into()));
+        prefix.push(Element::Text(parser.current_slice().into()));
         parser.step()?;
     }
     let close = [
@@ -1324,10 +1303,7 @@ where
     Ok(prefix)
 }
 
-fn wikidot_end_block_is_bibliography<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_end_block_is_bibliography<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     match probe.get_wikidot_end_block_with_residual() {
         Ok((name, _)) => {
@@ -1359,7 +1335,7 @@ fn has_definition_separator<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     if parser.settings().layout.legacy()
         && wikidot_definition_separator_byte(
             parser.full_text().inner(),
-            cursor.current().span.start,
+            cursor.current().span_start(),
             parser.settings().layout,
         )
         .is_none()
@@ -1569,14 +1545,11 @@ fn collect_forced_key<'r, 't>(
     separator_byte: usize,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<(Vec<Element<'t>>, ExtractedToken<'t>), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(Vec<Element<'t>>, ExtractedToken), ParseError> {
     let mut key_elements = Vec::new();
     loop {
         let current = parser.current();
-        if current.span.start >= separator_byte {
+        if current.span_start() >= separator_byte {
             return Ok((key_elements, current.clone()));
         }
         if matches!(
@@ -1586,7 +1559,7 @@ where
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
         if wikidot_literal_key_opener(current.token) {
-            key_elements.push(Element::Text(current.slice.into()));
+            key_elements.push(Element::Text(parser.token_slice(current).into()));
             parser.step()?;
             continue;
         }
@@ -1605,10 +1578,7 @@ fn collect_key_scanning<'r, 't>(
     prefix_ws_extra: bool,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<KeyScan<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<KeyScan<'t>, ParseError> {
     let start_token = parser.current();
     let mut key_elements = Vec::new();
     let mut skipped_breaks: Vec<(usize, usize)> = Vec::new();
@@ -1617,12 +1587,12 @@ where
     if parser.settings().layout.legacy()
         && let Some(separator_byte) = wikidot_definition_separator_byte(
             parser.full_text().inner(),
-            start_token.span.start,
+            start_token.span_start(),
             parser.settings().layout,
         )
         && wikidot_crossing_inline_before_separator(
             parser.full_text().inner(),
-            start_token.span.start,
+            start_token.span_start(),
             separator_byte,
         )
     {
@@ -1667,7 +1637,7 @@ where
         let mut closes_with_flat = [ParseCondition::current(Token::InputEnd); 6];
         let closes = if parser.settings().layout.legacy() {
             if let Some(closer_byte) =
-                parser.wikidot_line_flat_closer_byte(parser.current().span.start)
+                parser.wikidot_line_flat_closer_byte(parser.current().span_start())
             {
                 closes_with_flat[..5].copy_from_slice(&closes_all);
                 closes_with_flat[5] = ParseCondition::AtSourceByte(closer_byte);
@@ -1719,8 +1689,7 @@ where
             Token::Colon if parser.settings().layout.legacy() => {
                 let preceded_by_space = parser
                     .current()
-                    .span
-                    .start
+                    .span_start()
                     .checked_sub(1)
                     .and_then(|index| parser.full_text().inner().as_bytes().get(index))
                     == Some(&b' ');
@@ -1747,7 +1716,7 @@ where
                         key_string,
                     });
                 }
-                key_elements.push(Element::Text(parser.current().slice.into()));
+                key_elements.push(Element::Text(parser.current_slice().into()));
                 parser.step()?;
             }
             Token::LineBreak | Token::ParagraphBreak => {
@@ -1757,7 +1726,7 @@ where
                     let ends_with_horiz_ws = parser
                         .full_text()
                         .inner()
-                        .get(..last.span.start)
+                        .get(..last.span_start())
                         .is_some_and(|prefix| prefix.ends_with([' ', '\t']));
                     if parser.settings().layout.legacy()
                         && !in_wikidot_bibliography_body(parser)
@@ -1795,11 +1764,11 @@ where
                                     cow!(""),
                                 );
                                 swallowed_toc_heading = Some(vec![Element::Container(
-                                    crate::tree::Container::new(
+                                    Box::new(crate::tree::Container::new(
                                         ContainerType::Header(heading),
                                         Vec::new(),
                                         attrs,
-                                    ),
+                                    )),
                                 )]);
                             }
                             true
@@ -1868,18 +1837,20 @@ where
                 if last.token == Token::LineBreak {
                     key_elements.push(Element::LineBreak);
                 } else {
-                    skipped_breaks
-                        .push((parser.current().span.start, parser.current().span.end));
+                    skipped_breaks.push((
+                        parser.current().span_start(),
+                        parser.current().span_end(),
+                    ));
                 }
                 parser.step()?;
-                key_elements.push(Element::Text(parser.current().slice.into()));
+                key_elements.push(Element::Text(parser.current_slice().into()));
                 parser.step()?;
             }
             Token::InputEnd => {
                 let ends_with_horiz_ws = parser
                     .full_text()
                     .inner()
-                    .get(..last.span.start)
+                    .get(..last.span_start())
                     .is_some_and(|prefix| prefix.ends_with([' ', '\t']));
                 if parser.settings().layout.legacy()
                     && !in_wikidot_bibliography_body(parser)
@@ -1977,10 +1948,7 @@ fn try_swallow_deflist_post_anchor_block<'r, 't>(
     errors: &mut Vec<ParseError>,
     trailing_after_dl: &mut Vec<Element<'t>>,
     ends_with_scored_alias: bool,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     let mut probe = parser.clone();
     while matches!(
         probe.current().token,
@@ -1990,7 +1958,7 @@ where
     }
     if wikidot_starts_swallowed_deflist_block(
         probe.full_text().inner(),
-        probe.current().span.start,
+        probe.current().span_start(),
     ) && let Ok(block_success) = super::block::RULE_BLOCK.try_consume(&mut probe)
     {
         parser.update(&probe);
@@ -2039,11 +2007,8 @@ where
 
 fn step_if_same_pointer<'r, 't>(
     parser: &mut Parser<'r, 't>,
-    old_remaining: &'r [ExtractedToken<'t>],
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+    old_remaining: &'r [ExtractedToken],
+) -> Result<(), ParseError> {
     if parser.same_pointer(old_remaining) {
         parser.step()?;
     }
@@ -2263,8 +2228,8 @@ fn take_swallowed_collapsible_body<'t>(
 
 fn build_key_string<'t>(
     parser: &Parser<'_, 't>,
-    start_token: &ExtractedToken<'t>,
-    end_token: &ExtractedToken<'t>,
+    start_token: &ExtractedToken,
+    end_token: &ExtractedToken,
     skipped_breaks: &[(usize, usize)],
     crossed: bool,
 ) -> std::borrow::Cow<'t, str> {
@@ -2278,7 +2243,7 @@ fn build_key_string<'t>(
         return std::borrow::Cow::Borrowed(trimmed);
     }
 
-    let base = start_token.span.start;
+    let base = start_token.span_start();
     let mut built = String::new();
     let mut cursor = 0;
     for &(span_start, span_end) in skipped_breaks {
@@ -2321,14 +2286,11 @@ fn collect_value<'r, 't>(
 ) -> Result<
     (
         Vec<Element<'t>>,
-        &'r ExtractedToken<'t>,
+        &'r ExtractedToken,
         Option<crate::parsing::collect::CollectSplitEscape<'t>>,
     ),
     ParseError,
->
-where
-    'r: 't,
-{
+> {
     let close = [
         ParseCondition::current(Token::ParagraphBreak),
         ParseCondition::current(Token::LineBreak),
@@ -2336,7 +2298,7 @@ where
     ];
     let mut close_with_flat = [ParseCondition::current(Token::InputEnd); 4];
     let flat_closer = if parser.settings().layout.legacy() {
-        let from = parser.current().span.start;
+        let from = parser.current().span_start();
         parser
             .wikidot_line_flat_closer_byte(from)
             .or_else(|| parser.wikidot_line_flat_div_body_byte(from))
@@ -2491,7 +2453,7 @@ fn wikidot_next_line_is_plain_deflist_prose(parser: &Parser<'_, '_>) -> bool {
     if parser.current().token == Token::InputEnd || starts_definition_item(parser) {
         return false;
     }
-    let rest = &parser.full_text().inner()[parser.current().span.start..];
+    let rest = &parser.full_text().inner()[parser.current().span_start()..];
     let line = rest.split('\n').next().unwrap_or(rest);
     let trimmed = line.trim_start_matches([' ', '\t']);
     !trimmed.is_empty()
@@ -2543,27 +2505,24 @@ fn wikidot_scored_span_closes_before_blank_line(rest: &str) -> bool {
 fn absorb_wikidot_scored_span_prose_continuation<'r, 't>(
     parser: &mut Parser<'r, 't>,
     value_elements: &mut Vec<Element<'t>>,
-    mut last: &'r ExtractedToken<'t>,
+    mut last: &'r ExtractedToken,
     errors: &mut Vec<ParseError>,
     paragraph_safe: &mut bool,
-) -> Result<&'r ExtractedToken<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<&'r ExtractedToken, ParseError> {
     let close = [
         ParseCondition::current(Token::ParagraphBreak),
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::InputEnd),
     ];
     if last.token == Token::LineBreak && has_unclosed_scored_span_open(value_elements) {
-        let rest = &parser.full_text().inner()[parser.current().span.start..];
+        let rest = &parser.full_text().inner()[parser.current().span_start()..];
         if wikidot_scored_span_closes_before_blank_line(rest) {
             let mut span_body_lines = 0usize;
             while last.token == Token::LineBreak
                 && has_unclosed_scored_span_open(value_elements)
             {
                 let line_rest =
-                    &parser.full_text().inner()[parser.current().span.start..];
+                    &parser.full_text().inner()[parser.current().span_start()..];
                 let next_is_span_close = line_rest
                     .trim_start_matches([' ', '\t'])
                     .as_bytes()
@@ -2592,19 +2551,19 @@ where
         && crate::parsing::paragraph::ParagraphStack::wikidot_run_ends_with_scored_alias(
             value_elements,
         )
-        && !parser.full_text().inner()[..last.span.start].ends_with([' ', '\t'])
+        && !parser.full_text().inner()[..last.span_start()].ends_with([' ', '\t'])
         && (wikidot_next_line_is_plain_deflist_prose(parser)
             || starts_definition_item(parser))
     {
-        let trimmed_rest = parser.full_text().inner()[parser.current().span.start..]
+        let trimmed_rest = parser.full_text().inner()[parser.current().span_start()..]
             .trim_start_matches([' ', '\t']);
         if let Some(opener_len) = wikidot_divalign_opener_len(trimmed_rest) {
             while parser.current().token == Token::Whitespace {
                 parser.step()?;
             }
-            let opener_start = parser.current().span.start;
+            let opener_start = parser.current().span_start();
             let opener_end = opener_start + opener_len;
-            while parser.current().span.start < opener_end
+            while parser.current().span_start() < opener_end
                 && !matches!(
                     parser.current().token,
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -2628,7 +2587,7 @@ where
         && wikidot_followed_by_scored_explicit_list(parser)
         && wikidot_scored_explicit_list_tail_follows(
             parser.full_text().inner(),
-            parser.current().span.start,
+            parser.current().span_start(),
         )
     {
         let Ok(list_success) = super::block::RULE_BLOCK.try_consume(parser) else {
@@ -3672,12 +3631,12 @@ mod targeted_definition_list_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 crate::tree::AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineSpanOpen(
                 crate::tree::AttributeMap::new(),
-                Cow::Borrowed("[[span]]"),
+                Box::new(Cow::Borrowed("[[span]]")),
                 false,
             )),
         ];
@@ -3817,12 +3776,12 @@ mod targeted_definition_batch4_tests {
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("\u{5b}\u{5b}span]]"),
+                Box::new(cow!("\u{5b}\u{5b}span]]")),
                 false,
             )),
             Element::Partial(PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                cow!("\u{5b}\u{5b}span]]"),
+                Box::new(cow!("\u{5b}\u{5b}span]]")),
                 false,
             )),
         ];
@@ -4068,12 +4027,8 @@ mod targeted_definition_batch4_more_tests {
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn wiki(source: &str) -> String {
@@ -4168,12 +4123,8 @@ mod targeted_definition_batch5_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AttributeMap, Element, FloatAlignment, ImageElement, ImageSource};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn parse_wikidot(source: &str) {
@@ -4575,15 +4526,15 @@ mod targeted_definition_batch5_tests {
         assert!(trail.is_empty());
 
         let anchor = Element::Anchor {
-            elements: Vec::new(),
+            elements: Box::new(Vec::new()),
             attributes: AttributeMap::new(),
             target: None,
         };
-        let bq = Element::Container(crate::tree::Container::new(
+        let bq = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Blockquote,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ));
+        )));
         let mut vals = vec![anchor, bq];
         assert!(split_scored_anchor_bq_into(&mut vals, &mut trail));
         assert_eq!(vals.len(), 1);

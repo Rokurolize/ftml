@@ -175,6 +175,18 @@ fn main() {
     let hwm_tokenize = rss_highwater_kib();
     let rss_tokenize = rss_current_kib();
 
+    let owned_parse = matches!(
+        std::env::var("FTML_PERF_OWNED_PARSE").as_deref(),
+        Ok("1" | "true")
+    );
+    let token_count = tokens.tokens().len();
+    let token_bytes = std::mem::size_of_val(tokens.tokens());
+    let (mut owned_tokens, borrowed_tokens) = if owned_parse {
+        (Some(tokens), None)
+    } else {
+        (None, Some(tokens))
+    };
+    let total_iterations = iterations.max(1);
     let mut parse = Duration::MAX;
     let mut render = Duration::MAX;
     let mut output_len = 0usize;
@@ -184,10 +196,24 @@ fn main() {
     let mut rss_parse = None;
     let mut hwm_render = None;
     let mut rss_render = None;
-    for iteration in 0..iterations.max(1) {
-        let started = Instant::now();
-        let (tree, errors) = ftml::parse(black_box(&tokens), &info, &settings).into();
-        parse = parse.min(started.elapsed());
+    for iteration in 0..total_iterations {
+        let (tree, errors) = if owned_parse {
+            let iter_tokens = if iteration + 1 < total_iterations {
+                owned_tokens.as_ref().expect("owned tokens present").clone()
+            } else {
+                owned_tokens.take().expect("owned tokens present")
+            };
+            let started = Instant::now();
+            let outcome = ftml::parse_owned(black_box(iter_tokens), &info, &settings);
+            parse = parse.min(started.elapsed());
+            outcome.into()
+        } else {
+            let tokens_ref = borrowed_tokens.as_ref().expect("borrowed tokens present");
+            let started = Instant::now();
+            let outcome = ftml::parse(black_box(tokens_ref), &info, &settings);
+            parse = parse.min(started.elapsed());
+            outcome.into()
+        };
         if iteration == 0 {
             hwm_parse = rss_highwater_kib();
             rss_parse = rss_current_kib();
@@ -221,9 +247,10 @@ fn main() {
     }
 
     println!(
-        "corpus={corpus} repeats={repeats} bytes={} tokens={} preprocess_ms={:.3} tokenize_ms={:.3} parse_min_ms={:.3} render_min_ms={:.3} elements_plus_errors={element_len} output_len={output_len} output_hash={output_hash:016x} hwm_start_kib={hwm_start:?} hwm_preprocess_kib={hwm_preprocess:?} hwm_tokenize_kib={hwm_tokenize:?} rss_tokenize_kib={rss_tokenize:?} hwm_parse_kib={hwm_parse:?} rss_parse_kib={rss_parse:?} hwm_render_kib={hwm_render:?} rss_render_kib={rss_render:?} vmhwm_kib={} vmrss_kib={}",
+        "corpus={corpus} repeats={repeats} bytes={} tokens={} token_bytes={} preprocess_ms={:.3} tokenize_ms={:.3} parse_min_ms={:.3} render_min_ms={:.3} elements_plus_errors={element_len} output_len={output_len} output_hash={output_hash:016x} hwm_start_kib={hwm_start:?} hwm_preprocess_kib={hwm_preprocess:?} hwm_tokenize_kib={hwm_tokenize:?} rss_tokenize_kib={rss_tokenize:?} hwm_parse_kib={hwm_parse:?} rss_parse_kib={rss_parse:?} hwm_render_kib={hwm_render:?} rss_render_kib={rss_render:?} vmhwm_kib={} vmrss_kib={}",
         text.len(),
-        tokens.tokens().len(),
+        token_count,
+        token_bytes,
         preprocess.as_secs_f64() * 1000.0,
         tokenize.as_secs_f64() * 1000.0,
         parse.as_secs_f64() * 1000.0,

@@ -5,15 +5,17 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
     let mut elements = vec![Element::Partial(PartialElement::ListItem(
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![
-                Element::Partial(PartialElement::InlineSizeOpen(
+            elements: Box::new(vec![
+                Element::Partial(PartialElement::InlineSizeOpen(Box::new((
                     cow!("170%"),
                     cow!(""),
                     None,
-                )),
+                )))),
                 text!("partial body"),
-                Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
-            ],
+                Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                    "[[/size]]"
+                )))),
+            ]),
         },
     ))];
 
@@ -37,16 +39,14 @@ fn lowering_traverses_partial_list_items_without_paragraph_safety_checks() {
 fn lowering_caps_active_inline_scope_depth() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("font-size: larger;"),
-            cow!(""),
-            None,
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (cow!("font-size: larger;"), cow!(""), None),
+        ))));
     }
     elements.push(text!("bounded"));
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
-            "[[/size]]"
+        elements.push(Element::Partial(PartialElement::InlineSizeClose(Box::new(
+            cow!("[[/size]]"),
         ))));
     }
 
@@ -60,20 +60,22 @@ fn lowering_caps_active_inline_scope_depth() {
 
 #[test]
 fn size_close_at_sequence_end_drops_trailing_space() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![
-            Element::Partial(PartialElement::InlineSizeOpen(
+            Element::Partial(PartialElement::InlineSizeOpen(Box::new((
                 cow!("font-size:0%;"),
                 cow!(""),
                 None,
-            )),
+            )))),
             text!("literal"),
             text!(" "),
-            Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+            Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!(
+                "[[/size]]"
+            )))),
         ],
         AttributeMap::new(),
-    ))];
+    )))];
 
     lower_wikidot_inline_size_scopes(&mut elements);
 
@@ -102,15 +104,17 @@ fn lowering_caps_mixed_inline_scope_depth() {
     for kind in &kinds {
         match kind {
             ScopeKind::Size => {
-                elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-                    cow!("font-size: larger;"),
-                    cow!(""),
-                    None,
+                elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+                    (cow!("font-size: larger;"), cow!(""), None),
+                ))))
+            }
+            ScopeKind::Span => {
+                elements.push(Element::Partial(PartialElement::InlineSpanOpen(
+                    AttributeMap::new(),
+                    Box::new(cow!("")),
+                    false,
                 )))
             }
-            ScopeKind::Span => elements.push(Element::Partial(
-                PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
-            )),
             ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
                 unreachable!()
             }
@@ -120,12 +124,12 @@ fn lowering_caps_mixed_inline_scope_depth() {
     for kind in kinds.iter().rev() {
         match kind {
             ScopeKind::Size => {
-                elements.push(Element::Partial(PartialElement::InlineSizeClose(cow!(
-                    "[[/size]]"
-                ))));
+                elements.push(Element::Partial(PartialElement::InlineSizeClose(
+                    Box::new(cow!("[[/size]]")),
+                )));
             }
             ScopeKind::Span => elements.push(Element::Partial(
-                PartialElement::InlineSpanClose(cow!("[[/span]]")),
+                PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))),
             )),
             ScopeKind::Format(_) | ScopeKind::Color | ScopeKind::Anchor => {
                 unreachable!()
@@ -145,11 +149,9 @@ fn lowering_caps_mixed_inline_scope_depth() {
 fn unmatched_over_limit_inline_scopes_fail_closed() {
     let mut elements = Vec::new();
     for _ in 0..(MAX_ACTIVE_INLINE_SCOPES + 1) {
-        elements.push(Element::Partial(PartialElement::InlineSizeOpen(
-            cow!("font-size: larger;"),
-            cow!(""),
-            None,
-        )));
+        elements.push(Element::Partial(PartialElement::InlineSizeOpen(Box::new(
+            (cow!("font-size: larger;"), cow!(""), None),
+        ))));
     }
     elements.push(text!("unmatched"));
 
@@ -183,11 +185,11 @@ fn max_inline_scope_container_depth(elements: &[Element<'_>]) -> usize {
 #[test]
 fn is_break_only_span_matches_shallow_non_empty_break_spans_only() {
     let span = |elements| {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Span,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     };
 
     assert!(is_break_only_span(&span(vec![Element::LineBreak])));
@@ -205,13 +207,13 @@ fn discarded_boundary() -> Element<'static> {
 fn span_open() -> Element<'static> {
     Element::Partial(PartialElement::InlineSpanOpen(
         AttributeMap::new(),
-        cow!("[[span]]"),
+        Box::new(cow!("[[span]]")),
         false,
     ))
 }
 
 fn span_close() -> Element<'static> {
-    Element::Partial(PartialElement::InlineSpanClose(cow!("[[/span]]")))
+    Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))))
 }
 
 #[test]
@@ -227,8 +229,12 @@ fn spaced_allocation_scan_skips_discarded_control_boundaries() {
         discarded_boundary(),
         span_close(),
         text!(" "),
-        Element::Partial(PartialElement::InlineSizeOpen(cow!("110%"), cow!(""), None)),
-        Element::Partial(PartialElement::InlineSizeClose(cow!("[[/size]]"))),
+        Element::Partial(PartialElement::InlineSizeOpen(Box::new((
+            cow!("110%"),
+            cow!(""),
+            None,
+        )))),
+        Element::Partial(PartialElement::InlineSizeClose(Box::new(cow!("[[/size]]")))),
     ];
     assert!(sequence_is_spaced_empty_inline_allocation(&elements));
 }
@@ -250,7 +256,7 @@ fn strip_after_vanished_units_in_anchors_removes_separator() {
         span_close(),
         text!(" "),
         text!("x"),
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("[[/a]]"))),
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]")))),
     ];
     strip_space_after_vanished_units_in_anchors(&mut elements);
     assert_eq!(elements.len(), 5);
@@ -259,11 +265,11 @@ fn strip_after_vanished_units_in_anchors_removes_separator() {
 
 #[test]
 fn hoist_inside_scope_uses_first_element_separator_run() {
-    let mut elements = vec![Element::Container(Container::new(
+    let mut elements = vec![Element::Container(Box::new(Container::new(
         ContainerType::Bold,
         vec![text!(" "), text!("x")],
         AttributeMap::new(),
-    ))];
+    )))];
     hoist_closed_container_leading_spaces(&mut elements, false);
     assert_eq!(elements.len(), 2);
     assert_eq!(elements[0], text!(" "));
@@ -282,11 +288,11 @@ fn frame_scored_anchor_block_wrap_normalizes_preceding_text_and_break() {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     let mut children = vec![
@@ -317,19 +323,19 @@ fn tabview_scope_trail_moves_panel_head_segment_after_tabview() {
     // at the panel head (opus-med-1 cc/size/tab).
     let mut label_spans = AttributeMap::new();
     label_spans.insert("style", cow!("font-size:90%;"));
-    let heading = Element::Container(Container::new(
+    let heading = Element::Container(Box::new(Container::new(
         ContainerType::Header(crate::tree::Heading {
             level: crate::tree::HeadingLevel::One,
             has_toc: true,
         }),
         vec![text!("Heading one")],
         AttributeMap::new(),
-    ));
-    let segment = Element::Container(Container::new(
+    )));
+    let segment = Element::Container(Box::new(Container::new(
         ContainerType::Size,
         vec![Element::LineBreak, Element::LineBreak],
         label_spans.clone(),
-    ));
+    )));
     let mut elements = vec![Element::TabView(vec![TabViewItem::Tab(crate::tree::Tab {
         label: cow!("T"),
         elements: vec![segment, heading],
@@ -359,14 +365,14 @@ fn tabview_tail_heading_or_math_detection() {
         Element::TabView(vec![TabViewItem::Content(elements)])
     }
     fn heading() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Header(crate::tree::Heading {
                 level: crate::tree::HeadingLevel::One,
                 has_toc: true,
             }),
             vec![text!("Heading one")],
             AttributeMap::new(),
-        ))
+        )))
     }
     let math = Element::Math(Box::new(crate::tree::MathElement {
         name: None,
@@ -384,11 +390,11 @@ fn tabview_tail_heading_or_math_detection() {
     )));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![math])));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Div,
             vec![heading()],
             AttributeMap::new(),
-        )),
+        ))),
     ])));
     assert!(tabview_ends_with_heading_or_math(&tab(vec![
         heading(),
@@ -402,18 +408,18 @@ fn tabview_tail_heading_or_math_detection() {
 #[test]
 fn module_scope_paragraph_edges_split_out() {
     fn module_scope() -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![Element::Style(cow!(".a { color: red; }"))],
             AttributeMap::new(),
-        ))
+        )))
     }
     fn paragraph(children: Vec<Element<'_>>) -> Element<'_> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             children,
             AttributeMap::new(),
-        ))
+        )))
     }
     fn is_span(element: &Element<'_>) -> bool {
         matches!(
@@ -452,4 +458,54 @@ fn module_scope_paragraph_edges_split_out() {
     split_module_scope_paragraphs(&mut elements);
     assert_eq!(elements.len(), 2);
     assert!(is_span(&elements[0]));
+}
+
+#[test]
+fn wrap_post_module_span_size_runs_wraps_span_after_module() {
+    let mut elements = vec![
+        Element::Module(Box::new(Module::Backlinks { page: None })),
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![text!("x")],
+            AttributeMap::new(),
+        ))),
+    ];
+    wrap_post_module_span_size_runs(&mut elements);
+    let Element::Container(paragraph) = &elements[1] else {
+        panic!("expected paragraph wrapper, got {:?}", elements[1]);
+    };
+    assert_eq!(paragraph.ctype(), ContainerType::Paragraph);
+    assert!(matches!(
+        paragraph.elements(),
+        [Element::Container(inner)] if inner.ctype() == ContainerType::Span
+    ));
+}
+
+#[test]
+fn unknown_module_error_block_name_rejects_non_url_link() {
+    let mut attributes = AttributeMap::new();
+    attributes.insert("class", cow!("error-block"));
+    let element = Element::Container(Box::new(Container::new(
+        ContainerType::Div,
+        vec![
+            text!("[[module "),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Italics,
+                vec![text!("Bogus")],
+                AttributeMap::new(),
+            ))),
+            text!("]] No such module, please "),
+            Element::Link {
+                ltype: LinkType::Direct,
+                link: Box::new(LinkLocation::Page(
+                    crate::data::PageRef::parse("doc").unwrap(),
+                )),
+                label: Box::new(LinkLabel::Text(cow!("check available modules"))),
+                target: None,
+            },
+            text!(" and fix this page."),
+        ],
+        attributes,
+    )));
+    assert_eq!(unknown_module_error_block_name(&element), None);
 }

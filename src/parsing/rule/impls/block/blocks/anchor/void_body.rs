@@ -431,7 +431,7 @@ fn wikidot_after_scored_anchor_is_block(parser: &Parser<'_, '_>) -> bool {
     if next.token == Token::InputEnd {
         return true;
     }
-    let rest = &parser.full_text().inner()[next.span.start..];
+    let rest = &parser.full_text().inner()[next.span_start()..];
     let line = rest.split('\n').next().unwrap_or(rest);
     let trimmed = line.trim_start_matches([' ', '\t']);
     if is_wikidot_heading_line(trimmed)
@@ -564,7 +564,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     match kind {
         WikidotScoredAnchorBlockKind::TrailingBlankInline
         | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
-            let body_end = &parser.full_text().inner()[..parser.current().span.start];
+            let body_end = &parser.full_text().inner()[..parser.current().span_start()];
             let authored_closing_break = body_end.rfind("[[/").is_some_and(|closer| {
                 wikidot_preceded_by_underscore_break(body_end, closer, usize::MAX)
             });
@@ -595,7 +595,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 inline.push(Element::LineBreak);
             }
             let anchor = Element::Anchor {
-                elements: inline,
+                elements: Box::new(inline),
                 attributes,
                 target,
             };
@@ -620,7 +620,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
         WikidotScoredAnchorBlockKind::VoidBlockOnly => {
             let mut out = Vec::with_capacity(body_elements.len() + 2);
             out.push(Element::Anchor {
-                elements: Vec::new(),
+                elements: Box::new(Vec::new()),
                 attributes,
                 target,
             });
@@ -702,7 +702,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                     out.push(text!(" "));
                 }
                 out.push(Element::Anchor {
-                    elements: Vec::new(),
+                    elements: Box::new(Vec::new()),
                     attributes: attributes.clone(),
                     target,
                 });
@@ -734,7 +734,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                     return;
                 }
                 let wrapped = Element::Anchor {
-                    elements: std::mem::take(pending),
+                    elements: Box::new(std::mem::take(pending)),
                     attributes: attributes.clone(),
                     target,
                 };
@@ -744,11 +744,11 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                         parser.record_wikidot_crossed_ol_anchor_bare();
                     }
                 } else {
-                    out.push(Element::Container(Container::new(
+                    out.push(Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         vec![wrapped],
                         AttributeMap::new(),
-                    )));
+                    ))));
                 }
             };
             for element in body_elements {
@@ -792,15 +792,15 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                             "style",
                             std::borrow::Cow::Borrowed(cf.wd_html_style()),
                         );
-                        out.push(Element::Container(Container::new(
+                        out.push(Element::Container(Box::new(Container::new(
                             ContainerType::Div,
                             vec![Element::Anchor {
-                                elements: Vec::new(),
+                                elements: Box::new(Vec::new()),
                                 attributes: attributes.clone(),
                                 target,
                             }],
                             div_attrs,
-                        )));
+                        ))));
                     }
                     Element::Container(mut container)
                         if matches!(container.ctype(), ContainerType::Header(_)) =>
@@ -828,7 +828,9 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                                 AttributeMap::new(),
                             );
                             container.elements_mut().push(Element::Anchor {
-                                elements: vec![Element::Container(label)],
+                                elements: Box::new(vec![Element::Container(Box::new(
+                                    label,
+                                ))]),
                                 attributes: attributes.clone(),
                                 target,
                             });
@@ -851,7 +853,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             if saw_void_block && !pending_inline.is_empty() {
                 let mut p_elems = vec![Element::Anchor {
-                    elements: std::mem::take(&mut pending_inline),
+                    elements: Box::new(std::mem::take(&mut pending_inline)),
                     attributes: attributes.clone(),
                     target,
                 }];
@@ -865,7 +867,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                         parser.current().token,
                         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                     ) {
-                        let before = parser.current().span.start;
+                        let before = parser.current().span_start();
                         let (tail_elems, mut tail_errs, tail_safe) =
                             crate::parsing::consume::consume(parser)?.into();
                         errors.append(&mut tail_errs);
@@ -874,16 +876,16 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                             break;
                         }
                         p_elems.extend(tail_elems);
-                        if parser.current().span.start <= before {
+                        if parser.current().span_start() <= before {
                             break;
                         }
                     }
                 }
-                out.push(Element::Container(Container::new(
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     p_elems,
                     AttributeMap::new(),
-                )));
+                ))));
             } else {
                 flush_inline(
                     &mut pending_inline,
@@ -928,13 +930,10 @@ fn finish_wikidot_scored_anchor_void_block_body<'r, 't>(
     attributes: AttributeMap<'t>,
     target: Option<AnchorTarget>,
     mut errors: Vec<ParseError>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let mut out = Vec::with_capacity(body_elements.len() + 3);
     out.push(Element::Anchor {
-        elements: Vec::new(),
+        elements: Box::new(Vec::new()),
         attributes,
         target,
     });
@@ -951,11 +950,11 @@ where
                 pending_inline.pop();
             }
             if !pending_inline.is_empty() {
-                out.push(Element::Container(Container::new(
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     std::mem::take(&mut pending_inline),
                     AttributeMap::new(),
-                )));
+                ))));
             }
             out.push(element);
         } else {
@@ -989,7 +988,7 @@ where
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             ) {
-                let before = parser.current().span.start;
+                let before = parser.current().span_start();
                 let (tail_elems, mut tail_errs, tail_safe) =
                     crate::parsing::consume::consume(parser)?.into();
                 errors.append(&mut tail_errs);
@@ -998,16 +997,16 @@ where
                     break;
                 }
                 pending_inline.extend(tail_elems);
-                if parser.current().span.start <= before {
+                if parser.current().span_start() <= before {
                     break;
                 }
             }
         }
-        out.push(Element::Container(Container::new(
+        out.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             pending_inline,
             AttributeMap::new(),
-        )));
+        ))));
     }
     ok!(false; Elements::Multiple(out), errors)
 }
@@ -1189,7 +1188,7 @@ mod targeted_void_body_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &info, &modern);
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < body_start
+                && parser.current().span_start() < body_start
             {
                 parser.step().expect("advance to body");
             }
@@ -1237,7 +1236,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }
@@ -1257,7 +1256,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(heading_source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }
@@ -1279,7 +1278,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(void_source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }

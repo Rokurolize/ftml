@@ -76,7 +76,7 @@ fn render_scope_math_pair(
     if number_will_render {
         children.push(Element::Partial(PartialElement::WikidotEquationNumber(
             assigned,
-            wikidot_block_open_elements.to_vec(),
+            Box::new(wikidot_block_open_elements.to_vec()),
         )));
     }
     let merged =
@@ -346,22 +346,22 @@ mod targeted_tests {
             &bibliographies,
             0,
         );
-        let empty_span = Element::Container(Container::new(
+        let empty_span = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         let unlabeled = vec![empty_span.clone(), math_with_labels(Vec::new())];
         assert!(!render_scope_math_pair(&mut ctx, &unlabeled, 0));
 
         let unassigned = vec![empty_span, math_with_labels(vec![AttributeMap::new()])];
         assert!(!render_scope_math_pair(&mut ctx, &unassigned, 0));
 
-        let breaks_span = Element::Container(Container::new(
+        let breaks_span = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap())],
             AttributeMap::new(),
-        ));
+        )));
         let assigned = vec![breaks_span, math_with_labels(vec![AttributeMap::new()])];
         let math_ptr = std::ptr::from_ref(&assigned[1]) as usize;
         ctx.assign_wikidot_equation_number(

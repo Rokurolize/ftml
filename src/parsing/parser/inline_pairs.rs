@@ -73,9 +73,13 @@ enum TokenClass {
     ImageBarrier(usize),
 }
 
-fn block_name<'t>(tokens: &[ExtractedToken<'t>], index: usize) -> Option<&'t str> {
+fn block_name<'t>(
+    source: &'t str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<&'t str> {
     let name = tokens.get(index + 1)?;
-    (name.token == Token::Identifier).then_some(name.slice)
+    (name.token == Token::Identifier).then_some(name.slice_in(source))
 }
 
 /// Live Text_Wiki runs inline pairing (rules 57-69) only in segments between earlier
@@ -119,7 +123,7 @@ struct HeadEnds {
 }
 
 impl HeadEnds {
-    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+    fn build(tokens: &[ExtractedToken]) -> Self {
         crate::work::record_work(tokens.len());
         let mut ends = vec![None; tokens.len()];
         let mut next_close = None;
@@ -154,7 +158,7 @@ impl HeadEnds {
 
 /// Wikidot's image rule writes an aligned image as a token between two blank
 /// lines, so the inline rules that run later see two separate chunks.
-fn aligned_image_head(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn aligned_image_head(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
     if tokens[index].token != Token::LeftBlock {
         return false;
     }
@@ -163,7 +167,7 @@ fn aligned_image_head(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
         if matches!(token.token, Token::Whitespace | Token::RightBlock) {
             break;
         }
-        head.push_str(token.slice);
+        head.push_str(token.slice_in(source));
     }
     ["f<image", "f>image", "<image", ">image", "=image"]
         .iter()
@@ -172,25 +176,27 @@ fn aligned_image_head(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
 
 #[cfg(test)]
 fn classify_block(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     index: usize,
     pairs: &WikidotBlockPairs,
 ) -> TokenClass {
-    classify_block_with_head_ends(tokens, index, pairs, &HeadEnds::build(tokens))
+    classify_block_with_head_ends(source, tokens, index, pairs, &HeadEnds::build(tokens))
 }
 
 fn classify_block_with_head_ends(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     index: usize,
     pairs: &WikidotBlockPairs,
     head_ends: &HeadEnds,
 ) -> TokenClass {
-    if aligned_image_head(tokens, index)
+    if aligned_image_head(source, tokens, index)
         && let Some(end) = head_ends.at(index)
     {
         return TokenClass::ImageBarrier(end);
     }
-    let Some(name) = block_name(tokens, index) else {
+    let Some(name) = block_name(source, tokens, index) else {
         return TokenClass::Opaque;
     };
     if tokens[index].token != Token::LeftBlockEnd
@@ -212,7 +218,7 @@ fn classify_block_with_head_ends(
     if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("size") {
         return TokenClass::InlineScope(end);
     }
-    let byte = tokens[index].span.start;
+    let byte = tokens[index].span_start();
     let unpaired = if tokens[index].token == Token::LeftBlock {
         pairs.pair_at_head_byte(byte).is_none()
     } else {
@@ -228,7 +234,9 @@ fn classify_block_with_head_ends(
         }
         return TokenClass::Opaque;
     }
-    if name.eq_ignore_ascii_case("footnote") && empty_footnote_pair_at(tokens, index) {
+    if name.eq_ignore_ascii_case("footnote")
+        && empty_footnote_pair_at(source, tokens, index)
+    {
         return TokenClass::Opaque;
     }
     if unpaired
@@ -263,7 +271,7 @@ fn classify_block_with_head_ends(
     TokenClass::Opaque
 }
 
-fn empty_footnote_pair_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn empty_footnote_pair_at(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
     let head = match tokens[index].token {
         Token::LeftBlock => Some(index),
         Token::LeftBlockEnd => index.checked_sub(3),
@@ -275,7 +283,7 @@ fn empty_footnote_pair_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
     let is_footnote = |i: usize| {
         tokens.get(i).is_some_and(|token| {
             token.token == Token::Identifier
-                && token.slice.eq_ignore_ascii_case("footnote")
+                && token.slice_in(source).eq_ignore_ascii_case("footnote")
         })
     };
     tokens
@@ -296,7 +304,8 @@ fn empty_footnote_pair_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
 }
 
 fn classify(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     index: usize,
     line_start: bool,
     pairs: &WikidotBlockPairs,
@@ -306,14 +315,14 @@ fn classify(
     match token {
         Token::ParagraphBreak | Token::InputEnd => TokenClass::Barrier(index + 1),
         Token::LeftBlock | Token::LeftBlockEnd => {
-            classify_block_with_head_ends(tokens, index, pairs, head_ends)
+            classify_block_with_head_ends(source, tokens, index, pairs, head_ends)
         }
         Token::Equals | Token::Colon if line_start => TokenClass::Opaque,
         Token::TableColumn
         | Token::TableColumnTitle
         | Token::TableColumnCenter
         | Token::TableColumnRight
-            if color_separator_at(tokens, index) =>
+            if color_separator_at(source, tokens, index) =>
         {
             TokenClass::Inert
         }
@@ -343,7 +352,7 @@ fn classify(
         | Token::RightParentheses
         | Token::InputStart => TokenClass::Inert,
         token if is_marker(token) => TokenClass::Inert,
-        _ if is_vertical_space(&tokens[index]) => TokenClass::Inert,
+        _ if is_vertical_space(source, &tokens[index]) => TokenClass::Inert,
         _ => TokenClass::Opaque,
     }
 }
@@ -360,34 +369,39 @@ fn mark_opaque_range(
 
 fn mark_raw_opaque_ranges(
     source: &str,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
     let code_ranges = crate::wikidot_code::active_ranges(source);
     for span in crate::wikidot_raw_escape::raw_spans(source, &code_ranges) {
-        let open = tokens.partition_point(|token| token.span.end <= span.start);
-        let after = tokens.partition_point(|token| token.span.start < span.end);
+        let open = tokens.partition_point(|token| token.span_end() <= span.start);
+        let after = tokens.partition_point(|token| token.span_start() < span.end);
         if open < after {
             mark_opaque_range(opaque_tokens, opaque_representatives, open, after - 1);
         }
     }
-    mark_rawold_opaque_ranges(tokens, opaque_tokens, opaque_representatives);
+    mark_rawold_opaque_ranges(source, tokens, opaque_tokens, opaque_representatives);
 }
 
-fn is_adjacent_backtick_pair(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn is_adjacent_backtick_pair(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> bool {
     tokens
         .get(index)
-        .is_some_and(|t| t.token == Token::Other && t.slice == "`")
+        .is_some_and(|t| t.token == Token::Other && t.slice_in(source) == "`")
         && tokens.get(index + 1).is_some_and(|next| {
             next.token == Token::Other
-                && next.slice == "`"
-                && next.span.start == tokens[index].span.end
+                && next.slice_in(source) == "`"
+                && next.span_start() == tokens[index].span_end()
         })
 }
 
 fn mark_rawold_opaque_ranges(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
@@ -395,12 +409,12 @@ fn mark_rawold_opaque_ranges(
     while index + 3 < tokens.len() {
         let preceded_by_backtick = index > 0
             && tokens[index - 1].token == Token::Other
-            && tokens[index - 1].slice == "`"
-            && tokens[index - 1].span.end == tokens[index].span.start;
+            && tokens[index - 1].slice_in(source) == "`"
+            && tokens[index - 1].span_end() == tokens[index].span_start();
         if opaque_tokens[index]
             || opaque_tokens[index + 1]
             || preceded_by_backtick
-            || !is_adjacent_backtick_pair(tokens, index)
+            || !is_adjacent_backtick_pair(source, tokens, index)
         {
             index += 1;
             continue;
@@ -413,13 +427,13 @@ fn mark_rawold_opaque_ranges(
                 hit_barrier = true;
                 break;
             }
-            if is_adjacent_backtick_pair(tokens, close)
+            if is_adjacent_backtick_pair(source, tokens, close)
                 && !opaque_tokens[close]
                 && !opaque_tokens[close + 1]
             {
                 let ends_with_backtick = tokens[close - 1].token == Token::Other
-                    && tokens[close - 1].slice == "`"
-                    && tokens[close - 1].span.end == tokens[close].span.start;
+                    && tokens[close - 1].slice_in(source) == "`"
+                    && tokens[close - 1].span_end() == tokens[close].span_start();
                 if close > index + 2 && !ends_with_backtick {
                     found = Some(close + 1);
                     break;
@@ -427,7 +441,7 @@ fn mark_rawold_opaque_ranges(
                 close += 1;
                 continue;
             }
-            let slice = tokens[close].slice;
+            let slice = tokens[close].slice_in(source);
             let quote_pos = slice
                 .char_indices()
                 .find(|&(_, c)| matches!(c, '\'' | '\u{2018}' | '\u{2019}'));
@@ -435,7 +449,7 @@ fn mark_rawold_opaque_ranges(
                 let is_last_char = pos + ch.len_utf8() == slice.len();
                 if is_last_char
                     && close + 2 < tokens.len()
-                    && is_adjacent_backtick_pair(tokens, close + 1)
+                    && is_adjacent_backtick_pair(source, tokens, close + 1)
                     && !opaque_tokens[close + 1]
                     && !opaque_tokens[close + 2]
                 {
@@ -473,7 +487,7 @@ struct NextInlineClosers {
 }
 
 impl NextInlineClosers {
-    fn build(tokens: &[ExtractedToken<'_>]) -> Self {
+    fn build(tokens: &[ExtractedToken]) -> Self {
         crate::work::record_work(tokens.len());
         let mut next = vec![InlineCloserSet::default(); tokens.len() + 1];
         let mut current = InlineCloserSet::default();
@@ -519,8 +533,16 @@ impl NextInlineClosers {
     }
 }
 
-fn target_source(tokens: &[ExtractedToken<'_>], start: usize, end: usize) -> String {
-    tokens[start..end].iter().map(|token| token.slice).collect()
+fn target_source(
+    source: &str,
+    tokens: &[ExtractedToken],
+    start: usize,
+    end: usize,
+) -> String {
+    tokens[start..end]
+        .iter()
+        .map(|token| token.slice_in(source))
+        .collect()
 }
 
 fn valid_interwiki_target(target: &str) -> bool {
@@ -533,7 +555,8 @@ fn valid_interwiki_target(target: &str) -> bool {
 }
 
 fn valid_single_link_target(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     open: usize,
     close: usize,
 ) -> bool {
@@ -548,7 +571,7 @@ fn valid_single_link_target(
         (first..close).find(|&index| tokens[index].token == Token::Whitespace);
     let Some(whitespace) = whitespace else {
         if tokens[first].token == Token::Identifier {
-            let target = target_source(tokens, first, close);
+            let target = target_source(source, tokens, first, close);
             return valid_interwiki_target(&target);
         }
         return false;
@@ -558,9 +581,9 @@ fn valid_single_link_target(
     }
     match tokens[first].token {
         Token::Url | Token::UrlStar | Token::Email => true,
-        Token::Other => tokens[first].slice == "/",
+        Token::Other => tokens[first].slice_in(source) == "/",
         Token::Identifier => {
-            let target = target_source(tokens, first, whitespace);
+            let target = target_source(source, tokens, first, whitespace);
             valid_interwiki_target(&target)
         }
         _ => false,
@@ -568,12 +591,13 @@ fn valid_single_link_target(
 }
 
 fn mark_empty_footnote_opaque_ranges(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
     for index in 0..tokens.len() {
-        if empty_footnote_pair_at(tokens, index)
+        if empty_footnote_pair_at(source, tokens, index)
             && tokens[index].token == Token::LeftBlock
         {
             mark_opaque_range(opaque_tokens, opaque_representatives, index, index + 5);
@@ -582,7 +606,8 @@ fn mark_empty_footnote_opaque_ranges(
 }
 
 fn mark_link_like_opaque_ranges(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     opaque_tokens: &mut [bool],
     opaque_representatives: &mut [bool],
 ) {
@@ -591,7 +616,7 @@ fn mark_link_like_opaque_ranges(
         match tokens[index].token {
             Token::LeftBracket | Token::LeftBracketStar | Token::LeftBracketAnchor => {
                 if let Some(close) = next_closers.bracket_close(index + 1)
-                    && valid_single_link_target(tokens, index, close)
+                    && valid_single_link_target(source, tokens, index, close)
                 {
                     mark_opaque_range(
                         opaque_tokens,
@@ -617,7 +642,7 @@ fn mark_link_like_opaque_ranges(
                     let target_end = (index + 1..close)
                         .find(|&inner| tokens[inner].token == Token::Pipe)
                         .unwrap_or(close);
-                    let target = target_source(tokens, index + 1, target_end);
+                    let target = target_source(source, tokens, index + 1, target_end);
                     if interior_valid
                         && !target.is_empty()
                         && !target.starts_with(['#', '|'])
@@ -654,7 +679,7 @@ fn mark_link_like_opaque_ranges(
             Token::LeftParentheses
                 if tokens.get(index + 1).is_some_and(|token| {
                     token.token == Token::Identifier
-                        && token.slice.eq_ignore_ascii_case("bibcite")
+                        && token.slice_in(source).eq_ignore_ascii_case("bibcite")
                 }) =>
             {
                 if let Some(close) = next_closers.parentheses_close(index + 2) {
@@ -673,7 +698,7 @@ fn mark_link_like_opaque_ranges(
 
 fn opaque_inline_tokens(
     source: &str,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
 ) -> (Vec<bool>, Vec<bool>) {
     let mut opaque_tokens = vec![false; tokens.len()];
     let mut opaque_representatives = vec![false; tokens.len()];
@@ -683,8 +708,14 @@ fn opaque_inline_tokens(
         &mut opaque_tokens,
         &mut opaque_representatives,
     );
-    mark_link_like_opaque_ranges(tokens, &mut opaque_tokens, &mut opaque_representatives);
+    mark_link_like_opaque_ranges(
+        source,
+        tokens,
+        &mut opaque_tokens,
+        &mut opaque_representatives,
+    );
     mark_empty_footnote_opaque_ranges(
+        source,
         tokens,
         &mut opaque_tokens,
         &mut opaque_representatives,
@@ -698,16 +729,16 @@ fn opaque_inline_tokens(
     (opaque_tokens, opaque_representatives)
 }
 
-fn list_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-    block_name(tokens, index).is_some_and(|name| {
+fn list_name_at(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
+    block_name(source, tokens, index).is_some_and(|name| {
         name.eq_ignore_ascii_case("ul")
             || name.eq_ignore_ascii_case("ol")
             || name.eq_ignore_ascii_case("li")
     })
 }
 
-fn inline_scope_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
-    block_name(tokens, index).is_some_and(|name| {
+fn inline_scope_name_at(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
+    block_name(source, tokens, index).is_some_and(|name| {
         name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("size")
     })
 }
@@ -727,9 +758,9 @@ fn inline_scope_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
 /// 84a (harvest-markwrap). The per-marker walk this replaces rescanned
 /// the token stream from every list head, which is quadratic on
 /// list-head storms (thousands of unclosed `[[ul]]` heads).
-fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
+fn clean_list_barriers(source: &str, tokens: &[ExtractedToken]) -> Vec<bool> {
     let transparent = |index: usize| {
-        block_name(tokens, index).is_some_and(|name| {
+        block_name(source, tokens, index).is_some_and(|name| {
             name.eq_ignore_ascii_case("code") || name.eq_ignore_ascii_case("blockquote")
         })
     };
@@ -738,7 +769,7 @@ fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
         let unclean = matches!(
             token.token,
             Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd
-        ) && !list_name_at(tokens, index)
+        ) && !list_name_at(source, tokens, index)
             && !transparent(index);
         unclean_prefix[index + 1] = unclean_prefix[index] + usize::from(unclean);
     }
@@ -747,12 +778,12 @@ fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LeftBlock | Token::LeftBlockStar => {
-                if list_name_at(tokens, index) {
+                if list_name_at(source, tokens, index) {
                     stack.push(index);
                 }
             }
             Token::LeftBlockEnd => {
-                if list_name_at(tokens, index)
+                if list_name_at(source, tokens, index)
                     && let Some(head) = stack.pop()
                 {
                     let span_clean =
@@ -769,12 +800,12 @@ fn clean_list_barriers(tokens: &[ExtractedToken<'_>]) -> Vec<bool> {
 
 pub(crate) fn compute_wikidot_inline_markers(
     source: &str,
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     pairs: &WikidotBlockPairs,
 ) -> WikidotInlineMarkers {
     let mut markers = WikidotInlineMarkers::default();
     let (opaque_tokens, opaque_representatives) = opaque_inline_tokens(source, tokens);
-    let clean_barriers = clean_list_barriers(tokens);
+    let clean_barriers = clean_list_barriers(source, tokens);
     let head_ends = HeadEnds::build(tokens);
     let mut start = 0;
     let mut opaque = false;
@@ -785,7 +816,7 @@ pub(crate) fn compute_wikidot_inline_markers(
     let mut at_line_content_start = true;
     while index < tokens.len() {
         let line_start = at_line_content_start;
-        match classify(tokens, index, line_start, pairs, &head_ends) {
+        match classify(source, tokens, index, line_start, pairs, &head_ends) {
             TokenClass::Inert => {
                 if tokens[index].token == Token::LineBreak {
                     at_line_content_start = true;
@@ -812,7 +843,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                     continue;
                 }
                 let image = matches!(
-                    classify(tokens, index, line_start, pairs, &head_ends),
+                    classify(source, tokens, index, line_start, pairs, &head_ends),
                     TokenClass::ImageBarrier(_)
                 );
                 let block_structure_barrier = image
@@ -832,6 +863,7 @@ pub(crate) fn compute_wikidot_inline_markers(
                 }
                 if !opaque {
                     scan_chunk(
+                        source,
                         tokens,
                         start..index,
                         after_image || image,
@@ -859,6 +891,7 @@ pub(crate) fn compute_wikidot_inline_markers(
         }
         if start < end {
             scan_chunk(
+                source,
                 tokens,
                 start..end,
                 after_image,
@@ -872,9 +905,15 @@ pub(crate) fn compute_wikidot_inline_markers(
         }
     }
     for (chunk_start, barrier) in list_barriers {
-        rescue_padded_opener_across_list(tokens, &mut markers, chunk_start, barrier);
+        rescue_padded_opener_across_list(
+            source,
+            tokens,
+            &mut markers,
+            chunk_start,
+            barrier,
+        );
     }
-    pair_hidden_color_closer(tokens, &mut markers);
+    pair_hidden_color_closer(source, tokens, &mut markers);
     markers
 }
 
@@ -891,18 +930,19 @@ pub(crate) fn compute_wikidot_inline_markers(
 /// closer found at the opener's own nesting level is left to the recursive
 /// rules.
 fn pair_hidden_color_closer(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     markers: &mut WikidotInlineMarkers,
 ) {
     let mut index = 0;
     while index < tokens.len() {
         if tokens[index].token != Token::Color
-            || markers.role_at_byte(tokens[index].span.start).is_some()
+            || markers.role_at_byte(tokens[index].span_start()).is_some()
         {
             index += 1;
             continue;
         }
-        let Some((color, pipe)) = color_head(tokens, index, tokens.len()) else {
+        let Some((color, pipe)) = color_head(source, tokens, index, tokens.len()) else {
             index += 1;
             continue;
         };
@@ -915,22 +955,24 @@ fn pair_hidden_color_closer(
                 Token::ParagraphBreak | Token::InputEnd => break,
                 Token::Color if scan > pipe + 1 => {
                     if depth > 0
-                        && markers.role_at_byte(tokens[scan].span.start).is_none()
+                        && markers.role_at_byte(tokens[scan].span_start()).is_none()
                     {
                         close = Some(scan);
                     }
                     break;
                 }
                 Token::Color => {}
-                Token::LeftBlock | Token::LeftBlockStar if list_name_at(tokens, scan) => {
+                Token::LeftBlock | Token::LeftBlockStar
+                    if list_name_at(source, tokens, scan) =>
+                {
                     depth += 1;
                 }
-                Token::LeftBlockEnd if list_name_at(tokens, scan) => {
+                Token::LeftBlockEnd if list_name_at(source, tokens, scan) => {
                     depth = depth.saturating_sub(1);
                 }
                 Token::LeftBlock | Token::LeftBlockStar
-                    if inline_scope_name_at(tokens, scan) => {}
-                Token::LeftBlockEnd if inline_scope_name_at(tokens, scan) => {}
+                    if inline_scope_name_at(source, tokens, scan) => {}
+                Token::LeftBlockEnd if inline_scope_name_at(source, tokens, scan) => {}
                 Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => {
                     blocked = true;
                 }
@@ -942,9 +984,9 @@ fn pair_hidden_color_closer(
             index += 1;
             continue;
         };
-        let (body_start, body_prefix) = color_body_parts(&tokens[pipe]);
+        let (body_start, body_prefix) = color_body_parts(source, &tokens[pipe]);
         markers.roles.insert(
-            tokens[index].span.start,
+            tokens[index].span_start(),
             InlineMarkerRole::ColorOpen {
                 color,
                 body_start,
@@ -953,7 +995,7 @@ fn pair_hidden_color_closer(
         );
         markers
             .roles
-            .insert(tokens[close].span.start, InlineMarkerRole::ColorClose);
+            .insert(tokens[close].span_start(), InlineMarkerRole::ColorClose);
         index = close + 1;
     }
 }
@@ -981,12 +1023,13 @@ fn pair_hidden_color_closer(
 /// and a closer before the next hard barrier (paragraph break, input end, or a
 /// block outside the list's own nesting).
 fn rescue_padded_opener_across_list(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     markers: &mut WikidotInlineMarkers,
     chunk_start: usize,
     barrier: usize,
 ) {
-    let Some(name) = block_name(tokens, barrier) else {
+    let Some(name) = block_name(source, tokens, barrier) else {
         return;
     };
     if !(name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")) {
@@ -1011,7 +1054,7 @@ fn rescue_padded_opener_across_list(
         }
         if positions
             .iter()
-            .any(|&index| markers.roles.contains_key(&tokens[index].span.start))
+            .any(|&index| markers.roles.contains_key(&tokens[index].span_start()))
         {
             continue;
         }
@@ -1036,7 +1079,7 @@ fn rescue_padded_opener_across_list(
         {
             continue;
         }
-        if chunk_scan_pairs(tokens, chunk_start, barrier, token, kind) {
+        if chunk_scan_pairs(source, tokens, chunk_start, barrier, token, kind) {
             continue;
         }
         // Walk the list structure and the run after it with the list's own
@@ -1054,14 +1097,14 @@ fn rescue_padded_opener_across_list(
             match tokens[index].token {
                 Token::ParagraphBreak | Token::InputEnd | Token::LeftComment => break,
                 Token::LeftBlock | Token::LeftBlockStar => {
-                    if list_name_at(tokens, index) {
+                    if list_name_at(source, tokens, index) {
                         list_depth += 1;
                     } else if list_depth == 0 {
                         break;
                     }
                 }
                 Token::LeftBlockEnd => {
-                    if list_name_at(tokens, index) {
+                    if list_name_at(source, tokens, index) {
                         if list_depth == 0 {
                             break;
                         }
@@ -1085,40 +1128,42 @@ fn rescue_padded_opener_across_list(
         let Some(close) = close else {
             continue;
         };
-        if markers.roles.contains_key(&tokens[close].span.start)
+        if markers.roles.contains_key(&tokens[close].span_start())
             || skipped
                 .iter()
-                .any(|&index| markers.roles.contains_key(&tokens[index].span.start))
+                .any(|&index| markers.roles.contains_key(&tokens[index].span_start()))
         {
             continue;
         }
         for &index in &positions[1..] {
             markers
                 .roles
-                .insert(tokens[index].span.start, InlineMarkerRole::Literal);
+                .insert(tokens[index].span_start(), InlineMarkerRole::Literal);
         }
         for &index in &skipped {
             markers
                 .roles
-                .insert(tokens[index].span.start, InlineMarkerRole::Literal);
+                .insert(tokens[index].span_start(), InlineMarkerRole::Literal);
         }
         markers
             .roles
-            .insert(tokens[first].span.start, InlineMarkerRole::Open(kind));
+            .insert(tokens[first].span_start(), InlineMarkerRole::Open(kind));
         markers
             .roles
-            .insert(tokens[close].span.start, InlineMarkerRole::Close(kind));
+            .insert(tokens[close].span_start(), InlineMarkerRole::Close(kind));
     }
 }
 
 fn chunk_scan_pairs(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     chunk_start: usize,
     barrier: usize,
     token: Token,
     kind: InlineFormatKind,
 ) -> bool {
     let mut scan = ChunkScan {
+        source,
         tokens,
         removed: vec![false; barrier - chunk_start],
         delegated: vec![false; barrier - chunk_start],
@@ -1145,15 +1190,16 @@ enum PairKind {
 /// adjacent: `x//**** a//b` keeps its `//` literal because `Strong` runs first
 /// and leaves `// a//`, while `x//____ a//b` forms because `Underline` runs after
 /// `Emphasis`.
-struct ChunkScan<'a, 't> {
-    tokens: &'a [ExtractedToken<'t>],
+struct ChunkScan<'a> {
+    source: &'a str,
+    tokens: &'a [ExtractedToken],
     range: Range<usize>,
     removed: Vec<bool>,
     delegated: Vec<bool>,
     pairs: Vec<Pair>,
 }
 
-impl ChunkScan<'_, '_> {
+impl ChunkScan<'_> {
     fn is_removed(&self, index: usize) -> bool {
         self.removed[index - self.range.start]
     }
@@ -1179,15 +1225,16 @@ impl ChunkScan<'_, '_> {
     fn is_space(&self, index: Option<usize>) -> bool {
         index.is_none_or(|index| {
             self.tokens[index].token == Token::Whitespace
-                || is_vertical_space(&self.tokens[index])
+                || is_vertical_space(self.source, &self.tokens[index])
         })
     }
 
     fn is_opener_space(&self, index: Option<usize>) -> bool {
         index.is_none_or(|index| {
-            is_vertical_space(&self.tokens[index])
+            is_vertical_space(self.source, &self.tokens[index])
                 || self.tokens[index].token == Token::Whitespace
                     && !crate::parsing::rule::impls::inline_delimiter::is_wikidot_underscore_break(
+                        self.source,
                         &self.tokens[index],
                         &self.tokens[index + 1..],
                     )
@@ -1195,16 +1242,17 @@ impl ChunkScan<'_, '_> {
     }
 }
 
-fn is_vertical_space(token: &ExtractedToken<'_>) -> bool {
+fn is_vertical_space(source: &str, token: &ExtractedToken) -> bool {
     token.token == Token::DiscardedControl
-        && matches!(token.slice, "\u{000b}" | "\u{000c}")
+        && matches!(token.slice_in(source), "\u{000b}" | "\u{000c}")
 }
 
 /// `image_bounded`: the chunk ends or starts at an aligned image, where the
 /// legacy inline parser would otherwise pair markers across the image.
 #[allow(clippy::too_many_arguments)]
 fn scan_chunk(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     range: Range<usize>,
     image_bounded: bool,
     block_structure_barrier: bool,
@@ -1245,7 +1293,7 @@ fn scan_chunk(
             if !partner_elsewhere {
                 markers
                     .roles
-                    .insert(tokens[lone].span.start, InlineMarkerRole::Literal);
+                    .insert(tokens[lone].span_start(), InlineMarkerRole::Literal);
                 return;
             }
         }
@@ -1257,7 +1305,7 @@ fn scan_chunk(
             for i in marker_positions {
                 markers
                     .roles
-                    .insert(tokens[i].span.start, InlineMarkerRole::Removed);
+                    .insert(tokens[i].span_start(), InlineMarkerRole::Removed);
             }
             return;
         }
@@ -1268,7 +1316,7 @@ fn scan_chunk(
         let index = range.start + offset;
         if (opaque_tokens[index] && !opaque_representatives[index])
             || (is_marker(token.token)
-                && (pairs.in_footnote_body_range(token.span.start)
+                && (pairs.in_footnote_body_range(token.span_start())
                     || opaque_tokens[index]))
         {
             removed[offset] = true;
@@ -1276,27 +1324,28 @@ fn scan_chunk(
         }
     }
     let mut scan = ChunkScan {
+        source,
         tokens,
         removed,
         delegated,
         range: range.clone(),
         pairs: Vec::new(),
     };
-    let delegate_kind = |scan: &mut ChunkScan<'_, '_>, target: Token| {
+    let delegate_kind = |scan: &mut ChunkScan<'_>, target: Token| {
         for (offset, token) in tokens[range.clone()].iter().enumerate() {
             if token.token == target && !scan.delegated[offset] {
                 scan.delegate(range.start + offset);
             }
         }
     };
-    let has_url_swallowed_closer = |scan: &ChunkScan<'_, '_>, marker: &str| {
+    let has_url_swallowed_closer = |scan: &ChunkScan<'_>, marker: &str| {
         tokens[range.clone()]
             .iter()
             .enumerate()
             .any(|(offset, token)| {
                 !scan.delegated[offset]
                     && matches!(token.token, Token::Url | Token::UrlStar)
-                    && wikidot_url_trailing_punct_contains(token.slice, marker)
+                    && wikidot_url_trailing_punct_contains(token.slice_in(source), marker)
             })
     };
     if has_url_swallowed_closer(&scan, "##") {
@@ -1307,17 +1356,17 @@ fn scan_chunk(
     pair_symmetric(&mut scan, Token::Bold, InlineFormatKind::Bold);
     pair_symmetric(&mut scan, Token::Italics, InlineFormatKind::Italics);
     pair_symmetric(&mut scan, Token::Underline, InlineFormatKind::Underline);
-    let is_dash = |token: &ExtractedToken<'_>| token.slice == "-";
+    let is_dash = |token: &ExtractedToken| token.slice_in(source) == "-";
     let dash_runs_around_vertical_space = tokens[range.clone()].windows(4).any(|run| {
         is_dash(&run[0])
-            && is_vertical_space(&run[1])
+            && is_vertical_space(source, &run[1])
             && run[2].token == Token::DoubleDash
             && is_dash(&run[3])
     });
     let marker_beside_vertical_space = !dash_runs_around_vertical_space
         && tokens[range.clone()].windows(2).any(|pair| {
-            is_marker(pair[0].token) && is_vertical_space(&pair[1])
-                || is_vertical_space(&pair[0]) && is_marker(pair[1].token)
+            is_marker(pair[0].token) && is_vertical_space(source, &pair[1])
+                || is_vertical_space(source, &pair[0]) && is_marker(pair[1].token)
         });
     let has_triple_dash = !marker_beside_vertical_space
         && tokens[range.clone()]
@@ -1328,8 +1377,8 @@ fn scan_chunk(
                     && token.token == Token::DoubleDash
                     && tokens.get(range.start + offset + 1).is_some_and(|next| {
                         next.token == Token::Other
-                            && next.slice == "-"
-                            && next.span.start == token.span.end
+                            && next.slice_in(source) == "-"
+                            && next.span_start() == token.span_end()
                     })
             });
     if has_triple_dash {
@@ -1354,8 +1403,8 @@ fn scan_chunk(
             .any(|(offset, token)| {
                 !scan.delegated[offset]
                     && token.token == Token::Other
-                    && token.slice.len() >= 3
-                    && token.slice.bytes().all(|byte| byte == b',')
+                    && token.len() >= 3
+                    && token.slice_in(source).bytes().all(|byte| byte == b',')
             });
     if has_comma_run || has_url_swallowed_closer(&scan, ",,") {
         delegate_kind(&mut scan, Token::Subscript);
@@ -1405,7 +1454,7 @@ fn scan_chunk(
             } else {
                 InlineMarkerRole::Literal
             };
-            markers.roles.insert(token.span.start, role);
+            markers.roles.insert(token.span_start(), role);
         }
     }
     for pair in scan.pairs {
@@ -1414,7 +1463,7 @@ fn scan_chunk(
                 (InlineMarkerRole::Open(kind), InlineMarkerRole::Close(kind))
             }
             PairKind::Color { color, pipe } => {
-                let (body_start, body_prefix) = color_body_parts(&tokens[pipe]);
+                let (body_start, body_prefix) = color_body_parts(source, &tokens[pipe]);
                 (
                     InlineMarkerRole::ColorOpen {
                         color,
@@ -1425,25 +1474,25 @@ fn scan_chunk(
                 )
             }
         };
-        markers.roles.insert(tokens[pair.open].span.start, open);
-        markers.roles.insert(tokens[pair.close].span.start, close);
+        markers.roles.insert(tokens[pair.open].span_start(), open);
+        markers.roles.insert(tokens[pair.close].span_start(), close);
     }
 }
 
-fn removed_bold_in_chunk(scan: &ChunkScan<'_, '_>, index: usize) -> bool {
+fn removed_bold_in_chunk(scan: &ChunkScan<'_>, index: usize) -> bool {
     scan.range.contains(&index) && tokens_bold(scan, index) && scan.is_removed(index)
 }
 
-fn tokens_bold(scan: &ChunkScan<'_, '_>, index: usize) -> bool {
+fn tokens_bold(scan: &ChunkScan<'_>, index: usize) -> bool {
     scan.tokens
         .get(index)
         .is_some_and(|token| token.token == Token::Bold)
 }
 
 fn removed_bold_kept_for_footnote_rule(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     range: &Range<usize>,
-    scan: &ChunkScan<'_, '_>,
+    scan: &ChunkScan<'_>,
     index: usize,
 ) -> bool {
     if !tokens_bold(scan, index) {
@@ -1461,12 +1510,12 @@ fn removed_bold_kept_for_footnote_rule(
     }
     tokens.get(range.end).is_some_and(|token| {
         token.token == Token::LeftBlock
-            && block_name(tokens, range.end)
+            && block_name(scan.source, tokens, range.end)
                 .is_some_and(|name| name.eq_ignore_ascii_case("footnote"))
     })
 }
 
-fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormatKind) {
+fn pair_symmetric(scan: &mut ChunkScan<'_>, token: Token, kind: InlineFormatKind) {
     let positions: Vec<usize> = scan
         .range
         .clone()
@@ -1511,7 +1560,7 @@ fn pair_symmetric(scan: &mut ChunkScan<'_, '_>, token: Token, kind: InlineFormat
     }
 }
 
-fn pair_monospace(scan: &mut ChunkScan<'_, '_>) {
+fn pair_monospace(scan: &mut ChunkScan<'_>) {
     let mut index = scan.range.start;
     while index < scan.range.end {
         if scan.tokens[index].token != Token::LeftMonospace || scan.is_removed(index) {
@@ -1530,7 +1579,11 @@ fn pair_monospace(scan: &mut ChunkScan<'_, '_>) {
         {
             close += 1;
         }
-        if close + 1 < scan.range.end && scan.tokens[close + 1].slice.starts_with('}') {
+        if close + 1 < scan.range.end
+            && scan.tokens[close + 1]
+                .slice_in(scan.source)
+                .starts_with('}')
+        {
             scan.delegate(index);
             scan.delegate(close);
             index = close + 1;
@@ -1582,14 +1635,16 @@ fn wikidot_url_trailing_punct_contains(slice: &str, marker: &str) -> bool {
 }
 
 /// `##(.+?)\|(.+?)##`, with a color Wikidot accepts.
-fn pair_color(scan: &mut ChunkScan<'_, '_>) {
+fn pair_color(scan: &mut ChunkScan<'_>) {
     let mut index = scan.range.start;
     while index < scan.range.end {
         if scan.tokens[index].token != Token::Color || scan.is_removed(index) {
             index += 1;
             continue;
         }
-        let Some((color, pipe)) = color_head(scan.tokens, index, scan.range.end) else {
+        let Some((color, pipe)) =
+            color_head(scan.source, scan.tokens, index, scan.range.end)
+        else {
             index += 1;
             continue;
         };
@@ -1598,14 +1653,14 @@ fn pair_color(scan: &mut ChunkScan<'_, '_>) {
             .get(pipe + 1)
             .is_some_and(|token| token.token == Token::Color)
             && scan.tokens.get(pipe + 2).is_some_and(|token| {
-                token.span.start == scan.tokens[pipe + 1].span.end
-                    && token.slice.starts_with('#')
+                token.span_start() == scan.tokens[pipe + 1].span_end()
+                    && token.slice_in(scan.source).starts_with('#')
             })
         {
             let mut end = pipe + 2;
             while end < scan.range.end
-                && scan.tokens[end].span.start == scan.tokens[end - 1].span.end
-                && scan.tokens[end].slice.starts_with('#')
+                && scan.tokens[end].span_start() == scan.tokens[end - 1].span_end()
+                && scan.tokens[end].slice_in(scan.source).starts_with('#')
             {
                 end += 1;
             }
@@ -1635,7 +1690,8 @@ fn pair_color(scan: &mut ChunkScan<'_, '_>) {
 }
 
 fn color_head(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     open: usize,
     end: usize,
 ) -> Option<(String, usize)> {
@@ -1657,7 +1713,7 @@ fn color_head(
             | Token::Color
             | Token::DoubleDash
             | Token::RightParentheses => {
-                text.push_str(token.slice);
+                text.push_str(token.slice_in(source));
             }
             _ => return None,
         }
@@ -1665,19 +1721,23 @@ fn color_head(
     None
 }
 
-fn color_separator_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
+fn color_separator_at(source: &str, tokens: &[ExtractedToken], index: usize) -> bool {
     let start = index.saturating_sub(MAX_COLOR_HEAD_TOKENS);
     (start..index).rev().any(|open| {
         tokens[open].token == Token::Color
-            && color_head(tokens, open, index + 1).is_some_and(|(_, pipe)| pipe == index)
+            && color_head(source, tokens, open, index + 1)
+                .is_some_and(|(_, pipe)| pipe == index)
     })
 }
 
-fn color_body_parts(token: &ExtractedToken<'_>) -> (usize, String) {
+fn color_body_parts(source: &str, token: &ExtractedToken) -> (usize, String) {
     if is_table_column_token(token.token) {
-        (token.span.start + 1, token.slice[1..].to_owned())
+        (
+            token.span_start() + 1,
+            token.slice_in(source)[1..].to_owned(),
+        )
     } else {
-        (token.span.end, String::new())
+        (token.span_end(), String::new())
     }
 }
 
@@ -1706,11 +1766,11 @@ mod tests {
 
     #[test]
     fn next_inline_closers_respect_barriers_and_kinds() {
-        fn tokens_of<'a>(source: &'a str) -> Vec<ExtractedToken<'a>> {
+        fn tokens_of(source: &str) -> Vec<ExtractedToken> {
             let tok = crate::tokenize(source);
             tok.tokens().to_vec()
         }
-        fn index_of(tokens: &[ExtractedToken<'_>], kind: Token) -> usize {
+        fn index_of(tokens: &[ExtractedToken], kind: Token) -> usize {
             tokens
                 .iter()
                 .position(|t| t.token == kind)
@@ -1837,7 +1897,7 @@ mod tests {
             .tokens()
             .iter()
             .filter(|t| t.token == Token::Bold)
-            .map(|t| t.span.start)
+            .map(|t| t.span_start())
             .collect();
         assert_eq!(bold_bytes.len(), 2, "expected two ** tokens");
         for byte in bold_bytes {
@@ -1888,7 +1948,7 @@ mod tests {
             .tokens()
             .iter()
             .filter(|t| t.token == Token::Bold)
-            .map(|t| t.span.start)
+            .map(|t| t.span_start())
             .collect();
         assert_eq!(bold_bytes.len(), 1, "expected one ** token");
         assert!(
@@ -1902,16 +1962,8 @@ mod tests {
         );
     }
 
-    fn marker_token<'a>(
-        token: Token,
-        slice: &'a str,
-        start: usize,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token,
-            slice,
-            span: start..start + slice.len(),
-        }
+    fn marker_token(token: Token, slice: &str, start: usize) -> ExtractedToken {
+        ExtractedToken::new(token, slice, start..start + slice.len())
     }
 
     #[test]
@@ -1923,7 +1975,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 13),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[collapsible]]", &tokens, 0, &pairs),
             TokenClass::Opaque
         ));
 
@@ -1933,7 +1985,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 14),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[/collapsible]]", &tokens, 0, &pairs),
             TokenClass::Opaque
         ));
 
@@ -1943,7 +1995,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 12),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("!collapsible]]", &tokens, 0, &pairs),
             TokenClass::Opaque
         ));
 
@@ -1960,7 +2012,7 @@ mod tests {
             .position(|token| token.token == Token::LeftBlock)
             .expect("div head");
         assert!(matches!(
-            classify_block(tokens, head, &pairs),
+            classify_block(source, tokens, head, &pairs),
             TokenClass::Barrier(_)
         ));
         let close = tokens
@@ -1968,7 +2020,7 @@ mod tests {
             .position(|token| token.token == Token::LeftBlockEnd)
             .expect("div close");
         assert!(matches!(
-            classify_block(tokens, close, &pairs),
+            classify_block(source, tokens, close, &pairs),
             TokenClass::Barrier(_)
         ));
     }
@@ -1977,7 +2029,7 @@ mod tests {
     fn padded_rescue_covers_guard_and_walk_breaks() {
         let mut markers = WikidotInlineMarkers::default();
         let tokens = [marker_token(Token::Bold, "**", 0)];
-        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 0);
+        rescue_padded_opener_across_list("**", &tokens, &mut markers, 0, 0);
         assert!(markers.roles.is_empty());
 
         let tokens = [
@@ -1997,7 +2049,13 @@ mod tests {
             marker_token(Token::Identifier, "div", 24),
             marker_token(Token::RightBlock, "]]", 27),
         ];
-        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 6);
+        rescue_padded_opener_across_list(
+            "**a ** b[[ul]][[div]][[/div]]",
+            &tokens,
+            &mut markers,
+            0,
+            6,
+        );
         assert!(markers.roles.is_empty());
 
         let tokens = [
@@ -2013,7 +2071,7 @@ mod tests {
             marker_token(Token::Bold, "**", 14),
         ];
         markers.roles.insert(14, InlineMarkerRole::Literal);
-        rescue_padded_opener_across_list(&tokens, &mut markers, 0, 6);
+        rescue_padded_opener_across_list("**a ** b[[ul]]**", &tokens, &mut markers, 0, 6);
         assert_eq!(markers.role_at_byte(14), Some(&InlineMarkerRole::Literal));
     }
 
@@ -2044,7 +2102,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 9),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[unknown]]", &tokens, 0, &pairs),
             TokenClass::Inert
         ));
 
@@ -2054,7 +2112,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 10),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[/unknown]]", &tokens, 0, &pairs),
             TokenClass::Inert
         ));
 
@@ -2064,7 +2122,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 4),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[ul]]", &tokens, 0, &pairs),
             TokenClass::Barrier(_)
         ));
 
@@ -2074,7 +2132,7 @@ mod tests {
             marker_token(Token::RightBlock, "]]", 5),
         ];
         assert!(matches!(
-            classify_block(&tokens, 0, &pairs),
+            classify_block("[[/li]]", &tokens, 0, &pairs),
             TokenClass::Barrier(_)
         ));
     }
@@ -2093,6 +2151,7 @@ mod tests {
         let representatives = [false; 5];
         let mut markers = WikidotInlineMarkers::default();
         scan_chunk(
+            "//****[[footnote",
             &tokens,
             0..3,
             false,
@@ -2109,6 +2168,7 @@ mod tests {
 
         let tokens = [marker_token(Token::Bold, "**", 0)];
         let scan = ChunkScan {
+            source: "**",
             tokens: &tokens,
             range: 0..1,
             removed: vec![false],

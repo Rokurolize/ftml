@@ -47,11 +47,11 @@ fn parse_fn<'r, 't>(
 
     let (elements, errors, _) = parser.get_body_elements(&BLOCK_BLOCKQUOTE, true)?.into();
 
-    let element = Element::Container(Container::new(
+    let element = Element::Container(Box::new(Container::new(
         ContainerType::Blockquote,
         elements,
         arguments.to_attribute_map(parser.settings()),
-    ));
+    )));
 
     ok!(element, errors)
 }

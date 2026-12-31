@@ -55,7 +55,10 @@ fn parse_fn<'r, 't>(
         (file, label, false)
     };
 
-    let link = Element::FileLink { file, label };
+    let link = Element::FileLink {
+        file: Box::new(file),
+        label: Box::new(label),
+    };
     if trailing_bracket {
         ok!(Elements::Multiple(vec![link, text!("]")]))
     } else {
@@ -68,10 +71,7 @@ fn parse_wikidot_file_head<'r, 't>(
     opener_start: usize,
     name: &str,
     in_head: bool,
-) -> Result<WikidotFileHead<'t>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<WikidotFileHead<'t>, ParseError> {
     if !parser.settings().allow_local_paths {
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
@@ -79,7 +79,7 @@ where
         return Err(parser.make_err(ParseErrorKind::BlockMissingArguments));
     }
 
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut elisions = Vec::new();
     let mut saw_nested_user = false;
     loop {
@@ -95,28 +95,28 @@ where
             Token::LeftBlock | Token::LeftBlockStar
         ) && let Some(user_end) = nested_wikidot_user_end(
             parser.full_text().inner(),
-            parser.current().span.start,
+            parser.current().span_start(),
         ) {
-            let user_start = parser.current().span.start;
+            let user_start = parser.current().span_start();
             while parser.current().token != Token::InputEnd
-                && parser.current().span.end <= user_end
+                && parser.current().span_end() <= user_end
             {
                 parser.step()?;
             }
             elisions.push(user_start..user_end);
             saw_nested_user = true;
-            if parser.current().span.start < user_end {
+            if parser.current().span_start() < user_end {
                 if parser
                     .full_text()
                     .inner()
                     .get(user_end..)
                     .is_some_and(|rest| rest.starts_with("]]"))
                 {
-                    let mut last_end = parser.current().span.end;
+                    let mut last_end = parser.current().span_end();
                     while parser.current().token != Token::InputEnd
-                        && parser.current().span.start < user_end + 2
+                        && parser.current().span_start() < user_end + 2
                     {
-                        last_end = parser.current().span.end;
+                        last_end = parser.current().span_end();
                         parser.step()?;
                     }
                     let trailing_bracket = last_end == user_end + 3;
@@ -147,7 +147,7 @@ where
         let current = parser.current();
         let trailing_bracket = match current.token {
             Token::RightBlock => false,
-            Token::RightLink if current.slice == "]]]" => true,
+            Token::RightLink if parser.token_slice(current) == "]]]" => true,
             Token::LineBreak | Token::ParagraphBreak => {
                 return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
             }
@@ -158,14 +158,14 @@ where
             }
         };
 
-        let span = start..current.span.start;
+        let span = start..current.span_start();
         let source = parser.full_text().inner();
         let value = CommentElidedText::new(source, span, elisions.clone()).into_cow();
         if let Some(before_pipe) = value.strip_suffix('|')
             && !has_wikidot_file_separator(&value)
             && !is_blank_wikidot_file_part(before_pipe)
         {
-            let after_close = current.span.start + 2;
+            let after_close = current.span_start() + 2;
             let line_end = source[after_close..]
                 .find('\n')
                 .map_or(source.len(), |offset| after_close + offset);
@@ -176,7 +176,9 @@ where
         }
         if trim_wikidot_ascii(&value).is_empty() {
             let head_ws_start = opener_start + 2 + name.len();
-            let raw_head = source.get(head_ws_start..current.span.start).unwrap_or("");
+            let raw_head = source
+                .get(head_ws_start..current.span_start())
+                .unwrap_or("");
             if raw_head.len() >= 2
                 && raw_head.bytes().all(|byte| byte.is_ascii_whitespace())
             {
@@ -388,8 +390,8 @@ mod tests {
             assert_eq!(
                 paragraph.elements(),
                 [Element::FileLink {
-                    file: cow!(file),
-                    label: cow!(label),
+                    file: Box::new(cow!(file)),
+                    label: Box::new(cow!(label)),
                 }],
             );
         }
@@ -656,7 +658,7 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let iftags = source.find("[[iftags").unwrap();
-        while parser.current().span.start < iftags {
+        while parser.current().span_start() < iftags {
             parser.step().unwrap();
         }
         let head = parse_wikidot_file_head(&mut parser, 0, "file", true).unwrap();
@@ -684,7 +686,7 @@ mod targeted_batch4_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 7 {
+            while parser.current().span_start() < 7 {
                 parser.step().unwrap();
             }
             let _ = parse_wikidot_file_head(&mut parser, 0, "file", true);

@@ -86,112 +86,112 @@ fn isolate_user_ids() {
 
     test!(
         r#"[[# apple]] X"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::AnchorName(cow!("u-apple")), text!(" "), text!("X"),],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         r#"[[# u-apple]] X"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::AnchorName(cow!("u-apple")), text!(" "), text!("X"),],
             AttributeMap::new(),
-        ))],
+        )))],
     );
 
     test!(
         r#"[[target apple]] X"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::AnchorName(cow!("u-apple")), text!(" "), text!("X"),],
             AttributeMap::new(),
-        ))],
+        )))],
     );
 
     test!(
         r#"[#apple Jump]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Link {
                 ltype: LinkType::Anchor,
-                link: LinkLocation::Url(cow!("#u-apple")),
-                label: LinkLabel::Text(cow!("Jump")),
+                link: Box::new(LinkLocation::Url(cow!("#u-apple"))),
+                label: Box::new(LinkLabel::Text(cow!("Jump"))),
                 target: None,
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         r#"[#u-apple Jump]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Link {
                 ltype: LinkType::Anchor,
-                link: LinkLocation::Url(cow!("#u-apple")),
-                label: LinkLabel::Text(cow!("Jump")),
+                link: Box::new(LinkLocation::Url(cow!("#u-apple"))),
+                label: Box::new(LinkLabel::Text(cow!("Jump"))),
                 target: None,
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
 
     test!(
         r#"[[a id="apple"]]X[[/a]]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Anchor {
                 target: None,
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-apple"),
                 }),
-                elements: vec![text!("X")],
+                elements: Box::new(vec![text!("X")]),
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         "[[a id=\"a\u{2003}b\"]]X[[/a]]",
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Anchor {
                 target: None,
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-a\u{2003}b"),
                 }),
-                elements: vec![text!("X")],
+                elements: Box::new(vec![text!("X")]),
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         r#"[[a id="u-apple"]]X[[/a]]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Anchor {
                 target: None,
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-apple"),
                 }),
-                elements: vec![text!("X")],
+                elements: Box::new(vec![text!("X")]),
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         r#"[[a id="u-u-apple"]]X[[/a]]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Anchor {
                 target: None,
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-u-apple"),
                 }),
-                elements: vec![text!("X")],
+                elements: Box::new(vec![text!("X")]),
             }],
             AttributeMap::new(),
-        ))],
+        )))],
     );
 
     test!(
@@ -227,17 +227,17 @@ fn isolate_user_ids() {
 
     test!(
         r#"[[div id="credit-view"]]X[[/div]]"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Div,
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("X")],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-credit-view"),
             }),
-        ))],
+        )))],
     );
 
     test!(
@@ -247,12 +247,12 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-banana"),
                 }),
-                elements: vec![text!("X")],
-            }],
+                elements: Box::new(vec![text!("X")]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -265,12 +265,12 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-banana"),
                 }),
-                elements: vec![text!("X")],
-            }],
+                elements: Box::new(vec![text!("X")]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -284,12 +284,12 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-banana"),
                 }),
-                elements: vec![text!("X")],
-            }],
+                elements: Box::new(vec![text!("X")]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -302,12 +302,12 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::from(btreemap! {
                     cow!("id") => cow!("u-banana"),
                 }),
-                elements: vec![text!("X")],
-            }],
+                elements: Box::new(vec![text!("X")]),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -317,11 +317,11 @@ fn isolate_user_ids() {
     test!(
         r#"[[radio vegetables class="apple" id="banana"]] Celery
 [[radio vegetables class="u-cherry" id="u-durian"]] Lettuce"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::RadioButton {
-                    name: cow!("vegetables"),
+                    name: Box::new(cow!("vegetables")),
                     checked: false,
                     attributes: AttributeMap::from(btreemap! {
                         cow!("class") => cow!("apple"),
@@ -331,7 +331,7 @@ fn isolate_user_ids() {
                 text!("Celery"),
                 Element::LineBreak,
                 Element::RadioButton {
-                    name: cow!("vegetables"),
+                    name: Box::new(cow!("vegetables")),
                     checked: false,
                     attributes: AttributeMap::from(btreemap! {
                         cow!("class") => cow!("u-cherry"),
@@ -341,12 +341,12 @@ fn isolate_user_ids() {
                 text!("Lettuce"),
             ],
             AttributeMap::new(),
-        ))],
+        )))],
     );
     test!(
         r#"[[checkbox class="apple" id="banana"]] Celery
 [[checkbox class="u-cherry" id="u-durian"]] Lettuce"#,
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![
                 Element::CheckBox {
@@ -368,17 +368,17 @@ fn isolate_user_ids() {
                 text!("Lettuce"),
             ],
             AttributeMap::new(),
-        ))],
+        )))],
     );
 
     test!(
         r#"[[collapsible class="apple" id="banana"]]X[[/collapsible]]"#,
         vec![Element::Collapsible(Box::new(CollapsibleElement {
-            elements: vec![Element::Container(Container::new(
+            elements: vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("X")],
                 AttributeMap::new(),
-            ))],
+            )))],
             unfolded_tail_start: None,
             wikidot_label_spans: Vec::new(),
             wikidot_bottom_label_spans: None,
@@ -397,11 +397,11 @@ fn isolate_user_ids() {
     test!(
         r#"[[collapsible class="u-apple" id="u-banana"]]X[[/collapsible]]"#,
         vec![Element::Collapsible(Box::new(CollapsibleElement {
-            elements: vec![Element::Container(Container::new(
+            elements: vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 vec![text!("X")],
                 AttributeMap::new(),
-            ))],
+            )))],
             unfolded_tail_start: None,
             wikidot_label_spans: Vec::new(),
             wikidot_bottom_label_spans: None,
@@ -425,7 +425,7 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-apple"),
             }),
             align: None,
-            wikidot_label_spans: Vec::new(),
+            wikidot_label_spans: Box::new(Vec::new()),
         }],
     );
     test!(
@@ -435,7 +435,7 @@ fn isolate_user_ids() {
                 cow!("id") => cow!("u-apple"),
             }),
             align: None,
-            wikidot_label_spans: Vec::new(),
+            wikidot_label_spans: Box::new(Vec::new()),
         }],
     );
 
@@ -445,7 +445,7 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            url: cow!("https://example.com/"),
+            url: Box::new(cow!("https://example.com/")),
         }],
     );
     test!(
@@ -454,7 +454,7 @@ fn isolate_user_ids() {
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
-            url: cow!("https://example.com/"),
+            url: Box::new(cow!("https://example.com/")),
         }],
     );
 }

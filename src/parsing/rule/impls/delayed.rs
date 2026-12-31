@@ -31,14 +31,16 @@ fn try_consume_conditional<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     assert_step(parser, Token::LeftBlockAnchor)?;
     if parser.current().token != Token::Identifier
-        || !parser.current().slice.eq_ignore_ascii_case("if")
+        || !parser
+            .token_slice(parser.current())
+            .eq_ignore_ascii_case("if")
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
     parser.get_token(Token::Whitespace, ParseErrorKind::RuleFailed)?;
 
-    let condition_start = parser.current().span.start;
+    let condition_start = parser.current().span_start();
     while !matches!(
         parser.current().token,
         Token::Pipe
@@ -56,13 +58,13 @@ fn try_consume_conditional<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let condition =
-        parser.full_text().inner()[condition_start..parser.current().span.start].trim();
+        parser.full_text().inner()[condition_start..parser.current().span_start()].trim();
     if !condition.eq_ignore_ascii_case("true") {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
 
-    let true_start = parser.current().span.start;
+    let true_start = parser.current().span_start();
     let mut generated = None;
     while !matches!(
         parser.current().token,
@@ -82,7 +84,7 @@ fn try_consume_conditional<'r, 't>(
     if parser.current().token != Token::Pipe {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let true_end = parser.current().span.start;
+    let true_end = parser.current().span_start();
     let generated =
         generated.ok_or_else(|| parser.make_err(ParseErrorKind::RuleFailed))?;
     let source = parser.full_text().inner();
@@ -97,7 +99,7 @@ fn try_consume_conditional<'r, 't>(
     }
     parser.step()?;
 
-    let false_start = parser.current().span.start;
+    let false_start = parser.current().span_start();
     while !matches!(
         parser.current().token,
         Token::RightBlock | Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -110,7 +112,7 @@ fn try_consume_conditional<'r, 't>(
     if parser.current().token != Token::RightBlock {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let false_branch = source[false_start..parser.current().span.start].trim();
+    let false_branch = source[false_start..parser.current().span_start()].trim();
     parser.step()?;
 
     let element = match generated.kind {

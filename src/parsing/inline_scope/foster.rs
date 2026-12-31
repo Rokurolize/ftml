@@ -12,7 +12,9 @@ pub(super) fn splice_wikidot_foster<'t>(elements: &mut Vec<Element<'t>>) {
     let mut spliced = Vec::with_capacity(elements.len());
     for element in elements.drain(..) {
         match element {
-            Element::Partial(PartialElement::WikidotFoster(tail)) => spliced.extend(tail),
+            Element::Partial(PartialElement::WikidotFoster(tail)) => {
+                spliced.extend(*tail)
+            }
             element => spliced.push(element),
         }
     }
@@ -174,9 +176,9 @@ pub(super) fn foster_sole_explicit_list<'t>(
             // is dropped at the list.
             attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
         }
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype, prefix, attributes,
-        )));
+        ))));
     }
     let mut list = children.remove(0);
     if !stops_at_list {
@@ -230,11 +232,11 @@ pub(super) fn foster_sole_explicit_list<'t>(
     let post_blank_gap = take_post_blank_gap_mark(&mut list);
     output.push(list);
     if post_blank_gap {
-        output.push(Element::Container(Container::new(
+        output.push(Element::Container(Box::new(Container::new(
             ctype,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        )));
+        ))));
     }
     Some(output)
 }
@@ -256,7 +258,7 @@ mod targeted_foster_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: crate::tree::ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -267,7 +269,7 @@ mod targeted_foster_tests {
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -276,7 +278,7 @@ mod targeted_foster_tests {
         attributes: AttributeMap<'static>,
         children: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(Container::new(ctype, children, attributes))
+        Element::Container(Box::new(Container::new(ctype, children, attributes)))
     }
 
     #[test]

@@ -142,10 +142,7 @@ pub(super) fn wikidot_in_borrowed_continuation(parser: &Parser<'_, '_>) -> bool 
 pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     // Answered from the per-parse opener/closer position tables: an
     // opener counts towards the prefix only when its delimiter byte is
     // inside it, and a closer counts only when it lies fully on one side
@@ -161,10 +158,7 @@ where
 
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> usize
-where
-    'r: 't,
-{
+) -> usize {
     // Memoized with a suffix-fill trace in the shared closer-scan memo
     // under the (same_kind = false, ordered = false) key, mirroring
     // `same_kind_closers_ahead`: one completed scan answers every
@@ -183,8 +177,8 @@ where
         if scan.current().token == Token::InputEnd || scan.at_hard_body_end_boundary() {
             break;
         }
-        trace.push((scan.current().span.start, closers));
-        let before = scan.current().span.start;
+        trace.push((scan.current().span_start(), closers));
+        let before = scan.current().span_start();
         if scan.current().token == Token::LeftBlockEnd {
             let mut probe = scan.clone();
             if let Ok(name) = probe.get_end_block() {
@@ -195,13 +189,13 @@ where
                     closers += 1;
                 }
                 scan.update(&probe);
-                if scan.current().span.start == before {
+                if scan.current().span_start() == before {
                     unreachable!();
                 }
                 continue;
             }
         }
-        if scan.step().is_err() || scan.current().span.start == before {
+        if scan.step().is_err() || scan.current().span_start() == before {
             unreachable!();
         }
     }
@@ -219,10 +213,7 @@ where
 
 pub(super) fn wikidot_stopped_at_enclosing_collapsible_close<'r, 't>(
     parser: &Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if parser.current().token != Token::LeftBlockEnd {
         return false;
     }
@@ -238,7 +229,7 @@ where
         if parser.body_end_boundary_accepts(&name.to_ascii_lowercase()) {
             return true;
         }
-        let start = parser.current().span.start;
+        let start = parser.current().span_start();
         parser
             .wikidot_block_pair_at_closer_byte(start)
             .is_some_and(|pair| pair.head_byte < start && pair.closer_byte == start)
@@ -297,7 +288,7 @@ pub(super) fn split_wikidot_never_close_nested_list<'t>(
     if let Some(remaining_items) = remaining_items {
         tail.push(Element::List {
             ltype: *ltype,
-            items: remaining_items,
+            items: Box::new(remaining_items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -358,7 +349,7 @@ pub(super) fn split_wikidot_never_close_paragraph<'t>(
     }
     tail.push(Element::List {
         ltype: *ltype,
-        items: remaining_items,
+        items: Box::new(remaining_items),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -438,7 +429,7 @@ pub(super) fn wikidot_list_closer_residual_is_ignored(
     quoted: bool,
 ) -> bool {
     let inner = parser.full_text().inner();
-    let rest = inner.get(parser.current().span.start..).unwrap_or("");
+    let rest = inner.get(parser.current().span_start()..).unwrap_or("");
     let residual = if quoted {
         rest.split('\n').next().unwrap_or("")
     } else {
@@ -543,13 +534,13 @@ pub(super) fn wikidot_blank_after_position(source: &str, from: usize) -> bool {
 
 pub(super) fn record_wikidot_explicit_list_end(parser: &Parser) {
     if parser.settings().layout.legacy() {
-        parser.record_wikidot_explicit_list_end(parser.current().span.start);
+        parser.record_wikidot_explicit_list_end(parser.current().span_start());
     }
 }
 
 pub(super) fn post_list_blank_gap(parser: &Parser<'_, '_>, list_end: usize) -> bool {
     let source = parser.full_text().inner();
-    let between = source.get(list_end..parser.current().span.start);
+    let between = source.get(list_end..parser.current().span_start());
     let Some(between) = between else {
         return false;
     };
@@ -845,7 +836,7 @@ pub(super) fn wikidot_after_list_is_eof_or_break_block(rest: &str) -> bool {
     is_wikidot_hr_line(trimmed)
 }
 
-pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
+pub(super) fn wikidot_content_follows(source: &str, tokens: &[ExtractedToken]) -> bool {
     let mut in_comment = false;
     let mut in_block_end = false;
     let mut comment_tail_dashes = false;
@@ -861,7 +852,7 @@ pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
                 in_comment = false;
                 comment_tail_dashes = false;
             } else {
-                comment_tail_dashes = extracted.slice.ends_with("--");
+                comment_tail_dashes = extracted.slice_in(source).ends_with("--");
             }
             continue;
         }
@@ -870,7 +861,7 @@ pub(super) fn wikidot_content_follows(tokens: &[ExtractedToken<'_>]) -> bool {
             Token::LineBreak | Token::ParagraphBreak | Token::Whitespace => {}
             Token::LeftComment => in_comment = true,
             Token::LeftBlockEnd => in_block_end = true,
-            Token::Other if extracted.slice.trim().is_empty() => {}
+            Token::Other if extracted.slice_in(source).trim().is_empty() => {}
             _ => return true,
         }
     }
@@ -979,11 +970,11 @@ pub(super) fn reshape_wikidot_scored_row_tail_close(element: &mut Element<'_>) -
             *wikidot_unclosed = true;
             if joined_rows || has_intermediate {
                 let email = tail.swap_remove(email_idx);
-                elements.push(Element::Container(Container::new(
+                elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     vec![email],
                     AttributeMap::new(),
-                )));
+                ))));
             }
             reshaped = true;
         }
@@ -1066,7 +1057,7 @@ pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
     let Some(ListItem::Elements { elements, .. }) = items.last_mut() else {
         return false;
     };
-    let pos = parser.current().span.start;
+    let pos = parser.current().span_start();
     let Some(content_end) =
         wikidot_table_close_tail_line_end(parser.full_text().inner(), pos)
     else {
@@ -1077,19 +1068,19 @@ pub(super) fn absorb_wikidot_table_close_tail_on_closer_line<'r, 't>(
     // before `content_end` is a closer piece or whitespace, and stepping
     // past them can only fail at the input end, which lies at or past
     // `content_end`.
-    let mut tail: Vec<&ExtractedToken<'t>> = vec![parser.current()];
+    let mut tail: Vec<&ExtractedToken> = vec![parser.current()];
     tail.extend(
         parser
             .remaining()
             .iter()
-            .take_while(|token| token.span.start < content_end),
+            .take_while(|token| token.span_start() < content_end),
     );
     for _ in &tail {
         let _ = parser.step();
     }
     elements.extend(
         tail.iter()
-            .map(|token| Element::Text(Cow::Borrowed(token.slice))),
+            .map(|token| Element::Text(Cow::Borrowed(parser.token_slice(token)))),
     );
     true
 }
@@ -1166,11 +1157,11 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         unreachable!();
     }
     if content_follows {
-        item_elements.push(Element::Container(Container::new(
+        item_elements.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail_elements,
             AttributeMap::new(),
-        )));
+        ))));
     } else {
         item_elements.extend(tail_elements);
     }
@@ -1489,10 +1480,10 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
                 item_attrs.insert("style", Cow::Borrowed("list-style: none"));
                 out.push(Element::List {
                     ltype: ListType::Bullet,
-                    items: vec![ListItem::Elements {
-                        elements: vec![Element::LineBreak],
+                    items: Box::new(vec![ListItem::Elements {
+                        elements: Box::new(vec![Element::LineBreak]),
                         attributes: item_attrs,
-                    }],
+                    }]),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -1505,7 +1496,7 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
     }
     let target_end = opener_start + last_close_end;
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < target_end
+        && parser.current().span_start() < target_end
     {
         if parser.step().is_err() {
             unreachable!();
@@ -1945,11 +1936,11 @@ pub(super) fn wrap_inline_line_after_list(
         // post-list text run (LP42: tail/zzz/pre**/midlexer shapes).
         segment.insert(
             start,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 run,
                 AttributeMap::new(),
-            )),
+            ))),
         );
         if after_deflist && run_followed_by_blank {
             stamp_wikidot_deflist_tail_blank(&mut segment[start]);
@@ -1984,7 +1975,7 @@ pub(super) struct NeverCloseTailOutcome {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
+pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     block_rule: &BlockRule,
     opener_start: usize,
@@ -2019,7 +2010,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                     before_close.ends_with("\n\n") || before_close.ends_with("\r\n\r\n")
                 });
             let had_blank_after_close =
-                wikidot_blank_after_position(full, parser.current().span.start);
+                wikidot_blank_after_position(full, parser.current().span_start());
             parser
                 .shared
                 .store
@@ -2051,7 +2042,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
         let close_upper_before_container = !nested
             && wikidot_rest_starts_with_container_close(
                 parser,
-                parser.current().span.start,
+                parser.current().span_start(),
             );
         let close_upper_as_sibling = !nested
             && flag_score
@@ -2060,7 +2051,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             && parser.body_end_boundaries_is_empty()
             && wikidot_rest_starts_with_blank_explicit_list(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             );
         outcome.close_upper_in_cell_blank = !nested
             && flag_score
@@ -2086,7 +2077,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             && parser.in_footnote()
             && wikidot_source_ends_with_list_close(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
                 block_rule,
             );
         let align_upper_stop = ["<", "=", ">", "=="]
@@ -2101,7 +2092,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                 || align_upper_stop.is_some())
             && wikidot_rest_starts_with_blank_explicit_list(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             );
         if footnote_upper || div_upper {
             let stop_block = if footnote_upper {
@@ -2115,7 +2106,8 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             let mut saw_blank_before_align_tail = false;
             while parser.current().token != Token::InputEnd {
                 if parser.current().token == Token::LeftBlockEnd {
-                    let tail = &parser.full_text().inner()[parser.current().span.start..];
+                    let tail =
+                        &parser.full_text().inner()[parser.current().span_start()..];
                     if tail.get(..stop_close_marker.len()).is_some_and(|prefix| {
                         prefix.eq_ignore_ascii_case(&stop_close_marker)
                     }) {
@@ -2155,7 +2147,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                         item_els.push(Element::LineBreak);
                     }
                 }
-                let step_before = parser.current().span.start;
+                let step_before = parser.current().span_start();
                 let Ok(segment) = crate::parsing::consume::consume(parser) else {
                     break;
                 };
@@ -2178,7 +2170,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                     }
                 }
                 errors.extend(errs);
-                if parser.current().span.start == step_before {
+                if parser.current().span_start() == step_before {
                     break;
                 }
             }
@@ -2200,7 +2192,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             && !div_upper
             && !wikidot_paragraph_tail_has_list_marker(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             );
         if paragraph_tail {
             absorb_wikidot_paragraph_tail(parser, outcome, flag_score, elements, errors);
@@ -2213,19 +2205,19 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             && !div_upper
             && wikidot_source_ends_with_list_close(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
                 block_rule,
             )
         {
             let close_byte = wikidot_next_list_close(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
                 block_rule,
             );
             if let Some(close_byte) = close_byte {
                 parser.set_wikidot_literal_list_close_at(close_byte);
             }
-            let before = parser.current().span.start;
+            let before = parser.current().span_start();
             let blank_after_swallowed_close =
                 wikidot_blank_after_position(parser.full_text().inner(), before);
             let prev_cross = parser.set_wikidot_li_cross_list_close(true);
@@ -2270,7 +2262,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                     );
                 }
             }
-            let moved = parser.current().span.start != before;
+            let moved = parser.current().span_start() != before;
             elements.extend(segment_elements);
             errors.extend(segment_errors);
             if !moved {
@@ -2299,7 +2291,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
             && !div_upper
         {
             outcome.unclosed = true;
-            outcome.list_end = parser.current().span.start;
+            outcome.list_end = parser.current().span_start();
             outcome.fused_close = false;
             outcome.closer_line_marker = None;
         }
@@ -2314,11 +2306,11 @@ pub(super) fn apply_wikidot_never_close_tail<'r: 't, 't>(
                 crate::parsing::inline_format::WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER,
                 Cow::Borrowed(""),
             );
-            let container = Element::Container(Container::new(
+            let container = Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 std::mem::take(elements),
                 marker_attrs,
-            ));
+            )));
             return Ok(Some(
                 ok!(closer_has_same_line_residual; container, std::mem::take(errors)),
             ));
@@ -2341,7 +2333,7 @@ pub(super) struct CrossedTailFlags {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn apply_wikidot_crossed_tail_flags<'r: 't, 't>(
+pub(super) fn apply_wikidot_crossed_tail_flags<'r, 't>(
     parser: &mut Parser<'r, 't>,
     opener_start: usize,
     list_end: usize,
@@ -2521,14 +2513,14 @@ fn wikidot_paragraph_tail_has_list_marker(source: &str, pos: usize) -> bool {
     })
 }
 
-fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
+fn absorb_wikidot_paragraph_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     outcome: &mut NeverCloseTailOutcome,
     flag_score: bool,
     elements: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
 ) {
-    let list_end = parser.current().span.start;
+    let list_end = parser.current().span_start();
     let blank_after_close =
         wikidot_blank_after_position(parser.full_text().inner(), list_end);
     let mut probe = parser.clone();
@@ -2536,13 +2528,13 @@ fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
         probe.current().token,
         Token::LineBreak | Token::ParagraphBreak
     ) || (probe.current().token == Token::Whitespace
-        && probe.current().span.start != list_end))
+        && probe.current().span_start() != list_end))
         && probe.step().is_ok()
     {}
     let spaced = parser
         .full_text()
         .inner()
-        .get(list_end..probe.current().span.start)
+        .get(list_end..probe.current().span_start())
         .is_some_and(|gap| gap.ends_with([' ', '\t']));
     let mut tail = Vec::new();
     loop {
@@ -2599,7 +2591,7 @@ fn absorb_wikidot_paragraph_tail<'r: 't, 't>(
     outcome.had_post_close_tail = true;
 }
 
-fn at_enclosing_block_end<'r: 't, 't>(parser: &Parser<'r, 't>) -> bool {
+fn at_enclosing_block_end<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.current().token == Token::LeftBlockEnd
         && parser
             .clone()
@@ -2649,16 +2641,16 @@ mod tests {
     }
 
     fn table_simple() -> Element<'static> {
-        Element::Table(crate::tree::Table {
+        Element::Table(Box::new(crate::tree::Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn table_item() -> ListItem<'static> {
         ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("a")), table_simple()],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("a")), table_simple()]),
             attributes: AttributeMap::new(),
         }
     }
@@ -2666,7 +2658,7 @@ mod tests {
     fn explicit_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2677,7 +2669,7 @@ mod tests {
     fn plain_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -2723,10 +2715,10 @@ mod tests {
 
         let nested = plain_list(Vec::new());
         let mut outer = explicit_list(vec![ListItem::Elements {
-            elements: vec![
+            elements: Box::new(vec![
                 nested.clone(),
                 Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap()),
-            ],
+            ]),
             attributes: AttributeMap::new(),
         }]);
         let tail = split_wikidot_never_close_nested_list(&mut outer).unwrap();
@@ -2749,21 +2741,21 @@ mod tests {
             split_wikidot_upper_cell_blank_paragraph(&mut Element::LineBreak),
             None
         );
-        let paragraph = Element::Container(Container::new(
+        let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Borrowed("p"))],
             AttributeMap::new(),
-        ));
+        )));
         let mut upper = explicit_list(vec![
             ListItem::SubList {
                 element: Box::new(Element::LineBreak),
             },
             ListItem::Elements {
-                elements: vec![
+                elements: Box::new(vec![
                     Element::Text(Cow::Borrowed("x")),
                     Element::LineBreak,
                     paragraph,
-                ],
+                ]),
                 attributes: AttributeMap::new(),
             },
         ]);
@@ -2915,7 +2907,7 @@ mod tests {
     fn wrap_inline_line_pops_deep_paragraph_trailing_break() {
         let mut segment = vec![
             plain_list(vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
                 attributes: AttributeMap::new(),
             }]),
             Element::Text(Cow::Borrowed("**deep**")),
@@ -2945,11 +2937,11 @@ mod tests {
 
     #[test]
     fn stamp_deflist_tail_blank_flags_container() {
-        let mut element = Element::Container(Container::new(
+        let mut element = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             Vec::new(),
             AttributeMap::new(),
-        ));
+        )));
         stamp_wikidot_deflist_tail_blank(&mut element);
         assert!(matches!(
             &element,
@@ -2976,7 +2968,7 @@ mod tests {
 
     fn partial_item_element() -> Element<'static> {
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
-            elements: vec![text!("item")],
+            elements: Box::new(vec![text!("item")]),
             attributes: AttributeMap::new(),
         }))
     }
@@ -2986,7 +2978,7 @@ mod tests {
         let source = "[[/ul]]x";
         for quote_context_body in [true, false] {
             let mut parser = leaked_parser(source);
-            while parser.current().span.start < 7
+            while parser.current().span_start() < 7
                 && parser.current().token != Token::InputEnd
             {
                 let _ = parser.step();
@@ -3013,7 +3005,7 @@ mod tests {
         let source = "[[/ul]]\n\nx";
         for quote_context_body in [true, false] {
             let mut parser = leaked_parser(source);
-            while parser.current().span.start < 7
+            while parser.current().span_start() < 7
                 && parser.current().token != Token::InputEnd
             {
                 let _ = parser.step();
@@ -3041,7 +3033,8 @@ mod tests {
     fn never_close_alignment_tail_stamps_break() {
         let source = "[[/ul]]\n\n[[ul]]";
         let mut parser = leaked_parser(source);
-        while parser.current().span.start < 7 && parser.current().token != Token::InputEnd
+        while parser.current().span_start() < 7
+            && parser.current().token != Token::InputEnd
         {
             let _ = parser.step();
         }
@@ -3082,7 +3075,7 @@ mod tests {
         {
             parser.step().unwrap();
         }
-        let list_end = parser.current().span.start;
+        let list_end = parser.current().span_start();
         assert!(post_list_blank_gap(&parser, list_end));
 
         let mut parser = leaked_parser("a\nb");
@@ -3091,7 +3084,7 @@ mod tests {
         {
             parser.step().unwrap();
         }
-        let list_end = parser.current().span.start;
+        let list_end = parser.current().span_start();
         assert!(!post_list_blank_gap(&parser, list_end));
     }
 
@@ -3100,14 +3093,14 @@ mod tests {
         let table_list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Table(crate::tree::Table {
+                elements: Box::new(vec![Element::Table(Box::new(crate::tree::Table {
                     table_type: TableType::Simple,
                     attributes: AttributeMap::new(),
                     rows: Vec::new(),
-                })],
-            }],
+                }))]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -3130,9 +3123,9 @@ mod tests {
         let sub_list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -3237,7 +3230,7 @@ mod tests {
             Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
         synthetic.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_INLINE_PARAGRAPH);
         assert!(!wikidot_list_items_have_blank_line(&[ListItem::Elements {
-            elements: vec![Element::Container(synthetic)],
+            elements: Box::new(vec![Element::Container(Box::new(synthetic))]),
             attributes: AttributeMap::new(),
         }]));
 
@@ -3245,7 +3238,7 @@ mod tests {
             Container::new(ContainerType::Paragraph, Vec::new(), AttributeMap::new());
         blank.set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
         assert!(wikidot_list_items_have_blank_line(&[ListItem::Elements {
-            elements: vec![Element::Container(blank)],
+            elements: Box::new(vec![Element::Container(Box::new(blank))]),
             attributes: AttributeMap::new(),
         }]));
     }
@@ -3291,7 +3284,7 @@ mod tests {
     fn wrap_inline_line_drops_leading_break_before_literal_pair() {
         let mut segment = vec![
             plain_list(vec![ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("a"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
                 attributes: AttributeMap::new(),
             }]),
             Element::LineBreak,
@@ -3331,7 +3324,7 @@ mod tests {
         parser.step().unwrap();
         let mut elements = vec![Element::Partial(PartialElement::ListItem(
             ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 attributes: AttributeMap::new(),
             },
         ))];
@@ -3406,14 +3399,14 @@ mod tests {
         let source = "\u{5b}\u{5b}ul\u{5d}\u{5d}\u{5b}\u{5b}/ul\u{5d}\u{5d} \n  \n\u{5b}\u{5b}ul\u{5d}\u{5d}x\u{5b}\u{5b}/ul\u{5d}\u{5d}";
         let after_close = "\u{5b}\u{5b}ul\u{5d}\u{5d}\u{5b}\u{5b}/ul\u{5d}\u{5d}".len();
         let mut parser = leaked_parser(source);
-        while parser.current().span.start < after_close
+        while parser.current().span_start() < after_close
             && parser.current().token != Token::InputEnd
         {
             parser.step().unwrap();
         }
         let mut elements = vec![
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                elements: vec![Element::Text(Cow::Borrowed("item"))],
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("item"))]),
                 attributes: AttributeMap::new(),
             })),
             Element::Text(Cow::Borrowed("loose")),
@@ -3525,41 +3518,13 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let base = crate::tokenize(source);
         let tokens = vec![
-            crate::parsing::ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: "\n\n",
-                span: 0..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "",
-                span: 2..2,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::LeftBlockEnd,
-                slice: "[[/",
-                span: 2..5,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::Identifier,
-                slice: "=",
-                span: 5..6,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::RightBlock,
-                slice: "]]",
-                span: 6..8,
-            },
-            crate::parsing::ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 8..8,
-            },
+            crate::parsing::ExtractedToken::new(Token::InputStart, "", 0..0),
+            crate::parsing::ExtractedToken::new(Token::ParagraphBreak, "\n\n", 0..2),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "", 2..2),
+            crate::parsing::ExtractedToken::new(Token::LeftBlockEnd, "[[/", 2..5),
+            crate::parsing::ExtractedToken::new(Token::Identifier, "=", 5..6),
+            crate::parsing::ExtractedToken::new(Token::RightBlock, "]]", 6..8),
+            crate::parsing::ExtractedToken::new(Token::InputEnd, "", 8..8),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);

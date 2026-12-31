@@ -109,7 +109,7 @@ fn parse_fn<'r, 't>(
 
     let arguments = parser.get_head_map_wikidot(&BLOCK_ANCHOR, in_head)?;
     let injected_footer = parser.settings().layout.legacy()
-        && parser.full_text().inner()[opener_start..parser.current().span.start]
+        && parser.full_text().inner()[opener_start..parser.current().span_start()]
             .contains(crate::tree::WIKIDOT_FOOTNOTE_ATTRIBUTE_INJECTION_SENTINEL);
     if injected_footer {
         parser.set_footnote_block();
@@ -190,7 +190,7 @@ fn parse_fn<'r, 't>(
 
     let legacy = parser.settings().layout.legacy();
     let source = parser.full_text().inner();
-    let body_source_start = parser.current().span.start;
+    let body_source_start = parser.current().span_start();
     let anchor_body_start = source
         .get(..body_source_start)
         .and_then(|source| source.rfind("]]"))
@@ -300,7 +300,7 @@ fn parse_fn<'r, 't>(
             && !parser.in_footnote()
             && !wikidot_anchor_close_followed_by_horiz_ws_break(
                 source,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
             && let Some((close_start, close_end)) =
                 wikidot_post_block_scored_anchor_blank_tail(source, body_source_start)
@@ -436,7 +436,7 @@ fn parse_fn<'r, 't>(
                 let mut body_elements = Vec::new();
                 let mut errors = Vec::new();
                 while parser.current().token != Token::InputEnd
-                    && parser.current().span.start < close_start
+                    && parser.current().span_start() < close_start
                 {
                     let (elems, errs, _) =
                         crate::parsing::consume::consume(parser)?.into();
@@ -460,12 +460,12 @@ fn parse_fn<'r, 't>(
                         Token::BulletItem | Token::NumberedItem
                     )
                 {
-                    trailing_marker = Some(parser.current().slice);
+                    trailing_marker = Some(parser.current_slice());
                     parser.step()?;
                     parser.clear_start_of_line();
                 }
                 let anchor_elem = Element::Anchor {
-                    elements: body_elements,
+                    elements: Box::new(body_elements),
                     attributes,
                     target,
                 };
@@ -574,7 +574,7 @@ fn parse_fn<'r, 't>(
                 && source[..opener_start].ends_with('\n')
                 && !wikidot_anchor_close_followed_by_horiz_ws_break(
                     source,
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 ))
             || (flag_score
                 && !parser.in_wikidot_collapsible()
@@ -654,7 +654,7 @@ fn parse_fn<'r, 't>(
             })
             && wikidot_anchor_body_single_line(
                 parser.full_text().inner(),
-                parser.current().span.end,
+                parser.current().span_end(),
             )
         {
             parser.step()?;
@@ -667,7 +667,7 @@ fn parse_fn<'r, 't>(
                 .is_some_and(|token| token.token == Token::LineBreak);
         if !in_head || leading_break_separator {
             let source = parser.full_text().inner();
-            let leading_separator = source[..parser.current().span.start]
+            let leading_separator = source[..parser.current().span_start()]
                 .rfind("]]")
                 .map(|close| close + 2)
                 .is_some_and(|body_start| {
@@ -682,7 +682,7 @@ fn parse_fn<'r, 't>(
             wikidot_deferred_outer_anchor_duplicate_prefix(source, opener_start)
         {
             let close_outer =
-                Element::Partial(PartialElement::InlineAnchorClose(cow!("")));
+                Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))));
             let reopen_outer =
                 Element::Partial(PartialElement::InlineAnchorOpen(outer_attrs, None));
             return ok!(Elements::Multiple(vec![close_outer, reopen_outer, anchor]));
@@ -694,7 +694,7 @@ fn parse_fn<'r, 't>(
         parser.get_body_elements(&BLOCK_ANCHOR, false)?.into();
     let fused_close = parser.wikidot_body_closed_with_fused_close(&BLOCK_ANCHOR);
     let body_source = anchor_body_start.and_then(|start| {
-        let close_end = parser.current().span.start;
+        let close_end = parser.current().span_start();
         let close_start = source.get(..close_end)?.rfind("[[/")?;
         source.get(start..close_start)
     });
@@ -732,7 +732,7 @@ fn parse_fn<'r, 't>(
     }
 
     let element = Element::Anchor {
-        elements,
+        elements: Box::new(elements),
         attributes,
         target,
     };
@@ -892,7 +892,7 @@ mod targeted_anchor_mod_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &info, &legacy);
-            while parser.current().span.start <= opener_start
+            while parser.current().span_start() <= opener_start
                 || parser.current().token == Token::LeftBlock
                 || parser.current().token == Token::Identifier
             {
@@ -928,7 +928,7 @@ mod targeted_anchor_mod_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &info, &legacy);
-            while parser.current().span.start <= opener_start
+            while parser.current().span_start() <= opener_start
                 || parser.current().token == Token::LeftBlock
                 || parser.current().token == Token::Identifier
             {

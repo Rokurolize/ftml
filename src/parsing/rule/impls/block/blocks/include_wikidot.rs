@@ -50,8 +50,8 @@ fn parse_fn<'r, 't>(
         debug!("Preserving exact targetless include marker as literal text");
         let end = opener_start + marker.len();
         let spaced_marker =
-            &parser.full_text().inner()[opener_start..parser.current().span.start];
-        return if parser.current().span.start > end
+            &parser.full_text().inner()[opener_start..parser.current().span_start()];
+        return if parser.current().span_start() > end
             && spaced_marker[marker.len()..]
                 .trim_matches([' ', '\t'])
                 .is_empty()

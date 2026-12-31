@@ -82,7 +82,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create superscript container");
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
     if simple_table_first_closer_is_edge_lead(parser) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));

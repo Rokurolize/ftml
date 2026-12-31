@@ -150,7 +150,7 @@ pub use self::result::{
 };
 pub(crate) use self::rule::impls::decode_semicolon_entities;
 pub(crate) use self::rule::impls::wikidot_math_name;
-pub use self::token::{ExtractedToken, Token};
+pub use self::token::{ExtractedToken, Token, Utf16ExtractedToken};
 pub(crate) use self::wikidot_text::{
     discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii,
     trim_wikidot_ascii_cow, trim_wikidot_ascii_end_cow,
@@ -161,10 +161,7 @@ pub fn parse<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
 }
 
@@ -174,10 +171,7 @@ pub fn parse_with_user_info<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     crate::work::observe_input(tokenization.full_text().len());
     std::thread::scope(|scope| {
         let spawn_result = std::thread::Builder::new()
@@ -185,27 +179,13 @@ where
             .stack_size(DEEP_PARSE_STACK_BYTES)
             .spawn_scoped(scope, || {
                 let started_work = crate::work::work_units();
-                let ordinary = parse_on_current_stack(
+                let outcome = parse_borrowed_with_depth_retry(
                     tokenization,
                     page_info,
                     settings,
                     user_info,
-                    DEFAULT_MAX_RECURSION_DEPTH,
+                    true,
                 );
-                let outcome =
-                    if !ordinary.errors().iter().any(|error| {
-                        error.kind() == ParseErrorKind::RecursionDepthExceeded
-                    }) {
-                        ordinary
-                    } else {
-                        parse_on_current_stack(
-                            tokenization,
-                            page_info,
-                            settings,
-                            user_info,
-                            DEEP_MAX_RECURSION_DEPTH,
-                        )
-                    };
                 (
                     outcome,
                     crate::work::work_units().saturating_sub(started_work),
@@ -221,6 +201,362 @@ where
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_owned<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn parse_owned_with_user_info<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    crate::work::observe_input(tokenization.full_text().len());
+    let tokenization_slot = std::sync::Mutex::new(Some(tokenization));
+    std::thread::scope(|scope| {
+        let spawn_result = std::thread::Builder::new()
+            .name("ftml-parse".to_owned())
+            .stack_size(DEEP_PARSE_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                let tokenization = tokenization_slot
+                    .lock()
+                    .expect("owned parser tokenization slot")
+                    .take()
+                    .expect("owned parser tokenization present");
+                let started_work = crate::work::work_units();
+                let outcome = parse_owned_on_current_stack(
+                    tokenization,
+                    page_info,
+                    settings,
+                    user_info,
+                    true,
+                );
+                (
+                    outcome,
+                    crate::work::work_units().saturating_sub(started_work),
+                )
+            });
+        finish_owned_worker_or_fallback(
+            spawn_result,
+            &tokenization_slot,
+            page_info,
+            settings,
+            user_info,
+        )
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_owned_worker_or_fallback<'t>(
+    spawn_result: std::io::Result<
+        std::thread::ScopedJoinHandle<'_, (ParseOutcome<SyntaxTree<'t>>, usize)>,
+    >,
+    tokenization_slot: &std::sync::Mutex<Option<Tokenization<'t>>>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let handle = match spawn_result {
+        Ok(handle) => handle,
+        Err(error) => {
+            warn!("Unable to start bounded parser worker: {error}");
+            let tokenization = tokenization_slot
+                .lock()
+                .expect("owned parser tokenization slot")
+                .take()
+                .expect("owned parser tokenization present");
+            return parse_owned_on_current_stack(
+                tokenization,
+                page_info,
+                settings,
+                user_info,
+                false,
+            );
+        }
+    };
+
+    match handle.join() {
+        Ok((outcome, worker_work)) => {
+            crate::work::record_work(worker_work);
+            outcome
+        }
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_borrowed_with_depth_retry<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let ordinary = parse_on_current_stack(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        DEFAULT_MAX_RECURSION_DEPTH,
+    );
+    if !retry_on_recursion_depth
+        || !ordinary
+            .errors()
+            .iter()
+            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded)
+    {
+        ordinary
+    } else {
+        parse_on_current_stack(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEEP_MAX_RECURSION_DEPTH,
+        )
+    }
+}
+
+enum OwnedParseAttempt<'t> {
+    Complete(ParseOutcome<SyntaxTree<'t>>),
+    Retry(Tokenization<'t>),
+}
+
+fn parse_owned_with_depth_retry<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+    wikidot_pre_iftags_source: Option<&str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    if !retry_on_recursion_depth {
+        return parse_owned_final(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEFAULT_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        );
+    }
+    match parse_owned_attempt(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        DEFAULT_MAX_RECURSION_DEPTH,
+        wikidot_pre_iftags_source,
+    ) {
+        OwnedParseAttempt::Complete(outcome) => outcome,
+        OwnedParseAttempt::Retry(tokenization) => parse_owned_final(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEEP_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        ),
+    }
+}
+
+fn result_has_recursion_depth_error(
+    result: &ParseResult<'_, '_, Vec<Element<'_>>>,
+) -> bool {
+    match result {
+        Ok(success) => success
+            .errors
+            .iter()
+            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded),
+        Err(error) => error.kind() == ParseErrorKind::RecursionDepthExceeded,
+    }
+}
+
+fn parse_owned_attempt<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_pre_iftags_source: Option<&str>,
+) -> OwnedParseAttempt<'t> {
+    let parsed = parse_internal_with_recursion_limit_and_user_info(
+        page_info,
+        settings,
+        &tokenization,
+        max_recursion_depth,
+        user_info,
+        wikidot_pre_iftags_source,
+    )
+    .into_static_ref_lifetime();
+    if result_has_recursion_depth_error(&parsed.result) {
+        return OwnedParseAttempt::Retry(tokenization);
+    }
+    let full_text = tokenization.full_text().inner();
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(&tokenization, settings);
+    drop(tokenization);
+    OwnedParseAttempt::Complete(convert_parsed_result(
+        parsed,
+        full_text,
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    ))
+}
+
+fn parse_owned_final<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_pre_iftags_source: Option<&str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let parsed = parse_internal_with_recursion_limit_and_user_info(
+        page_info,
+        settings,
+        &tokenization,
+        max_recursion_depth,
+        user_info,
+        wikidot_pre_iftags_source,
+    )
+    .into_static_ref_lifetime();
+    let full_text = tokenization.full_text().inner();
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(&tokenization, settings);
+    drop(tokenization);
+    convert_parsed_result(
+        parsed,
+        full_text,
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    )
+}
+
+fn parse_owned_on_current_stack<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    if settings.layout.legacy() && !tokenization.has_generated() {
+        match self::wikidot_iftags::resolve_wikidot_iftags(
+            tokenization.full_text().inner(),
+            page_info,
+            settings.enable_html_blocks,
+        ) {
+            self::wikidot_iftags::WikidotIftagsResolution::NotApplicable
+            | self::wikidot_iftags::WikidotIftagsResolution::Unchanged => {}
+            self::wikidot_iftags::WikidotIftagsResolution::Rewritten(rewritten) => {
+                let pre_iftags_source = tokenization.full_text().inner();
+                drop(tokenization);
+                let owned = crate::tokenize(&rewritten);
+                let (mut tree, errors) = parse_owned_inner(
+                    owned,
+                    page_info,
+                    settings,
+                    user_info,
+                    retry_on_recursion_depth,
+                    Some(pre_iftags_source),
+                )
+                .into();
+                tree.wikitext_len = pre_iftags_source.len();
+                return ParseOutcome::new(tree.to_owned(), errors);
+            }
+        }
+    }
+    parse_owned_inner(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        retry_on_recursion_depth,
+        None,
+    )
+}
+
+fn parse_owned_inner<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+    retry_on_recursion_depth: bool,
+    wikidot_pre_iftags_source: Option<&'t str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    if let Some(repaired) =
+        repair_bracket_run_tokenization(&tokenization, page_info, settings)
+    {
+        drop(tokenization);
+        return parse_owned_with_depth_retry(
+            repaired,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        );
+    }
+    if settings.layout.legacy()
+        && let Some((start, end)) = inline_footnoteblock_strip_range(&tokenization)
+    {
+        let (stripped, remapped) =
+            strip_footnoteblock_source_and_tokens(&tokenization, start..end);
+        drop(tokenization);
+        let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
+        owned.set_footnote_block_consumed();
+        let (tree, errors) = parse_owned_with_depth_retry(
+            owned,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        )
+        .into();
+        return ParseOutcome::new(tree.to_owned(), errors);
+    }
+    if settings.layout.legacy()
+        && let Some((start, end)) = single_bracket_url_footnoteblock_range(&tokenization)
+    {
+        let stripped = {
+            let source = tokenization.full_text().inner();
+            format!("{}{}", &source[..start], &source[end..])
+        };
+        drop(tokenization);
+        let mut owned = crate::tokenize(&stripped);
+        owned.set_footnote_block_consumed();
+        let (tree, errors) = parse_owned_with_depth_retry(
+            owned,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        )
+        .into();
+        return ParseOutcome::new(tree.to_owned(), errors);
+    }
+    parse_owned_with_depth_retry(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        retry_on_recursion_depth,
+        wikidot_pre_iftags_source,
+    )
+}
+
 fn finish_worker_or_fallback<'r, 't>(
     spawn_result: std::io::Result<
         std::thread::ScopedJoinHandle<'_, (ParseOutcome<SyntaxTree<'t>>, usize)>,
@@ -229,10 +565,7 @@ fn finish_worker_or_fallback<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     let handle = match spawn_result {
         Ok(handle) => handle,
         Err(error) => {
@@ -261,10 +594,7 @@ pub(crate) fn parse_for_test<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_on_current_stack(
         tokenization,
         page_info,
@@ -289,10 +619,7 @@ pub fn parse<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
 }
 
@@ -302,10 +629,7 @@ pub fn parse_with_user_info<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     parse_on_current_stack(
         tokenization,
         page_info,
@@ -313,6 +637,25 @@ where
         user_info,
         DEFAULT_MAX_RECURSION_DEPTH,
     )
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn parse_owned<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_with_user_info(tokenization, page_info, settings, &SHARED_HANDLE)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn parse_owned_with_user_info<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_on_current_stack(tokenization, page_info, settings, user_info, false)
 }
 
 pub(crate) const DEEP_PARSE_STACK_BYTES: usize = 128 * 1024 * 1024;
@@ -323,10 +666,7 @@ fn parse_on_current_stack<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     if settings.layout.legacy() && !tokenization.has_generated() {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -377,10 +717,7 @@ fn parse_on_current_stack_inner<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     match repair_bracket_run_tokenization(tokenization, page_info, settings) {
         Some(repaired) => parse_repaired_tokenization(
             repaired,
@@ -434,14 +771,15 @@ fn inline_footnoteblock_strip_range(
     tokenization: &Tokenization<'_>,
 ) -> Option<(usize, usize)> {
     let tokens = tokenization.tokens();
+    let source = tokenization.full_text().inner();
     if tokenization.has_generated() {
         return None;
     }
     for window in tokens.windows(2) {
         if window[0].token == Token::LeftBlock
             && window[1].token == Token::Identifier
-            && (window[1].slice.eq_ignore_ascii_case("footnote")
-                || window[1].slice.eq_ignore_ascii_case("include"))
+            && (window[1].slice_in(source).eq_ignore_ascii_case("footnote")
+                || window[1].slice_in(source).eq_ignore_ascii_case("include"))
         {
             return None;
         }
@@ -451,7 +789,7 @@ fn inline_footnoteblock_strip_range(
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LeftBlock => {
-                let Some(head_end) = footnoteblock_head_end(tokens, index) else {
+                let Some(head_end) = footnoteblock_head_end(source, tokens, index) else {
                     close_heads.push(Token::LeftBlock);
                     continue;
                 };
@@ -474,7 +812,7 @@ fn inline_footnoteblock_strip_range(
                 }) && following
                     .is_some_and(|next| next.token == Token::Whitespace);
                 if url_slot || close_head_slot {
-                    return Some((token.span.start, tokens[head_end].span.end));
+                    return Some((token.span_start(), tokens[head_end].span_end()));
                 }
                 close_heads.push(Token::LeftBlock);
             }
@@ -488,11 +826,15 @@ fn inline_footnoteblock_strip_range(
     None
 }
 
-fn footnoteblock_head_end(tokens: &[ExtractedToken<'_>], index: usize) -> Option<usize> {
+fn footnoteblock_head_end(
+    source: &str,
+    tokens: &[ExtractedToken],
+    index: usize,
+) -> Option<usize> {
     if tokens.get(index)?.token != Token::LeftBlock
         || !tokens
             .get(index + 1)?
-            .slice
+            .slice_in(source)
             .eq_ignore_ascii_case("footnoteblock")
         || tokens[index + 1].token != Token::Identifier
     {
@@ -670,7 +1012,7 @@ fn unwrap_wikidot_crossed_tail_div(
         return;
     }
     tail.remove(0);
-    for (offset, mut child) in Vec::from(container).into_iter().enumerate() {
+    for (offset, mut child) in Vec::from(*container).into_iter().enumerate() {
         if let Element::Container(child_container) = &mut child
             && child_container.ctype() == ContainerType::Paragraph
         {
@@ -690,8 +1032,8 @@ fn wikidot_crossed_text_source<'a>(element: &'a Element<'a>) -> Option<&'a str> 
         | Element::Partial(crate::tree::PartialElement::InlineAnchorClose(marker)) => {
             Some(marker)
         }
-        Element::Partial(crate::tree::PartialElement::InlineSizeOpen(marker, _, _)) => {
-            Some(marker)
+        Element::Partial(crate::tree::PartialElement::InlineSizeOpen(data)) => {
+            Some(data.0.as_ref())
         }
         _ => None,
     }
@@ -1596,7 +1938,7 @@ fn wikidot_wrap_crossed_tail_paragraphs<'t>(
             container
                 .set_internal_flag(WikidotInternalFlags::DEFLIST_TAIL_BLANK_PARAGRAPH);
         }
-        tail.insert(start, Element::Container(container));
+        tail.insert(start, Element::Container(Box::new(container)));
     }
 }
 
@@ -1792,7 +2134,7 @@ fn push_list_into_deflist_elements<'a>(
     deflist_item.value_elements.push(Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::default(),
-        items: moved,
+        items: Box::new(moved),
         wikidot_explicit_block: true,
         wikidot_unclosed: false,
         wikidot_marker_head_spawn: false,
@@ -1845,7 +2187,7 @@ fn dissolve_deflist_trailing_paragraph_in_item(elements: &mut Vec<Element<'_>>) 
         elements.push(Element::Container(container));
         return;
     }
-    elements.extend(Vec::from(container));
+    elements.extend(Vec::from(*container));
 }
 
 fn wikidot_paragraph_is_lone_block_close(elements: &[Element<'_>]) -> bool {
@@ -1923,11 +2265,11 @@ fn absorb_wikidot_deflist_span_trailing_text<'t>(
     {
         let email = std::mem::replace(tail, Element::Text(Cow::Borrowed("")));
         elements.truncate(list_end);
-        elements.push(Element::Container(crate::tree::Container::new(
+        elements.push(Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             vec![email],
             AttributeMap::new(),
-        )));
+        ))));
         return false;
     }
     if !*wikidot_unclosed {
@@ -2002,7 +2344,7 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         let trailing = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::default(),
-            items: trailing_items,
+            items: Box::new(trailing_items),
             wikidot_explicit_block: false,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -2048,7 +2390,7 @@ fn hoist_wikidot_native_item_loose_explicit_list(
         elements.push(Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::default(),
-            items: trailing_items,
+            items: Box::new(trailing_items),
             wikidot_explicit_block: false,
             wikidot_unclosed: true,
             wikidot_marker_head_spawn: false,
@@ -2108,7 +2450,7 @@ fn wikidot_loose_placeholder_item<'t>() -> ListItem<'t> {
     let mut attributes = AttributeMap::new();
     attributes.insert("style", Cow::Borrowed("list-style: none"));
     ListItem::Elements {
-        elements: vec![Element::LineBreak],
+        elements: Box::new(vec![Element::LineBreak]),
         attributes,
     }
 }
@@ -2125,7 +2467,7 @@ fn wikidot_replace_last_list_items<'t>(
     else {
         return false;
     };
-    *list_items = items;
+    **list_items = items;
     *wikidot_unclosed = true;
     true
 }
@@ -2244,7 +2586,7 @@ fn wikidot_eject_loose_blockquote_tail(
     {
         let mut children = container.elements().to_vec();
         children.push(Element::LineBreak);
-        *container = crate::tree::Container::new(
+        **container = crate::tree::Container::new(
             ContainerType::Blockquote,
             children,
             container.attributes().clone(),
@@ -2344,7 +2686,7 @@ fn wikidot_eject_authored_styled_item_tail(
             return false;
         }
         let mut inner = None;
-        for element in item_elements {
+        for element in item_elements.iter() {
             if element.is_whitespace()
                 || matches!(element, Element::LineBreak | Element::LineBreaks(_))
             {
@@ -2433,7 +2775,7 @@ fn wikidot_eject_authored_styled_item_tail(
     elements.push(Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::default(),
-        items: vec![wikidot_loose_placeholder_item()],
+        items: Box::new(vec![wikidot_loose_placeholder_item()]),
         wikidot_explicit_block: false,
         wikidot_unclosed: true,
         wikidot_marker_head_spawn: false,
@@ -2464,7 +2806,7 @@ fn wikidot_native_item_loose_explicit_body<'t>(
         return None;
     }
     let mut inner = None;
-    for element in item_elements {
+    for element in item_elements.iter() {
         if element.is_whitespace()
             || matches!(element, Element::LineBreak | Element::LineBreaks(_))
         {
@@ -2493,7 +2835,7 @@ fn wikidot_native_item_loose_explicit_body<'t>(
     let single_item = inner_items.len() == 1;
     let mut loose = Vec::new();
     let mut kept = Vec::new();
-    for item in inner_items {
+    for item in inner_items.iter() {
         let ListItem::Elements {
             elements: loose_elements,
             attributes,
@@ -2604,11 +2946,11 @@ fn wikidot_hoisted_loose_segments<'t>(
         if index == last || already_paragraph || bare_singleton {
             hoisted.extend(segment);
         } else {
-            hoisted.push(Element::Container(crate::tree::Container::new(
+            hoisted.push(Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 segment,
                 AttributeMap::new(),
-            )));
+            ))));
         }
     }
     Some(hoisted)
@@ -2868,6 +3210,36 @@ fn wikidot_bracket_list_opener(inner: &str) -> Option<bool> {
     }
 }
 
+fn strip_footnoteblock_source_and_tokens(
+    tokenization: &Tokenization<'_>,
+    span: std::ops::Range<usize>,
+) -> (String, Vec<ExtractedToken>) {
+    let std::ops::Range { start, end } = span;
+    let source = tokenization.full_text().inner();
+    let stripped = format!("{}{}", &source[..start], &source[end..]);
+    let shift = end - start;
+    let remapped: Vec<ExtractedToken> = tokenization
+        .tokens()
+        .iter()
+        .filter_map(|token| {
+            if token.span_start() >= start && token.span_end() <= end {
+                return None;
+            }
+            let span = if token.span_start() >= end {
+                token.span_start() - shift..token.span_end() - shift
+            } else {
+                token.span_start()..token.span_end()
+            };
+            Some(ExtractedToken::new(
+                token.token,
+                &stripped[span.clone()],
+                span,
+            ))
+        })
+        .collect();
+    (stripped, remapped)
+}
+
 fn parse_with_stripped_footnoteblock<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     span: std::ops::Range<usize>,
@@ -2877,29 +3249,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    let std::ops::Range { start, end } = span;
-    let source = tokenization.full_text().inner();
-    let stripped = format!("{}{}", &source[..start], &source[end..]);
-    let shift = end - start;
-    let remapped: Vec<ExtractedToken<'_>> = tokenization
-        .tokens()
-        .iter()
-        .filter_map(|token| {
-            if token.span.start >= start && token.span.end <= end {
-                return None;
-            }
-            let span = if token.span.start >= end {
-                token.span.start - shift..token.span.end - shift
-            } else {
-                token.span.start..token.span.end
-            };
-            Some(ExtractedToken {
-                token: token.token,
-                slice: &stripped[span.clone()],
-                span,
-            })
-        })
-        .collect();
+    let (stripped, remapped) = strip_footnoteblock_source_and_tokens(tokenization, span);
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
     owned.set_footnote_block_consumed();
     let (tree, errors) = parse_and_convert(
@@ -2918,6 +3268,7 @@ fn single_bracket_url_footnoteblock_range(
     tokenization: &Tokenization<'_>,
 ) -> Option<(usize, usize)> {
     let tokens = tokenization.tokens();
+    let source = tokenization.full_text().inner();
     if tokenization.has_generated() {
         return None;
     }
@@ -2925,7 +3276,7 @@ fn single_bracket_url_footnoteblock_range(
         if token.token != Token::LeftBlock
             || !tokens.get(index + 1).is_some_and(|next| {
                 next.token == Token::Identifier
-                    && next.slice.eq_ignore_ascii_case("footnoteblock")
+                    && next.slice_in(source).eq_ignore_ascii_case("footnoteblock")
             })
         {
             continue;
@@ -2933,7 +3284,7 @@ fn single_bracket_url_footnoteblock_range(
         let Some(closer) = tokens.get(index + 2) else {
             continue;
         };
-        if !closer.slice.starts_with("]]") {
+        if !closer.slice_in(source).starts_with("]]") {
             continue;
         }
         let mut in_url = false;
@@ -2958,7 +3309,7 @@ fn single_bracket_url_footnoteblock_range(
             }
         }
         if in_url {
-            return Some((token.span.start, closer.span.start + 2));
+            return Some((token.span_start(), closer.span_start() + 2));
         }
     }
     None
@@ -2999,13 +3350,11 @@ fn parse_repaired_tokenization<'r, 't>(
     wikidot_pre_iftags_source: Option<&'r str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let source: String = repaired.full_text().inner().into();
-    let remapped: Vec<ExtractedToken<'_>> = repaired
+    let remapped: Vec<ExtractedToken> = repaired
         .tokens()
         .iter()
-        .map(|token| ExtractedToken {
-            token: token.token,
-            slice: &source[token.span.clone()],
-            span: token.span.clone(),
+        .map(|token| {
+            ExtractedToken::new(token.token, &source[token.span()], token.span())
         })
         .collect();
     let owned = crate::tokenize(&source).with_tokens(remapped);
@@ -3021,6 +3370,23 @@ fn parse_repaired_tokenization<'r, 't>(
     ParseOutcome::new(tree.to_owned(), errors)
 }
 
+fn suppression_seam_candidate(
+    tokenization: &Tokenization<'_>,
+    settings: &WikitextSettings,
+) -> bool {
+    let has_generated = tokenization.has_generated();
+    let source = tokenization.full_text().inner();
+    tokenization.tokens().iter().any(|token| {
+        (token.token == Token::LeftComment
+            && (has_generated || !settings.layout.legacy()))
+            || (token.token == Token::Identifier
+                && (token.slice_in(source).eq_ignore_ascii_case("iftags")
+                    || token.slice_in(source).eq_ignore_ascii_case("ifcategory")
+                    || (has_generated
+                        && token.slice_in(source).eq_ignore_ascii_case("span"))))
+    })
+}
+
 fn parse_and_convert<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
@@ -3028,10 +3394,7 @@ fn parse_and_convert<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>>
-where
-    'r: 't,
-{
+) -> ParseOutcome<SyntaxTree<'t>> {
     let parsed = parse_internal_with_recursion_limit_and_user_info(
         page_info,
         settings,
@@ -3040,6 +3403,26 @@ where
         user_info,
         wikidot_pre_iftags_source,
     );
+    let has_suppression_seam_candidate =
+        suppression_seam_candidate(tokenization, settings);
+    convert_parsed_result(
+        parsed,
+        tokenization.full_text().inner(),
+        has_suppression_seam_candidate,
+        page_info,
+        settings,
+        user_info,
+    )
+}
+
+fn convert_parsed_result<'t>(
+    parsed: UnstructuredParseResult<'_, 't>,
+    full_text: &'t str,
+    has_suppression_seam_candidate: bool,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> ParseOutcome<SyntaxTree<'t>> {
     let result = parsed.result;
     let html_blocks = parsed.html_blocks;
     let code_blocks = parsed.code_blocks;
@@ -3070,15 +3453,6 @@ where
     let mut footnotes = parsed.footnotes;
     let mut has_footnote_block = parsed.has_footnote_block;
     let mut bibliographies = parsed.bibliographies;
-    let has_generated = tokenization.has_generated();
-    let has_suppression_seam_candidate = tokenization.tokens().iter().any(|token| {
-        (token.token == Token::LeftComment
-            && (has_generated || !settings.layout.legacy()))
-            || (token.token == Token::Identifier
-                && (token.slice.eq_ignore_ascii_case("iftags")
-                    || token.slice.eq_ignore_ascii_case("ifcategory")
-                    || (has_generated && token.slice.eq_ignore_ascii_case("span"))))
-    });
 
     let mut toc_indexer = settings.id_indexer();
 
@@ -3136,35 +3510,14 @@ where
                     &mut elements,
                     !has_footnote_block && !footnotes.is_empty(),
                 );
-                split_wikidot_crossed_explicit_deflist_item(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                absorb_wikidot_deflist_following_items(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                explicit_list_repair::split_crossed_quote_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                split_wikidot_crossed_explicit_deflist_item(&mut elements, full_text);
+                absorb_wikidot_deflist_following_items(&mut elements, full_text);
+                explicit_list_repair::split_crossed_quote_list(&mut elements, full_text);
                 explicit_list_repair::absorb_wikidot_list_item_breaks(&mut elements);
-                dissolve_wikidot_deflist_trailing_paragraph(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                hoist_wikidot_native_item_loose_explicit_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                drop_wikidot_deflist_span_trailing_break(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                add_wikidot_midline_list_trailing_break(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                dissolve_wikidot_deflist_trailing_paragraph(&mut elements, full_text);
+                hoist_wikidot_native_item_loose_explicit_list(&mut elements, full_text);
+                drop_wikidot_deflist_span_trailing_break(&mut elements, full_text);
+                add_wikidot_midline_list_trailing_break(&mut elements, full_text);
                 if has_footnote_block && !footnotes.is_empty() {
                     footnote::resolve_wikidot_footnote_trailing_spans(
                         &mut elements,
@@ -3216,7 +3569,7 @@ where
                 wikidot_collapsible_placement::repair_wikidot_collapsible_placement(
                     &mut elements,
                     &mut footnotes,
-                    tokenization.full_text().inner(),
+                    full_text,
                     &mut has_footnote_block,
                 );
                 for (index, bibliography) in
@@ -3234,20 +3587,11 @@ where
                 if features & inline_scope::TREE_FEAT_LIST != 0 {
                     inline_scope::strip_post_list_blank_gap_markers(&mut elements);
                 }
-                unwrap_wikidot_bare_div_definition_paragraph(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
-                unwrap_wikidot_literal_div_lead_before_eof_list(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                unwrap_wikidot_bare_div_definition_paragraph(&mut elements, full_text);
+                unwrap_wikidot_literal_div_lead_before_eof_list(&mut elements, full_text);
                 restore_wikidot_sole_style_block_trailing_break(&mut elements);
                 unwrap_wikidot_literal_blockquote_before_explicit_ul(&mut elements);
-                restore_wikidot_quoted_div_residuals(
-                    &mut elements,
-                    tokenization.full_text().inner(),
-                );
+                restore_wikidot_quoted_div_residuals(&mut elements, full_text);
                 wrap_wikidot_center_owned_div_close_trailer(&mut elements);
                 strip_wikidot_centered_list_item_close_breaks(&mut elements);
                 repair_wikidot_crossed_scope_boundaries(&mut elements);
@@ -3258,7 +3602,7 @@ where
                 explicit_list_repair::repair_quoted_definition_lists(&mut elements);
                 explicit_list_repair::unwrap_empty_crossed_list_tail(
                     &mut elements,
-                    tokenization.full_text().inner(),
+                    full_text,
                 );
                 absorb_wikidot_deflist_span_trailing_text(&mut elements, false);
                 for footnote in &mut footnotes {
@@ -3358,13 +3702,12 @@ where
                 table_of_contents,
                 (footnotes, needs_footnote_block),
                 bibliographies,
-                tokenization.full_text().len(),
+                full_text.len(),
             )
         }
         Err(error) => {
             error!("Fatal error occurred at highest-level parsing: {error:#?}");
-            let wikitext = tokenization.full_text().inner();
-            let elements = vec![text!(wikitext)];
+            let elements = vec![text!(full_text)];
             let errors = vec![error];
             let table_of_contents = vec![];
             let footnotes = vec![];
@@ -3378,7 +3721,7 @@ where
                 table_of_contents,
                 (footnotes, needs_footnote_block),
                 bibliographies,
-                tokenization.full_text().len(),
+                full_text.len(),
             )
         }
     }
@@ -3416,32 +3759,32 @@ fn repair_bracket_run_tokenization<'t>(
         // an anchor definition or fake anchor link.
         let split_triple_hash_anchor = settings.layout.legacy()
             && tokens[index].token == Token::LeftLink
-            && tokens[index].span.end - tokens[index].span.start == 3
+            && tokens[index].span_end() - tokens[index].span_start() == 3
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::NumberedItem
-                    && token.slice == "#"
-                    && token.span.start == tokens[index].span.end
+                    && token.slice_in(source) == "#"
+                    && token.span_start() == tokens[index].span_end()
             })
             && tokens.get(index + 2).is_some_and(|token| {
                 token.token == Token::Whitespace
-                    && token.span.start == tokens[index + 1].span.end
+                    && token.span_start() == tokens[index + 1].span_end()
             });
         if split_triple_hash_anchor {
-            let start = tokens[index].span.start;
+            let start = tokens[index].span_start();
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
                 index..index + 2,
                 [
-                    ExtractedToken {
-                        token: Token::LeftBracket,
-                        slice: &source[start..start + 1],
-                        span: start..start + 1,
-                    },
-                    ExtractedToken {
-                        token: Token::LeftBlockAnchor,
-                        slice: &source[start + 1..start + 4],
-                        span: start + 1..start + 4,
-                    },
+                    ExtractedToken::new(
+                        Token::LeftBracket,
+                        &source[start..start + 1],
+                        start..start + 1,
+                    ),
+                    ExtractedToken::new(
+                        Token::LeftBlockAnchor,
+                        &source[start + 1..start + 4],
+                        start + 1..start + 4,
+                    ),
                 ],
             );
             tokens = Cow::Owned(candidate);
@@ -3454,9 +3797,9 @@ fn repair_bracket_run_tokenization<'t>(
         let split_fused_open = tokens[index].token == Token::LeftBlock
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier
-                    && token.span.start == tokens[index].span.end
+                    && token.span_start() == tokens[index].span_end()
                     && bracket_run_space_fused_open_may_match(
-                        token.slice,
+                        token.slice_in(source),
                         settings.layout,
                     )
             })
@@ -3464,23 +3807,24 @@ fn repair_bracket_run_tokenization<'t>(
                 .get(index + 2)
                 .is_some_and(|token| token.token == Token::Whitespace)
             && tokens.get(index + 3).is_some_and(|token| {
-                token.token == Token::RightBlock && token.span.end - token.span.start == 2
+                token.token == Token::RightBlock
+                    && token.span_end() - token.span_start() == 2
             })
             && tokens.get(index + 4).is_some_and(|token| {
-                token.slice == "]"
-                    && token.span.start == tokens[index + 3].span.end
-                    && token.span.end - token.span.start == 1
+                token.slice_in(source) == "]"
+                    && token.span_start() == tokens[index + 3].span_end()
+                    && token.span_end() - token.span_start() == 1
             });
         if split_fused_open {
-            let start = tokens[index + 3].span.start;
+            let start = tokens[index + 3].span_start();
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
                 index + 3..index + 5,
-                [ExtractedToken {
-                    token: Token::RightLink,
-                    slice: &source[start..start + 3],
-                    span: start..start + 3,
-                }],
+                [ExtractedToken::new(
+                    Token::RightLink,
+                    &source[start..start + 3],
+                    start..start + 3,
+                )],
             );
             tokens = Cow::Owned(candidate);
             repaired = true;
@@ -3492,20 +3836,21 @@ fn repair_bracket_run_tokenization<'t>(
         let fused_block_open = tokens[index].token == Token::LeftBlock
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Identifier
-                    && token.span.start == tokens[index].span.end
-                    && bracket_run_math_fused_open_may_match(token.slice, settings.layout)
+                    && token.span_start() == tokens[index].span_end()
+                    && bracket_run_math_fused_open_may_match(
+                        token.slice_in(source),
+                        settings.layout,
+                    )
             })
             && tokens.get(index + 2).is_some_and(|token| {
                 token.token == Token::RightLink
-                    && token.span.start == tokens[index + 1].span.end
-                    && token.span.end - token.span.start == 3
+                    && token.span_start() == tokens[index + 1].span_end()
+                    && token.span_end() - token.span_start() == 3
             });
         if fused_block_open {
-            let start = tokens[index + 2].span.start;
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let start = tokens[index + 2].span_start();
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3523,11 +3868,11 @@ fn repair_bracket_run_tokenization<'t>(
             continue;
         }
         let close_run_end = if tokens[index].token == Token::LeftLink
-            && tokens[index].span.end - tokens[index].span.start == 3
+            && tokens[index].span_end() - tokens[index].span_start() == 3
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Other
-                    && token.slice == "/"
-                    && token.span.start == tokens[index].span.end
+                    && token.slice_in(source) == "/"
+                    && token.span_start() == tokens[index].span_end()
             }) {
             let mut cursor = index + 2;
             let mut name = String::new();
@@ -3542,7 +3887,7 @@ fn repair_bracket_run_tokenization<'t>(
                         break;
                     }
                     _ => {
-                        name.push_str(token.slice);
+                        name.push_str(token.slice_in(source));
                         cursor += 1;
                     }
                 }
@@ -3561,11 +3906,9 @@ fn repair_bracket_run_tokenization<'t>(
             None
         };
         if close_run_end.is_some() {
-            let start = tokens[index].span.start;
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let start = tokens[index].span_start();
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3583,28 +3926,26 @@ fn repair_bracket_run_tokenization<'t>(
             continue;
         }
         let comment_head = tokens[index].token == Token::LeftLink
-            && tokens[index].span.end - tokens[index].span.start == 3
-            && source[tokens[index].span.start..].starts_with("[[[!--")
+            && tokens[index].span_end() - tokens[index].span_start() == 3
+            && source[tokens[index].span_start()..].starts_with("[[[!--")
             && tokens.get(index + 1).is_some_and(|token| {
                 token.token == Token::Other
-                    && token.slice == "!"
-                    && token.span.start == tokens[index].span.start + 3
-                    && token.span.end == tokens[index].span.start + 4
+                    && token.slice_in(source) == "!"
+                    && token.span_start() == tokens[index].span_start() + 3
+                    && token.span_end() == tokens[index].span_start() + 4
             })
             && tokens.get(index + 2).is_some_and(|token| {
                 token.token == Token::DoubleDash
-                    && token.slice == "--"
-                    && token.span.start == tokens[index].span.start + 4
-                    && token.span.end == tokens[index].span.start + 6
+                    && token.slice_in(source) == "--"
+                    && token.span_start() == tokens[index].span_start() + 4
+                    && token.span_end() == tokens[index].span_start() + 6
             });
         if comment_head
             && head_gate.has_head_terminator_at_or_after(&tokens, source, index + 3)
         {
-            let start = tokens[index].span.start;
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let start = tokens[index].span_start();
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             let mut candidate = tokens.as_ref().to_vec();
             candidate.splice(
@@ -3637,23 +3978,21 @@ fn repair_bracket_run_tokenization<'t>(
         }
         let leading_bracket_explicit_block = settings.layout.legacy()
             && matches!(tokens[index].token, Token::LeftLink | Token::LeftLinkStar)
-            && source[tokens[index].span.clone()].trim_end_matches('*') == "[[["
+            && source[tokens[index].span()].trim_end_matches('*') == "[[["
             && bracket_run_leading_bracket_name_index(&tokens, source, index)
                 .is_some_and(|name_index| {
-                    bracket_run_head_closes_with_right_block(&tokens, name_index)
+                    bracket_run_head_closes_with_right_block(&tokens, name_index, source)
                 });
         if leading_bracket_explicit_block {
-            let start = tokens[index].span.start;
-            let end = tokens[index].span.end;
+            let start = tokens[index].span_start();
+            let end = tokens[index].span_end();
             let block = if tokens[index].token == Token::LeftLinkStar {
                 Token::LeftBlockStar
             } else {
                 Token::LeftBlock
             };
-            let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-                token,
-                slice: &source[span.clone()],
-                span,
+            let token_at = |token: Token, span: std::ops::Range<usize>| {
+                ExtractedToken::new(token, &source[span.clone()], span)
             };
             tokens.to_mut().splice(
                 index..index + 1,
@@ -3670,8 +4009,8 @@ fn repair_bracket_run_tokenization<'t>(
         }
         let pair = tokens[index].token == Token::LeftBracket
             && tokens[index + 1].token == Token::LeftLink
-            && tokens[index + 1].span.start == tokens[index].span.end
-            && tokens[index].span.end - tokens[index].span.start == 1;
+            && tokens[index + 1].span_start() == tokens[index].span_end()
+            && tokens[index].span_end() - tokens[index].span_start() == 1;
         if !pair {
             index += 1;
             continue;
@@ -3683,18 +4022,16 @@ fn repair_bracket_run_tokenization<'t>(
         if !name_gate.head_name_may_form(&tokens, source, index + 2, settings.layout)
             && !bracket_run_residual_opener_may_form(
                 source,
-                tokens[index].span.start,
+                tokens[index].span_start(),
                 settings.layout,
             )
         {
             index += 1;
             continue;
         }
-        let start = tokens[index].span.start;
-        let token_at = |token: Token, span: std::ops::Range<usize>| ExtractedToken {
-            token,
-            slice: &source[span.clone()],
-            span,
+        let start = tokens[index].span_start();
+        let token_at = |token: Token, span: std::ops::Range<usize>| {
+            ExtractedToken::new(token, &source[span.clone()], span)
         };
         let mut candidate = tokens.as_ref().to_vec();
         candidate.splice(
@@ -3783,7 +4120,7 @@ struct BracketRunHeadGate {
 impl BracketRunHeadGate {
     fn has_head_terminator_at_or_after(
         &mut self,
-        tokens: &[ExtractedToken<'_>],
+        tokens: &[ExtractedToken],
         source: &str,
         from: usize,
     ) -> bool {
@@ -3813,7 +4150,7 @@ impl BracketRunHeadGate {
 }
 
 fn bracket_run_token_can_end_head(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &str,
 ) -> bool {
@@ -3886,44 +4223,45 @@ fn bracket_run_leading_bracket_explicit_block_name(name: &str) -> bool {
 }
 
 fn bracket_run_leading_bracket_name_index(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     open_index: usize,
 ) -> Option<usize> {
-    let head_start = tokens[open_index].span.end;
+    let head_start = tokens[open_index].span_end();
     let name_index = (open_index + 1..tokens.len()).take(3).find(|&index| {
         tokens[index].token == Token::Identifier
-            && !tokens[index].slice.eq_ignore_ascii_case("f")
+            && !tokens[index].slice_in(source).eq_ignore_ascii_case("f")
     })?;
     let name = &tokens[name_index];
-    let prefix = &source[head_start..name.span.start];
+    let prefix = &source[head_start..name.span_start()];
     let named = match prefix {
         "" if tokens[open_index].token == Token::LeftLinkStar => {
-            name.slice.eq_ignore_ascii_case("user")
+            name.slice_in(source).eq_ignore_ascii_case("user")
         }
-        "" => bracket_run_leading_bracket_explicit_block_name(name.slice),
+        "" => bracket_run_leading_bracket_explicit_block_name(name.slice_in(source)),
         _ => {
             matches!(
                 prefix.strip_prefix(['f', 'F']).unwrap_or(prefix),
                 "=" | "<" | ">"
-            ) && name.slice.eq_ignore_ascii_case("image")
+            ) && name.slice_in(source).eq_ignore_ascii_case("image")
         }
     };
     named.then_some(name_index)
 }
 
 fn bracket_run_head_closes_with_right_block(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     name_index: usize,
+    source: &str,
 ) -> bool {
     let Some(name_token) = tokens.get(name_index) else {
         return false;
     };
     let mut from = name_index + 1;
-    if (name_token.slice.eq_ignore_ascii_case("ul")
-        || name_token.slice.eq_ignore_ascii_case("ol"))
+    if (name_token.slice_in(source).eq_ignore_ascii_case("ul")
+        || name_token.slice_in(source).eq_ignore_ascii_case("ol"))
         && tokens.get(from).is_some_and(|token| {
-            token.slice == "_" && token.span.start == name_token.span.end
+            token.slice_in(source) == "_" && token.span_start() == name_token.span_end()
         })
     {
         from += 1;
@@ -3940,7 +4278,7 @@ fn bracket_run_head_closes_with_right_block(
     let mut in_quote = false;
     let mut cursor = from + 1;
     while let Some(token) = tokens.get(cursor) {
-        if token.slice == "\"" {
+        if token.slice_in(source) == "\"" {
             in_quote = !in_quote;
             cursor += 1;
             continue;
@@ -4019,7 +4357,7 @@ fn bracket_run_iftags_closer_may_match(
     if first.token == Token::InputEnd {
         return true;
     }
-    let name_start = first.span.start;
+    let name_start = first.span_start();
     let mut name_end = name_start;
     let mut fused_end = name_start;
     let mut steps = 0usize;
@@ -4035,12 +4373,12 @@ fn bracket_run_iftags_closer_may_match(
             | Token::RightBlock
             | Token::InputEnd => break,
             Token::RightLink => {
-                name_end = token.span.end;
+                name_end = token.span_end();
                 index += 1;
             }
             _ => {
-                name_end = token.span.end;
-                fused_end = token.span.end;
+                name_end = token.span_end();
+                fused_end = token.span_end();
                 index += 1;
             }
         }
@@ -4110,7 +4448,7 @@ fn bracket_run_residual_opener_may_form(
 impl BracketRunNameGate {
     fn head_name_may_form(
         &mut self,
-        tokens: &[ExtractedToken<'_>],
+        tokens: &[ExtractedToken],
         source: &str,
         from: usize,
         layout: crate::layout::Layout,
@@ -4130,7 +4468,7 @@ impl BracketRunNameGate {
         if first.token == Token::InputEnd {
             return false;
         }
-        let head_start = first.span.start;
+        let head_start = first.span_start();
         if let Some(stretch) = &self.stretch
             && index >= stretch.head_index
             && index <= stretch.terminator
@@ -4160,7 +4498,7 @@ impl BracketRunNameGate {
                 | Token::LineBreak
                 | Token::ParagraphBreak
                 | Token::RightBlock => {
-                    window_end = window_end.max(token.span.start);
+                    window_end = window_end.max(token.span_start());
                     break;
                 }
                 Token::InputEnd => return false,
@@ -4175,7 +4513,7 @@ impl BracketRunNameGate {
                     cursor = next;
                 }
                 _ => {
-                    window_end = window_end.max(token.span.end);
+                    window_end = window_end.max(token.span_end());
                     cursor += 1;
                 }
             }
@@ -4217,7 +4555,7 @@ impl BracketRunNameGate {
 }
 
 fn bracket_run_comment_end(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     source: &str,
     comment: usize,
 ) -> Option<(usize, usize)> {
@@ -4230,11 +4568,11 @@ fn bracket_run_comment_end(
         ) {
             return None;
         }
-        let window = self::collect::TokenWindow::from_slice(&tokens[index..])?;
+        let window = self::collect::TokenWindow::from_slice(&tokens[index..], source)?;
         if let Some(count) = self::collect::comment_closer_token_count_at(window, 0) {
             let end = tokens
                 .get(index + count)
-                .map_or(source.len(), |token| token.span.start);
+                .map_or(source.len(), |token| token.span_start());
             return Some((index + count, end));
         }
         if token.token == Token::InputEnd {
@@ -4245,12 +4583,12 @@ fn bracket_run_comment_end(
 }
 
 fn bracket_run_iftags_head_may_start(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     index: usize,
     source: &str,
 ) -> bool {
     let bytes = source.as_bytes();
-    let mut offset = tokens[index].span.end;
+    let mut offset = tokens[index].span_end();
     while matches!(bytes.get(offset), Some(b' ' | b'\t')) {
         offset += 1;
     }
@@ -4268,7 +4606,7 @@ fn bracket_run_iftags_head_may_start(
 }
 
 fn bracket_run_block_parses<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -4288,7 +4626,7 @@ fn bracket_run_block_parses<'t>(
 }
 
 fn bracket_run_comment_head_resolves<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -4306,7 +4644,7 @@ fn bracket_run_comment_head_resolves<'t>(
 }
 
 fn bracket_run_segment_prefix<'t>(
-    tokens: &[ExtractedToken<'t>],
+    tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
@@ -4429,10 +4767,7 @@ pub fn parse_internal<'r, 't>(
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     tokenization: &'r Tokenization<'t>,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     parse_internal_with_user_info(page_info, settings, tokenization, &SHARED_HANDLE)
 }
 
@@ -4441,10 +4776,7 @@ pub fn parse_internal_with_user_info<'r, 't>(
     settings: &'r WikitextSettings,
     tokenization: &'r Tokenization<'t>,
     user_info: &'r dyn UserInfoResolver,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     parse_internal_with_recursion_limit_and_user_info(
         page_info,
         settings,
@@ -4462,10 +4794,7 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
     max_recursion_depth: usize,
     user_info: &'r dyn UserInfoResolver,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> UnstructuredParseResult<'r, 't>
-where
-    'r: 't,
-{
+) -> UnstructuredParseResult<'r, 't> {
     let mut parser = Parser::new_with_recursion_limit_and_user_info(
         tokenization,
         page_info,
@@ -4713,11 +5042,11 @@ fn repair_wikidot_crossed_scope_boundaries<'t>(elements: &mut Vec<Element<'t>>) 
             if let Some(anchor) = hoisted {
                 list.insert(
                     idx,
-                    Element::Container(crate::tree::Container::new(
+                    Element::Container(Box::new(crate::tree::Container::new(
                         ContainerType::Paragraph,
                         vec![anchor],
                         AttributeMap::new(),
-                    )),
+                    ))),
                 );
                 idx += 1;
             }
@@ -4754,11 +5083,11 @@ fn wrap_wikidot_center_owned_div_close_trailer<'t>(elements: &mut Vec<Element<'t
         elements.insert(start, Element::Text(Cow::Borrowed("\n")));
         elements.insert(
             start + 1,
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 children,
                 AttributeMap::new(),
-            )),
+            ))),
         );
         index = start + 1;
     }
@@ -5041,7 +5370,7 @@ fn unwrap_wikidot_literal_blockquote_before_explicit_ul<'t>(
             else {
                 unreachable!();
             };
-            let children: Vec<Element<'t>> = Vec::from(container);
+            let children: Vec<Element<'t>> = Vec::from(*container);
             let count = children.len();
             elements.splice(index..index + 1, children).for_each(drop);
             index += count;
@@ -5118,7 +5447,7 @@ fn unwrap_wikidot_bare_div_definition_paragraph<'t>(
     let Some(Element::Container(container)) = elements.pop() else {
         unreachable!()
     };
-    *elements = Vec::from(container);
+    *elements = Vec::from(*container);
 }
 
 fn wikidot_spaced_quote_content(line: &str, depth: usize) -> Option<&str> {
@@ -5276,19 +5605,19 @@ fn build_toc_list_element(
             };
             let link = Element::Link {
                 ltype: LinkType::TableOfContents,
-                link: LinkLocation::Url(anchor),
-                label: LinkLabel::Text(Cow::Owned(name)),
+                link: Box::new(LinkLocation::Url(anchor)),
+                label: Box::new(LinkLabel::Text(Cow::Owned(name))),
                 target: None,
             };
 
             ListItem::Elements {
-                elements: vec![link],
+                elements: Box::new(vec![link]),
                 attributes: AttributeMap::new(),
             }
         }
     };
 
-    let items = list.into_iter().map(build_item).collect();
+    let items = Box::new(list.into_iter().map(build_item).collect());
     let attributes = AttributeMap::new();
 
     Element::List {
@@ -5338,6 +5667,22 @@ pub struct UnstructuredParseResult<'r, 't> {
     pub bibliographies: BibliographyList<'t>,
 }
 
+impl<'r, 't> UnstructuredParseResult<'r, 't> {
+    pub(crate) fn into_static_ref_lifetime(self) -> UnstructuredParseResult<'static, 't> {
+        UnstructuredParseResult {
+            result: self.result.map(ParseSuccess::into_static_ref_lifetime),
+            html_blocks: self.html_blocks,
+            code_blocks: self.code_blocks,
+            table_of_contents_depths: self.table_of_contents_depths,
+            toc_label_elements: self.toc_label_elements,
+            footnotes: self.footnotes,
+            has_footnote_block: self.has_footnote_block,
+            wikidot_row_suffix: self.wikidot_row_suffix,
+            bibliographies: self.bibliographies,
+        }
+    }
+}
+
 fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
     elements.retain(
         |el| !matches!(el, crate::tree::Element::Delayed(d) if d.is_invisible_boundary()),
@@ -5358,7 +5703,7 @@ fn strip_typography_boundaries(elements: &mut Vec<crate::tree::Element<'_>>) {
             | crate::tree::Element::HorizontalRule
             | crate::tree::Element::List { .. } => {
                 if let crate::tree::Element::List { items, .. } = el {
-                    for item in items {
+                    for item in items.iter_mut() {
                         match item {
                             crate::tree::ListItem::Elements { elements, .. } => {
                                 strip_typography_boundaries(elements)
@@ -5442,7 +5787,7 @@ mod deflist_span_tests {
             } else {
                 AttributeMap::new()
             },
-            elements,
+            elements: Box::new(elements),
         }
     }
 
@@ -5450,7 +5795,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5461,7 +5806,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Numbered,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5792,7 +6137,7 @@ mod deflist_span_tests {
         Element::List {
             ltype: ListType::Numbered,
             attributes,
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5803,7 +6148,7 @@ mod deflist_span_tests {
         vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![elements_item(item_elements, false)],
+            items: Box::new(vec![elements_item(item_elements, false)]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -5811,19 +6156,19 @@ mod deflist_span_tests {
     }
 
     fn blockquote(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     const CROSSED_DIV_TAIL: &str = "item _\n\n _\n[[div]]x[[/div]]";
@@ -5951,13 +6296,13 @@ mod deflist_span_tests {
             None
         );
         let div_source: &'static str = "item\n\n[[div]]\nx\n[[/div]]";
-        let div = Element::Container(crate::tree::Container::new(
+        let div = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             vec![paragraph(vec![Element::Text(Cow::Borrowed(
                 &div_source[14..15],
             ))])],
             AttributeMap::new(),
-        ));
+        )));
         let div_elements =
             vec![Element::Text(Cow::Borrowed(&div_source[0..4])), div.clone()];
         assert_eq!(
@@ -5965,13 +6310,13 @@ mod deflist_span_tests {
             Some(1)
         );
         assert_eq!(wikidot_crossed_item_split(div_source, &[div]), None);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![paragraph(vec![Element::Text(Cow::Borrowed(
                 &div_source[14..15],
             ))])],
             AttributeMap::new(),
-        ));
+        )));
         let note_elements = vec![Element::Text(Cow::Borrowed(&div_source[0..4])), note];
         assert_eq!(
             wikidot_crossed_item_split(div_source, &note_elements),
@@ -5998,13 +6343,13 @@ mod deflist_span_tests {
             Element::LineBreak,
             Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
                 AttributeMap::new(),
-                Cow::Borrowed(&span_source[11..19]),
+                Box::new(Cow::Borrowed(&span_source[11..19])),
                 false,
             )),
             Element::Text(Cow::Borrowed(&span_source[19..20])),
-            Element::Partial(crate::tree::PartialElement::InlineSpanClose(
+            Element::Partial(crate::tree::PartialElement::InlineSpanClose(Box::new(
                 Cow::Borrowed("[[/span]]"),
-            )),
+            ))),
         ];
         assert_eq!(
             wikidot_crossed_item_split(span_source, &span_elements),
@@ -6162,9 +6507,9 @@ mod deflist_span_tests {
         wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut missing_tail);
         assert_eq!(missing_tail.len(), 1);
         let mut foster_tail: Vec<Element<'static>> = vec![Element::Partial(
-            crate::tree::PartialElement::WikidotFoster(vec![Element::Text(
+            crate::tree::PartialElement::WikidotFoster(Box::new(vec![Element::Text(
                 Cow::Borrowed(&bail_source[5..9]),
-            )]),
+            )])),
         )];
         wikidot_wrap_crossed_tail_paragraphs(bail_source, &bail_head, &mut foster_tail);
         assert_eq!(foster_tail.len(), 1);
@@ -6249,9 +6594,7 @@ mod deflist_span_tests {
     #[test]
     fn crossed_element_offset_and_end_shapes() {
         let size_open = Element::Partial(crate::tree::PartialElement::InlineSizeOpen(
-            Cow::Borrowed("[[size]]"),
-            Cow::Borrowed("120%"),
-            None,
+            Box::new((Cow::Borrowed("[[size]]"), Cow::Borrowed("120%"), None)),
         ));
         assert_eq!(wikidot_crossed_text_source(&size_open), Some("[[size]]"));
         assert_eq!(wikidot_crossed_text_source(&Element::HorizontalRule), None);
@@ -6266,7 +6609,7 @@ mod deflist_span_tests {
         let span_source: &'static str = "x[[span]]y";
         let span_open = Element::Partial(crate::tree::PartialElement::InlineSpanOpen(
             AttributeMap::new(),
-            Cow::Borrowed(&span_source[1..9]),
+            Box::new(Cow::Borrowed(&span_source[1..9])),
             false,
         ));
         assert_eq!(
@@ -6398,7 +6741,7 @@ mod deflist_span_tests {
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![elements_item(vec![deflist_element()], true)],
+                items: Box::new(vec![elements_item(vec![deflist_element()], true)]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: true,
                 wikidot_marker_head_spawn: false,
@@ -6414,10 +6757,10 @@ mod deflist_span_tests {
             Element::List {
                 ltype: ListType::Bullet,
                 attributes: AttributeMap::new(),
-                items: vec![elements_item(
+                items: Box::new(vec![elements_item(
                     vec![inner, Element::Text(Cow::Borrowed("t"))],
                     false,
-                )],
+                )]),
                 wikidot_explicit_block: false,
                 wikidot_unclosed: true,
                 wikidot_marker_head_spawn: false,
@@ -6531,7 +6874,7 @@ mod deflist_span_tests {
         let mut red_attributes = AttributeMap::new();
         red_attributes.insert("style", Cow::Borrowed("color: red"));
         let red_item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("A"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("A"))]),
             attributes: red_attributes,
         };
         let mut red = native_holding(vec![inner_list_element(
@@ -6570,13 +6913,13 @@ mod deflist_span_tests {
         let mut styled_native = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![elements_item(
+            items: Box::new(vec![elements_item(
                 vec![inner_list_element(
                     vec![elements_item(vec![Element::Text(Cow::Borrowed("A"))], true)],
                     AttributeMap::new(),
                 )],
                 true,
-            )],
+            )]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -6630,7 +6973,7 @@ mod deflist_span_tests {
         attributes.insert("style", Cow::Borrowed("list-style: none"));
         attributes.insert("id", Cow::Borrowed("x"));
         let item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("A"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("A"))]),
             attributes,
         };
         let elements =
@@ -6676,7 +7019,7 @@ mod deflist_span_tests {
         let mut styled = AttributeMap::new();
         styled.insert("style", Cow::Borrowed("color: red"));
         let styled_item = ListItem::Elements {
-            elements: vec![Element::Text(Cow::Borrowed("x"))],
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("x"))]),
             attributes: styled,
         };
         let styled_elements = native_holding(vec![inner_list_element(
@@ -6724,9 +7067,9 @@ mod deflist_span_tests {
         let mut sub_native = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::Text(Cow::Borrowed("x"))),
-            }],
+            }]),
             wikidot_explicit_block: false,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -7128,11 +7471,11 @@ mod deflist_span_tests {
     }
 
     fn div_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -7409,11 +7752,11 @@ mod deflist_span_tests {
     fn tail_gap_region_shapes() {
         let quote = blockquote(vec![Element::Text(Cow::Borrowed("q"))]);
         let div = div_container(vec![Element::Text(Cow::Borrowed("x"))]);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![Element::Text(Cow::Borrowed("x"))],
             AttributeMap::new(),
-        ));
+        )));
         let para = paragraph(vec![Element::Text(Cow::Borrowed("x"))]);
         let text = Element::Text(Cow::Borrowed("x"));
         assert_eq!(wikidot_tail_gap_region("abc", &text, 2, 1, 0), None);
@@ -7452,15 +7795,15 @@ mod deflist_span_tests {
             wikidot_tail_gap_region("x[[/div]]z", &nested_div, 1, 10, 0),
             None
         );
-        let nested_note = Element::Container(crate::tree::Container::new(
+        let nested_note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
-            vec![Element::Container(crate::tree::Container::new(
+            vec![Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Note,
                 vec![Element::Text(Cow::Borrowed("x"))],
                 AttributeMap::new(),
-            ))],
+            )))],
             AttributeMap::new(),
-        ));
+        )));
         assert_eq!(
             wikidot_tail_gap_region("x[[/note]][[/note]]z", &nested_note, 1, 20, 0),
             Some((19, &b""[..]))
@@ -7567,17 +7910,17 @@ mod deflist_span_tests {
         let raw = Element::Raw(Cow::Borrowed("x"));
         let quote = blockquote(vec![]);
         let div = div_container(vec![]);
-        let note = Element::Container(crate::tree::Container::new(
+        let note = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Note,
             vec![],
             AttributeMap::new(),
-        ));
+        )));
         let para = paragraph(vec![]);
-        let bold = Element::Container(crate::tree::Container::new(
+        let bold = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Bold,
             vec![],
             AttributeMap::new(),
-        ));
+        )));
         let line = Element::LineBreak;
         for element in [&text, &literal, &raw, &quote, &div, &note, &para] {
             assert!(wikidot_tail_gap_previous_supported(element));
@@ -7604,20 +7947,20 @@ mod deflist_span_tests {
         let source: &'static str = "a b";
         let mut tail = vec![
             Element::Text(Cow::Borrowed(&source[0..1])),
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Bold,
                 vec![Element::Text(Cow::Borrowed(&source[2..3]))],
                 AttributeMap::new(),
-            )),
+            ))),
         ];
         wikidot_retune_crossed_tail_breaks(source, &mut tail);
         assert_eq!(tail.len(), 2);
         let mut tail = vec![
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Bold,
                 vec![Element::Text(Cow::Borrowed(&source[0..1]))],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::Text(Cow::Borrowed(&source[2..3])),
         ];
         wikidot_retune_crossed_tail_breaks(source, &mut tail);
@@ -7726,43 +8069,39 @@ mod targeted_batch3d_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn token<'a>(
-        token: Token,
-        slice: &'a str,
-        start: usize,
-        end: usize,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token,
-            slice,
-            span: start..end,
-        }
+    fn token(token: Token, slice: &str, start: usize, end: usize) -> ExtractedToken {
+        let end = if end == start + slice.len() {
+            end
+        } else {
+            start + slice.len()
+        };
+        ExtractedToken::new(token, slice, start..end)
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn container(
         ctype: ContainerType,
         elements: Vec<Element<'static>>,
     ) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             ctype,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn bullet_list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -7782,13 +8121,13 @@ mod targeted_batch3d_tests {
             token(Token::LeftBlock, "[[", 0, 2),
             token(Token::Identifier, "footnoteblock", 2, 14),
         ];
-        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
-        assert_eq!(footnoteblock_head_end(&tokens, 5), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 0), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 5), None);
         let tokens = [
             token(Token::LeftBlock, "[[", 0, 2),
             token(Token::Identifier, "other", 2, 7),
         ];
-        assert_eq!(footnoteblock_head_end(&tokens, 0), None);
+        assert_eq!(footnoteblock_head_end("[[footnoteblock", &tokens, 0), None);
     }
 
     #[test]
@@ -7801,21 +8140,25 @@ mod targeted_batch3d_tests {
 
     #[test]
     fn bracket_run_head_closes_with_right_block_edges() {
-        assert!(!bracket_run_head_closes_with_right_block(&[], 0));
+        assert!(!bracket_run_head_closes_with_right_block(&[], 0, ""));
         let only_name = [token(Token::Identifier, "x", 0, 1)];
-        assert!(!bracket_run_head_closes_with_right_block(&only_name, 0));
+        assert!(!bracket_run_head_closes_with_right_block(
+            &only_name, 0, "x"
+        ));
         let tokens = [
             token(Token::Identifier, "x", 0, 1),
             token(Token::Whitespace, " ", 1, 2),
             token(Token::Identifier, "y", 2, 3),
         ];
-        assert!(!bracket_run_head_closes_with_right_block(&tokens, 0));
+        assert!(!bracket_run_head_closes_with_right_block(&tokens, 0, "x y"));
         let tokens = [
             token(Token::Identifier, "ul", 0, 2),
             token(Token::Other, "_", 2, 3),
             token(Token::RightBlock, "]]", 3, 5),
         ];
-        assert!(bracket_run_head_closes_with_right_block(&tokens, 0));
+        assert!(bracket_run_head_closes_with_right_block(
+            &tokens, 0, "ul_]]"
+        ));
     }
 
     #[test]
@@ -7927,12 +8270,12 @@ mod targeted_batch3d_tests {
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::GeneratedPageLink, "", 4, 4),
         ];
-        assert_eq!(bracket_run_comment_end(&generated, "x", 0), None);
+        assert_eq!(bracket_run_comment_end(&generated, "[!--", 0), None);
         let ended = [
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::InputEnd, "", 4, 4),
         ];
-        assert_eq!(bracket_run_comment_end(&ended, "x", 0), None);
+        assert_eq!(bracket_run_comment_end(&ended, "[!--", 0), None);
     }
 
     #[test]
@@ -8026,7 +8369,7 @@ mod targeted_batch3d_tests {
         let mut items = vec![ListItem::SubList {
             element: Box::new(bullet_list(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("x")],
+                elements: Box::new(vec![text!("x")]),
             }])),
         }];
         strip_wikidot_centered_list_item_close_breaks_in_items(&mut items);
@@ -8129,7 +8472,7 @@ mod targeted_batch3d_tests {
     fn strip_typography_boundaries_descends_sublists() {
         let inner = bullet_list(vec![ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements: vec![text!("x")],
+            elements: Box::new(vec![text!("x")]),
         }]);
         let mut elements = vec![bullet_list(vec![ListItem::SubList {
             element: Box::new(inner),
@@ -8278,16 +8621,16 @@ mod targeted_batch3d_tests {
 
         let mut style = AttributeMap::new();
         style.insert("style", Cow::Borrowed("text-align: center;"));
-        let centered = Element::Container(crate::tree::Container::new(
+        let centered = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Paragraph,
             vec![text!("x")],
             style,
-        ));
-        let div = Element::Container(crate::tree::Container::new(
+        )));
+        let div = Element::Container(Box::new(crate::tree::Container::new(
             ContainerType::Div,
             vec![centered, text!("")],
             AttributeMap::new(),
-        ));
+        )));
         let breaks =
             Element::LineBreaks(std::num::NonZeroU32::new(1).expect("one is nonzero"));
         let mut elements = vec![div, Element::LineBreak, breaks];
@@ -8405,5 +8748,164 @@ mod targeted_batch3d_tests {
             });
         }));
         assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn finish_owned_worker_or_fallback_covers_spawn_err_and_worker_panic() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization_slot = std::sync::Mutex::new(Some(crate::tokenize("x")));
+        let outcome = finish_owned_worker_or_fallback(
+            Err(std::io::Error::other("simulated")),
+            &tokenization_slot,
+            &page_info,
+            &settings,
+            &SHARED_HANDLE,
+        );
+        assert!(outcome.errors().is_empty());
+
+        let normal_slot = std::sync::Mutex::new(Some(crate::tokenize("ok")));
+        let normal = std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                let tokenization = normal_slot.lock().unwrap().take().unwrap();
+                (
+                    parse_owned_on_current_stack(
+                        tokenization,
+                        &page_info,
+                        &settings,
+                        &SHARED_HANDLE,
+                        true,
+                    ),
+                    0,
+                )
+            });
+            finish_owned_worker_or_fallback(
+                Ok(handle),
+                &normal_slot,
+                &page_info,
+                &settings,
+                &SHARED_HANDLE,
+            )
+        });
+        assert!(normal.errors().is_empty());
+
+        let panic_slot = std::sync::Mutex::new(Some(crate::tokenize("x")));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(|| panic!("boom"));
+                let _ = finish_owned_worker_or_fallback(
+                    Ok(handle),
+                    &panic_slot,
+                    &page_info,
+                    &settings,
+                    &SHARED_HANDLE,
+                );
+            });
+        }));
+        assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn result_has_recursion_depth_error_checks_ok_and_err_branches() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize("x");
+        let parser = Parser::new(&tokenization, &page_info, &settings);
+        let depth_err = parser.make_err(ParseErrorKind::RecursionDepthExceeded);
+        let other_err = parser.make_err(ParseErrorKind::RuleFailed);
+
+        let ok_clean = Ok(ParseSuccess::new(Vec::new(), Vec::new(), true));
+        assert!(!result_has_recursion_depth_error(&ok_clean));
+
+        let ok_depth = Ok(ParseSuccess::new(Vec::new(), vec![depth_err.clone()], true));
+        assert!(result_has_recursion_depth_error(&ok_depth));
+
+        let err_other = Err(other_err);
+        assert!(!result_has_recursion_depth_error(&err_other));
+
+        let err_depth = Err(depth_err);
+        assert!(result_has_recursion_depth_error(&err_depth));
+    }
+
+    #[test]
+    fn unwrap_wikidot_literal_blockquote_before_explicit_ul_unwraps_head() {
+        let mut elements = vec![
+            Element::Container(Box::new(crate::tree::Container::new(
+                ContainerType::Paragraph,
+                vec![
+                    Element::Text(Cow::Borrowed("[[")),
+                    Element::Text(Cow::Borrowed("blockquote")),
+                    Element::Text(Cow::Borrowed("]]")),
+                    Element::LineBreak,
+                ],
+                AttributeMap::new(),
+            ))),
+            Element::List {
+                ltype: crate::tree::ListType::Bullet,
+                attributes: AttributeMap::new(),
+                items: Box::new(vec![crate::tree::ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![Element::Container(Box::new(
+                        crate::tree::Container::new(
+                            ContainerType::Div,
+                            vec![Element::Text(Cow::Borrowed("item"))],
+                            AttributeMap::new(),
+                        ),
+                    ))]),
+                }]),
+                wikidot_explicit_block: true,
+                wikidot_unclosed: false,
+                wikidot_marker_head_spawn: false,
+            },
+        ];
+        unwrap_wikidot_literal_blockquote_before_explicit_ul(&mut elements);
+        assert_eq!(elements.len(), 5);
+        assert_eq!(elements[0], Element::Text(Cow::Borrowed("[[")));
+        assert_eq!(elements[1], Element::Text(Cow::Borrowed("blockquote")));
+        assert_eq!(elements[2], Element::Text(Cow::Borrowed("]]")));
+        assert_eq!(elements[3], Element::LineBreak);
+        assert!(matches!(elements[4], Element::List { .. }));
+    }
+
+    #[test]
+    fn parse_owned_executes_all_three_rewrite_and_strip_paths() {
+        let tagged = PageInfo {
+            tags: vec![Cow::Borrowed("a")],
+            ..PageInfo::dummy()
+        };
+        let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let wikidot = legacy_settings();
+
+        let repair_src = "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]";
+        let repair_tokens = crate::tokenize(repair_src);
+        assert!(
+            repair_bracket_run_tokenization(&repair_tokens, &tagged, &wikijump).is_some()
+        );
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&repair_tokens, &tagged, &wikijump).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(repair_tokens, &tagged, &wikijump).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
+
+        let inline_fn_src = "http://example.com[[footnoteblock]]x";
+        let inline_fn_tokens = crate::tokenize(inline_fn_src);
+        assert!(inline_footnoteblock_strip_range(&inline_fn_tokens).is_some());
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&inline_fn_tokens, &tagged, &wikidot).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(inline_fn_tokens, &tagged, &wikidot).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
+
+        let url_fn_src = "[http://example.com[[footnoteblock]] label]";
+        let url_fn_tokens = crate::tokenize(url_fn_src);
+        assert!(single_bracket_url_footnoteblock_range(&url_fn_tokens).is_some());
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&url_fn_tokens, &tagged, &wikidot).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(url_fn_tokens, &tagged, &wikidot).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
     }
 }

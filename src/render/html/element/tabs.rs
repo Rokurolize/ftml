@@ -2083,19 +2083,19 @@ mod tests {
         let tree = SyntaxTree {
             elements: vec![
                 include_with(vec![text!("included")]),
-                Element::Partial(PartialElement::Tab(Tab {
+                Element::Partial(PartialElement::Tab(Box::new(Tab {
                     label: cow!("Partial"),
                     elements: vec![text!("content")],
                     wikidot_label_spans: Vec::new(),
                     wikidot_row_cut: None,
-                })),
+                }))),
                 Element::Partial(PartialElement::ListItem(ListItem::SubList {
                     element: Box::new(text!("sub")),
                 })),
-                Element::Partial(PartialElement::RubyText(RubyText {
+                Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                     attributes: AttributeMap::new(),
                     elements: vec![text!("ruby")],
-                })),
+                }))),
                 Element::Footnote(1.into()),
                 Element::Footnote(1.into()),
                 Element::Footnote(3.into()),
@@ -2148,11 +2148,11 @@ mod tests {
         let mut collector = TabNavCollector::new(0);
         assert!(!collector.collect_elements(
             &ctx,
-            &[Element::Container(Container::new(
+            &[Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![remote_view.clone()],
                 AttributeMap::new(),
-            ))],
+            )))],
         ));
         let mut collector = TabNavCollector::new(0);
         assert!(!collector.collect_elements(
@@ -2195,14 +2195,14 @@ mod tests {
 
         let nested_tabs = vec![tab_item(
             "Outer",
-            vec![Element::Container(Container::new(
+            vec![Element::Container(Box::new(Container::new(
                 ContainerType::Span,
                 vec![Element::TabView(vec![tab_item(
                     "Inner",
                     vec![text!("panel")],
                 )])],
                 AttributeMap::new(),
-            ))],
+            )))],
         )];
         assert!(tabview_subtree_has_nested_tabview(&nested_tabs));
     }
@@ -2223,33 +2223,39 @@ mod tests {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(row_tail_view()),
-                }],
+                }]),
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
                 elements: vec![row_tail_view()],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![row_tail_view()],
+                elements: Box::new(vec![row_tail_view()]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(row_tail_view()),
             })),
-            Element::Partial(PartialElement::TableRow(row_with(vec![row_tail_view()]))),
-            Element::Partial(PartialElement::TableCell(cell_with(vec![row_tail_view()]))),
-            Element::Partial(PartialElement::WikidotFoster(vec![row_tail_view()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+            Element::Partial(PartialElement::TableRow(Box::new(row_with(vec![
                 row_tail_view(),
-            ])),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            ])))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell_with(vec![
+                row_tail_view(),
+            ])))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
+                row_tail_view(),
+            ]))),
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
+                row_tail_view(),
+            ]))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![row_tail_view()],
-            })),
+            }))),
         ];
         for element in &row_variants {
             assert!(element_contains_row_tail_view(element));
@@ -2270,37 +2276,39 @@ mod tests {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![ListItem::SubList {
+                items: Box::new(vec![ListItem::SubList {
                     element: Box::new(stray_close_view()),
-                }],
+                }]),
             },
-            Element::Partial(PartialElement::Tab(Tab {
+            Element::Partial(PartialElement::Tab(Box::new(Tab {
                 label: cow!("Partial"),
                 elements: vec![stray_close_view()],
                 wikidot_label_spans: Vec::new(),
                 wikidot_row_cut: None,
-            })),
+            }))),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![stray_close_view()],
+                elements: Box::new(vec![stray_close_view()]),
             })),
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(stray_close_view()),
             })),
-            Element::Partial(PartialElement::TableRow(row_with(
-                vec![stray_close_view()],
-            ))),
-            Element::Partial(PartialElement::TableCell(cell_with(vec![
+            Element::Partial(PartialElement::TableRow(Box::new(row_with(vec![
+                stray_close_view(),
+            ])))),
+            Element::Partial(PartialElement::TableCell(Box::new(cell_with(vec![
+                stray_close_view(),
+            ])))),
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
                 stray_close_view(),
             ]))),
-            Element::Partial(PartialElement::WikidotFoster(vec![stray_close_view()])),
-            Element::Partial(PartialElement::WikidotCollapsibleTail(vec![
+            Element::Partial(PartialElement::WikidotCollapsibleTail(Box::new(vec![
                 stray_close_view(),
-            ])),
-            Element::Partial(PartialElement::RubyText(RubyText {
+            ]))),
+            Element::Partial(PartialElement::RubyText(Box::new(RubyText {
                 attributes: AttributeMap::new(),
                 elements: vec![stray_close_view()],
-            })),
+            }))),
         ];
         for element in &stray_variants {
             assert!(elements_contain_stray_tab_close(std::slice::from_ref(
@@ -2314,9 +2322,10 @@ mod tests {
         assert!(!wikidot_tabview_row_suffix_run(&[]));
         let mut attributes = AttributeMap::new();
         assert!(attributes.insert(crate::tree::WIKIDOT_TABVIEW_TAIL_MARKER, cow!("1")));
-        let wrapper_items = vec![TabViewItem::Content(vec![Element::Container(
-            Container::new(ContainerType::Div, vec![text!("tail")], attributes),
-        )])];
+        let wrapper_items =
+            vec![TabViewItem::Content(vec![Element::Container(Box::new(
+                Container::new(ContainerType::Div, vec![text!("tail")], attributes),
+            ))])];
         assert!(nested_tabview_lift(&wrapper_items).is_none());
 
         let elements = [text!("a")];
@@ -2454,11 +2463,11 @@ mod tests {
         let content_only_items = vec![
             tab_item("Ignored", vec![text!("panel")]),
             TabViewItem::Content(vec![
-                Element::Container(Container::new(
+                Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![text!("block")],
                     AttributeMap::new(),
-                )),
+                ))),
                 text!("text"),
                 Element::LineBreak,
             ]),

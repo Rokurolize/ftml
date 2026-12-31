@@ -100,7 +100,7 @@ fn wikidot_control_ws_angle_raw_spaced_siblings_line_end(
     if !at_paragraph_start {
         return None;
     }
-    let after = parser.current().span.start.min(source.len());
+    let after = parser.current().span_start().min(source.len());
     let rest_end = source[after..]
         .find(['\r', '\n'])
         .map_or(source.len(), |rel| after + rel);
@@ -268,7 +268,7 @@ fn consume_wikidot_raw<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let source = parser.full_text().inner();
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     let opens_with_control_whitespace = parser
         .wikidot_raw_span_from(opener_start)
         .filter(|span| span.start == opener_start && span.kind == RawSpanKind::Angle)
@@ -290,19 +290,19 @@ fn consume_wikidot_raw<'r, 't>(
     }) else {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
-    while parser.current().span.start < cursor
+    while parser.current().span_start() < cursor
         || cursor <= first_span.start
         || (parser.current().token == Token::Raw && source[..cursor].ends_with('@'))
     {
         if cursor > first_span.start
             && matches!(parser.current().token, Token::Url | Token::UrlStar)
         {
-            let tail = &source[cursor..parser.current().span.end];
+            let tail = &source[cursor..parser.current().span_end()];
             parser.step()?;
             elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
             break;
         }
-        let token_end = parser.current().span.end.max(first_span.start + 1);
+        let token_end = parser.current().span_end().max(first_span.start + 1);
         let next = parser.wikidot_raw_span_from(cursor);
         let (target, span) = match next.filter(|span| span.start < token_end) {
             Some(span) if span.start == cursor => (span.end, Some(span)),
@@ -311,12 +311,12 @@ fn consume_wikidot_raw<'r, 't>(
         };
         let span_is_authored =
             span.is_none_or(|span| delimiters_are_authored(parser, &span));
-        if !span_is_authored && parser.current().span.start >= cursor {
+        if !span_is_authored && parser.current().span_start() >= cursor {
             break;
         }
         let mut generated = Vec::new();
-        while parser.current().span.start < target
-            && parser.current().span.end <= target
+        while parser.current().span_start() < target
+            && parser.current().span_end() <= target
             && parser.current().token != Token::InputEnd
         {
             generated.extend(parser.current_generated().cloned());
@@ -345,7 +345,7 @@ fn consume_wikidot_raw<'r, 't>(
         && let Some(line_end) =
             wikidot_control_ws_angle_raw_spaced_siblings_line_end(parser, opener_start)
     {
-        while parser.current().span.start < line_end
+        while parser.current().span_start() < line_end
             && parser.current().token != Token::InputEnd
         {
             parser.step()?;
@@ -357,11 +357,11 @@ fn consume_wikidot_raw<'r, 't>(
         );
         return ok!(
             false;
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 ContainerType::Paragraph,
                 Vec::new(),
                 attributes,
-            ))
+            )))
         );
     }
     success_elements(if elements.len() == 1 {
@@ -417,7 +417,7 @@ fn try_consume_fn<'r, 't>(
                 return success_elements(text!("@@"));
             }
 
-            (Token::Raw, Token::Other) if next_2.slice == "@" => {
+            (Token::Raw, Token::Other) if parser.token_slice(next_2) == "@" => {
                 trace!("Found single-raw (\"@@@@@\"), returning");
                 parser.step_n(3)?;
                 return success_elements(text!("@"));
@@ -442,7 +442,7 @@ fn try_consume_fn<'r, 't>(
             (_, Token::Raw) => {
                 trace!("Found single-element raw, returning");
                 parser.step_n(3)?;
-                return finish_double_at_raw(parser, raw!(next_1.slice));
+                return finish_double_at_raw(parser, raw!(parser.token_slice(next_1)));
             }
 
             _ => {}
@@ -464,9 +464,9 @@ fn try_consume_fn<'r, 't>(
             && generated.is_empty()
             && !crossed_break
             && parser.current_generated().is_none()
-            && let Some(relative_close) = parser.current().slice.find("@@")
+            && let Some(relative_close) = parser.current_slice().find("@@")
         {
-            let url_slice = parser.current().slice;
+            let url_slice = parser.current_slice();
             let prefix = parser.full_text().slice_partial(start, parser.current());
             let body = format!("{prefix}{}", &url_slice[..relative_close]);
             let mut tail = &url_slice[relative_close + 2..];
@@ -488,7 +488,7 @@ fn try_consume_fn<'r, 't>(
         let trailing = parser
             .look_ahead(0)
             .filter(|trailing| parser.generated_for(trailing).is_none())
-            .map(|trailing| (trailing.token, trailing.slice));
+            .map(|trailing| (trailing.token, parser.token_slice(trailing)));
         if ending_token == Token::RightRaw
             && matches!(
                 token,
@@ -497,10 +497,10 @@ fn try_consume_fn<'r, 't>(
             && matches!(trailing, Some((Token::Other, "@") | (Token::Raw, "@@")))
         {
             let quote = parser.current();
-            let Some(quote_head) = quote.slice.strip_suffix('>') else {
+            let Some(quote_head) = parser.token_slice(quote).strip_suffix('>') else {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             };
-            let content_range = start.span.start..quote.span.end - 1;
+            let content_range = start.span_start()..quote.span_end() - 1;
             let slice = parser.full_text().slice_partial(start, quote);
             let content = format!("{slice}{quote_head}");
             parser.step_n(2)?;
@@ -524,7 +524,7 @@ fn try_consume_fn<'r, 't>(
         if token == ending_token {
             trace!("Reached end of raw, returning");
 
-            let content_range = start.span.start..parser.current().span.start;
+            let content_range = start.span_start()..parser.current().span_start();
             let slice = parser.full_text().slice_partial(start, end);
             parser.step()?;
 
@@ -556,7 +556,7 @@ fn try_consume_fn<'r, 't>(
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         } else if token == Token::LineBreak {
             let crosses = ending_token == Token::Raw
-                && start.span.start < end.span.start
+                && start.span_start() < end.span_start()
                 && parser.current_generated().is_none()
                 && matches!(trailing, Some((Token::Raw, _)));
             if !crosses {
@@ -596,10 +596,7 @@ fn fold_crossed_break_at_residue<'t>(item: Elements<'t>) -> Elements<'t> {
 fn finish_double_at_raw<'r, 't>(
     parser: &mut Parser<'r, 't>,
     element: Element<'t>,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     fn generated_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         parser.current_generated().is_some()
             || matches!(
@@ -609,18 +606,21 @@ where
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut candidate = parser.clone();
     let mut run_end = None;
 
-    while !candidate.current().slice.is_empty()
-        && candidate.current().slice.bytes().all(|byte| byte == b'@')
+    while !candidate.current_slice().is_empty()
+        && candidate
+            .token_slice(candidate.current())
+            .bytes()
+            .all(|byte| byte == b'@')
     {
         if generated_ahead(&candidate) {
             return success_elements(element);
         }
 
-        run_end = Some(candidate.current().span.end);
+        run_end = Some(candidate.current().span_end());
         if candidate.step().is_err() {
             break;
         }
@@ -657,8 +657,8 @@ where
         }
     };
 
-    let close_start = at_close.current().span.start;
-    let close_end = at_close.current().span.end;
+    let close_start = at_close.current().span_start();
+    let close_end = at_close.current().span_end();
 
     let mut after_close = at_close.clone();
     let _ = after_close.step();
@@ -1578,16 +1578,8 @@ mod targeted_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(kind, slice, span)
     }
 
     #[test]

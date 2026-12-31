@@ -81,10 +81,7 @@ fn fuse_own_line_kind(token: Token) -> bool {
 
 pub(crate) fn try_fuse_own_line_consume<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     if parser.quote_body_cursor().is_some()
         || parser.in_wikidot_bibliography_body()
         || parser.discarding_hidden_body()
@@ -115,17 +112,14 @@ where
 
 fn try_fuse_own_line_attempt<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<ParseResult<'r, 't, Elements<'t>>>
-where
-    'r: 't,
-{
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
     parser.step().ok()?;
     let token = parser.current().token;
     if token == Token::Whitespace || !fuse_own_line_kind(token) {
         return None;
     }
     if let Some(barrier) = parser.wikidot_heading_barrier()
-        && parser.current().span.start >= barrier
+        && parser.current().span_start() >= barrier
     {
         return None;
     }
@@ -184,7 +178,7 @@ fn wikidot_injected_footnote_block_break(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let newline_start = current.span.start;
+    let newline_start = current.span_start();
     let previous_start = source[..newline_start]
         .rfind('\n')
         .map_or(0, |index| index + 1);
@@ -219,10 +213,7 @@ fn line_break_candidate_may_start_own_line(parser: &Parser<'_, '_>) -> bool {
 
 pub(crate) fn line_break_skipped_for_own_line_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !line_break_candidate_may_start_own_line(parser) {
         return false;
     }
@@ -291,9 +282,10 @@ where
                 Token::BulletItem | Token::NumberedItem
             )
             && parser
-                .wikidot_quoted_list_line_indent(parser.current().span.start)
+                .wikidot_quoted_list_line_indent(parser.current().span_start())
                 .is_some_and(|indent| indent >= 1)
-            && !parser.wikidot_previous_content_line_is_list(parser.current().span.start)
+            && !parser
+                .wikidot_previous_content_line_is_list(parser.current().span_start())
         {
             return Ok(false);
         }
@@ -320,7 +312,7 @@ where
         }
         if (parser.wikidot_format_collection_body() || parser.in_wikidot_anchor_body())
             && parser
-                .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                .wikidot_block_pair_at_head_byte(parser.current().span_start())
                 .is_none()
             && parser.current().token == Token::LeftBlock
             && parser

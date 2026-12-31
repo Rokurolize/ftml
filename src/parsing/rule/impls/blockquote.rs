@@ -187,11 +187,11 @@ fn build_flat_split_segments<'t>(
         let batch = std::mem::take(bare);
         if fresh && batch.iter().all(Element::paragraph_safe) {
             segments.push((
-                vec![Element::Container(Container::new(
+                vec![Element::Container(Box::new(Container::new(
                     ContainerType::Paragraph,
                     batch,
                     AttributeMap::new(),
-                ))],
+                )))],
                 false,
             ));
         } else {
@@ -251,10 +251,7 @@ fn build_flat_split_segments<'t>(
 
 fn consume_deeper_collapsible_close<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy()
         || !parser.in_wikidot_collapsible()
         || parser.native_blockquote_depth().is_none()
@@ -333,7 +330,7 @@ fn virtual_gate_quote_leader(parser: &Parser<'_, '_>) -> Option<VirtualGateQuote
         return None;
     }
     let source = parser.full_text().inner();
-    let scan = scan_virtual_gate_line(source, parser.current().span.start);
+    let scan = scan_virtual_gate_line(source, parser.current().span_start());
     if scan.gates == 0 {
         return None;
     }
@@ -506,10 +503,7 @@ fn try_midline_lost_owner_list<'r, 't>(
     parser: &Parser<'r, 't>,
     absolute_depth: usize,
     physical_depth: usize,
-) -> Option<MidlineHoist<'r, 't>>
-where
-    'r: 't,
-{
+) -> Option<MidlineHoist<'r, 't>> {
     let source = parser.full_text().inner();
     let mut prefix_kinds: Vec<Token> = Vec::new();
     let mut head_index = None;
@@ -522,7 +516,7 @@ where
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => break,
             Token::LeftBlock => {
                 head_index = Some(index);
-                head_start = token.span.start;
+                head_start = token.span_start();
                 break;
             }
             kind => prefix_kinds.push(kind),
@@ -649,10 +643,7 @@ fn next_line_starts_block(parser: &Parser<'_, '_>) -> bool {
     })
 }
 
-fn following_quote_line_is_prose<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn following_quote_line_is_prose<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut probe = parser.clone();
     while probe.current().token == Token::Quote {
         if probe.step().is_err() {
@@ -662,7 +653,7 @@ where
             return false;
         }
     }
-    let start = probe.current().span.start;
+    let start = probe.current().span_start();
     let end = std::iter::once(probe.current())
         .chain(probe.remaining())
         .find(|token| {
@@ -671,7 +662,7 @@ where
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             )
         })
-        .map(|token| token.span.start)
+        .map(|token| token.span_start())
         .unwrap_or(start);
     if end <= start {
         return false;
@@ -690,7 +681,7 @@ fn append_prose_to_tab_segment<'t>(
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                inline.extend(Vec::<Element<'t>>::from(container));
+                inline.extend(Vec::<Element<'t>>::from(*container));
             }
             other => inline.push(other),
         }
@@ -798,10 +789,13 @@ fn migrated_break_follower_after_blank_line(
         }
     };
     if remaining[first].token == Token::Identifier
-        && remaining[first].slice.chars().all(|c| c.is_ascii_digit())
+        && parser
+            .token_slice(&remaining[first])
+            .chars()
+            .all(|c| c.is_ascii_digit())
         && let Some(dot) = remaining.get(first + 1)
         && dot.token == Token::Other
-        && dot.slice == "."
+        && parser.token_slice(dot) == "."
     {
         return BlankFollowerLead::Keep;
     }
@@ -832,7 +826,7 @@ fn migrated_break_follower_after_blank_line(
             if identifier.token != Token::Identifier {
                 return BlankFollowerLead::Keep;
             }
-            let name = identifier.slice;
+            let name = parser.token_slice(identifier);
             if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("tabview") {
                 return BlankFollowerLead::Paragraph;
             }
@@ -960,7 +954,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
                     vec![Element::Text(std::borrow::Cow::Owned(body))]
                 };
                 pending.push(ListItem::Elements {
-                    elements: item_elements,
+                    elements: Box::new(item_elements),
                     attributes: AttributeMap::new(),
                 });
                 idx += 1;
@@ -979,7 +973,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
             if !pending.is_empty() {
                 out.push(Element::List {
                     ltype: ListType::Bullet,
-                    items: std::mem::take(&mut pending),
+                    items: Box::new(std::mem::take(&mut pending)),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -992,7 +986,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
         if !pending.is_empty() {
             out.push(Element::List {
                 ltype: ListType::Bullet,
-                items: pending,
+                items: Box::new(pending),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -1035,7 +1029,7 @@ fn rewrite_hoisted_explicit_li_segments<'t>(
                 let mut item_attributes = AttributeMap::new();
                 item_attributes.insert("style", cow!("list-style: none"));
                 items.push(ListItem::Elements {
-                    elements: vec![Element::LineBreak],
+                    elements: Box::new(vec![Element::LineBreak]),
                     attributes: item_attributes,
                 });
             }
@@ -1105,12 +1099,9 @@ fn try_consume_step_down_quoted_explicit_list<'r, 't>(
     relative_depth: usize,
     depths: &mut Vec<(usize, (), NativeQuoteRow<'t>)>,
     first_row_depth: &mut Option<usize>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let source = parser.full_text().inner();
-    let head_start = parser.current().span.start;
+    let head_start = parser.current().span_start();
     let first_line_end = source[head_start..]
         .find('\n')
         .map_or(source.len(), |idx| head_start + idx);
@@ -1176,7 +1167,7 @@ where
             vec![Element::Text(std::borrow::Cow::Owned(li_body))]
         };
         let item = ListItem::Elements {
-            elements: item_elements,
+            elements: Box::new(item_elements),
             attributes: AttributeMap::new(),
         };
         if let Some((last_depth, last_items)) = groups.last_mut()
@@ -1197,7 +1188,7 @@ where
     }
 
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < end_byte
+        && parser.current().span_start() < end_byte
     {
         parser.step()?;
     }
@@ -1216,7 +1207,7 @@ where
         };
         let mut row_elements = vec![Element::List {
             ltype: group_ltype,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -1266,13 +1257,13 @@ fn ordered_boundary_close_shell(closed: bool, scored: bool) -> Element<'static> 
         let mut item_attributes = AttributeMap::new();
         item_attributes.insert("style", cow!("list-style: none"));
         vec![ListItem::Elements {
-            elements: vec![Element::LineBreak],
+            elements: Box::new(vec![Element::LineBreak]),
             attributes: item_attributes,
         }]
     };
     Element::List {
         ltype: ListType::Bullet,
-        items,
+        items: Box::new(items),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: false,
         wikidot_marker_head_spawn: false,
@@ -1419,10 +1410,7 @@ fn handle_lost_owner_quote_row<'r, 't>(
     physical_depth: usize,
     depth: usize,
     row_indent: usize,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.settings().layout.legacy() {
         return Ok(false);
     }
@@ -1467,10 +1455,7 @@ fn handle_midline_lost_owner_quote_row<'r, 't>(
     physical_depth: usize,
     depth: usize,
     row_indent: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
@@ -1619,18 +1604,18 @@ fn compute_marker_row_flags(
     let marker_next_is_quote = !ends_quote_run && parser.current().token == Token::Quote;
     let marker_deeper_quote = marker_row
         && marker_next_is_quote
-        && parser.current().slice.len() > depth
+        && parser.current_slice().len() > depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_shallower_quote = marker_row
         && marker_next_is_quote
-        && parser.current().slice.len() < depth
+        && parser.current_slice().len() < depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_spaced_before_depth_change = marker_row
         && !ends_quote_run
         && parser.current().token == Token::LineBreak
-        && parser.look_ahead(0).is_some_and(|token| {
-            token.token == Token::Quote && token.slice.len() != depth
-        })
+        && parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Quote && token.len() != depth)
         && matches!(elements.last(), Some(Element::LineBreak));
     if marker_deeper_quote && let Some(last) = elements.last_mut() {
         *last = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
@@ -1671,10 +1656,7 @@ fn absorb_unquoted_footnote_and_tail<'r, 't>(
     absolute_depth: usize,
     original_depth: Option<usize>,
     close: &[ParseCondition],
-) -> Result<(bool, bool), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(bool, bool), ParseError> {
     let mut absorbed_unquoted_footnote = false;
     if parser.settings().layout.legacy() && starts_footnote(parser) {
         let mut candidate = parser.clone_with_rule(RULE_BLOCKQUOTE);
@@ -1831,10 +1813,7 @@ fn collect_tail_row_content<'r, 't>(
     absolute_depth: usize,
     original_depth: Option<usize>,
     close: &[ParseCondition],
-) -> Result<(), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(), ParseError> {
     parser.set_native_blockquote_depth(Some(absolute_depth));
     let tail = collect_native_blockquote_line(parser, close, Some(depth));
     parser.set_native_blockquote_depth(original_depth);
@@ -1985,7 +1964,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
     let unquoted_list_close_line =
         quote_end_list_row && parser.current().token == Token::InputEnd && {
             let text = parser.full_text().inner();
-            let mut pos = parser.current().span.start.min(text.len());
+            let mut pos = parser.current().span_start().min(text.len());
             if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
                 pos -= 1;
             }
@@ -2077,7 +2056,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
         && parser.current().token == Token::Quote
         && {
             let source = parser.full_text().inner();
-            let pos = parser.current().span.start;
+            let pos = parser.current().span_start();
             source[pos..]
                 .lines()
                 .find_map(|line| {
@@ -2310,10 +2289,7 @@ fn apply_literal_close_merge<'t>(
 fn consume_quote_run_row<'r, 't>(
     parser: &mut Parser<'r, 't>,
     state: &mut QuoteRunState<'t>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if consume_deeper_collapsible_close(parser)? {
         return Ok(false);
     }
@@ -2321,11 +2297,11 @@ where
         return Ok(false);
     }
     let current = parser.current();
-    let physical_depth = current.slice.len();
+    let physical_depth = current.len();
     let (depth, absolute_depth) = parser.native_blockquote_depths(physical_depth);
     debug_assert!(depth > 0, "residual quote depth must be positive");
     parser.step()?;
-    let single_space_after_marker = parser.current().slice == " ";
+    let single_space_after_marker = parser.current_slice() == " ";
     let spaced_after_marker = parser.current().token == Token::Whitespace;
     let pre_space = parser.clone();
     let leave_indented_whitespace = parser.settings().layout.legacy()
@@ -2346,7 +2322,7 @@ where
     if parser.current().token != Token::Quote {
         parser.mark_virtual_start_of_line();
     }
-    let content_start = parser.current().span.start;
+    let content_start = parser.current().span_start();
     let row_indent = quote_row_indent(parser.full_text().inner(), content_start);
 
     if absolute_depth > MAX_BLOCKQUOTE_DEPTH {
@@ -2408,8 +2384,8 @@ where
             })
             .map(|token| {
                 (
-                    token.span.end,
-                    token.span.start,
+                    token.span_end(),
+                    token.span_start(),
                     token.token == Token::ParagraphBreak,
                 )
             })
@@ -2609,14 +2585,14 @@ where
         return Ok(true);
     }
 
-    let consumed_past_line = parser.current().span.start > physical_line_end;
+    let consumed_past_line = parser.current().span_start() > physical_line_end;
     let escaped_after_deeper_close = parser.settings().layout.legacy()
         && consumed_past_line
         && matches!(elements.first(), Some(Element::Collapsible { .. }))
         && consumed_deeper_collapsible_close(
             parser,
             physical_line_end,
-            parser.current().span.start,
+            parser.current().span_start(),
             absolute_depth,
         );
     state.append_unquoted_close_break |= parser.settings().layout.legacy()
@@ -2625,7 +2601,7 @@ where
         && consumed_unquoted_collapsible_close(
             parser,
             physical_line_end,
-            parser.current().span.start,
+            parser.current().span_start(),
         );
     if parser.settings().layout.legacy()
         && consumed_past_line
@@ -2646,7 +2622,7 @@ where
         )
         && {
             let source = parser.full_text().inner();
-            let position = parser.current().span.start.min(source.len());
+            let position = parser.current().span_start().min(source.len());
             let line_start = source[..position].rfind('\n').map_or(0, |index| index + 1);
             let prefix = &source[line_start..position];
             !prefix.trim().is_empty() && quote_line_marker_count(prefix) == depth
@@ -2797,7 +2773,7 @@ where
         && let Some(raw_span) = parser
             .full_text()
             .inner()
-            .get(content_start..parser.current().span.start)
+            .get(content_start..parser.current().span_start())
         && split_wikidot_unquoted_scored_anchor_void_block(
             &mut elements,
             &mut state.escaped_elements,
@@ -2839,7 +2815,7 @@ where
     let spaced_list_closer = parser.settings().layout.legacy()
         && row_ends_with_spaced_list_closer(
             &elements,
-            &parser.full_text().inner()[content_start..parser.current().span.start],
+            &parser.full_text().inner()[content_start..parser.current().span_start()],
         );
     if spaced_list_closer {
         while elements.last().is_some_and(Element::is_whitespace) {
@@ -2883,7 +2859,7 @@ where
             && parser
                 .full_text()
                 .inner()
-                .get(content_start..parser.current().span.start)
+                .get(content_start..parser.current().span_start())
                 .is_some_and(|raw| raw.to_ascii_lowercase().contains("[[a_"))
             && let Some(pos) = row.elements.iter().position(|el| {
                 matches!(el, Element::Partial(PartialElement::InlineAnchorOpen(..)))
@@ -2975,7 +2951,7 @@ fn try_emit_unquoted_close_tail<'r, 't>(
 ) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     let unquoted_ol = {
         let text = parser.full_text().inner();
-        let pos = parser.current().span.start.min(text.len());
+        let pos = parser.current().span_start().min(text.len());
         let before = text[..pos].strip_suffix('\n').unwrap_or("");
         let mut lines = before.rsplit('\n');
         let prev1 = lines.next().unwrap_or("");
@@ -2999,14 +2975,14 @@ fn try_emit_unquoted_close_tail<'r, 't>(
         return Ok(None);
     };
     let text = parser.full_text().inner();
-    let pos = parser.current().span.start.min(text.len());
+    let pos = parser.current().span_start().min(text.len());
     let rest = &text[pos..];
     if rest.contains('\n') {
         return Ok(None);
     }
     let mut tail_elements = Vec::new();
     while parser.current().token != Token::InputEnd {
-        tail_elements.push(Element::Text(cow!(parser.current().slice)));
+        tail_elements.push(Element::Text(cow!(parser.current_slice())));
         parser.step()?;
     }
     if unquoted_ol {
@@ -3014,10 +2990,10 @@ fn try_emit_unquoted_close_tail<'r, 't>(
         item_attributes.insert("style", cow!("list-style: none"));
         elements.push(Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: tail_elements,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(tail_elements),
                 attributes: item_attributes,
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -3160,12 +3136,12 @@ fn try_consume_fn<'r, 't>(
         return ok!(false; Elements::None);
     }
 
-    if parser.wikidot_footnote_zone_blocks(parser.current().span.start)
+    if parser.wikidot_footnote_zone_blocks(parser.current().span_start())
         || parser.quote_body_current_is_literal_residual()
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let quote_start = parser.current().span.start;
+    let quote_start = parser.current().span_start();
     let prev_bare_div_literal = parser.take_wikidot_bare_div_literal();
     let unwrap_list_scored_inline_blockquote = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_none()
@@ -3198,10 +3174,7 @@ fn try_consume_fn<'r, 't>(
     )
 }
 
-fn wikidot_footnote_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_footnote_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.in_footnote() && wikidot_named_close_ahead(parser, "footnote")
 }
 
@@ -3210,7 +3183,7 @@ fn wikidot_unquoted_quote_footnote_tail(
     row_start: usize,
     row_end: usize,
 ) -> bool {
-    let cursor = parser.current().span.start;
+    let cursor = parser.current().span_start();
     if cursor <= row_end
         || matches!(
             parser.current().token,
@@ -3251,24 +3224,19 @@ fn wikidot_unquoted_quote_footnote_tail(
     }
 
     let closer_end = closer + "[[/footnote]]".len();
-    let Some(tail) = source.get(closer_end..parser.current().span.end.min(source.len()))
+    let Some(tail) =
+        source.get(closer_end..parser.current().span_end().min(source.len()))
     else {
         unreachable!("footnote closer span verified above");
     };
     !tail.is_empty() && !tail.contains(['\n', '\r'])
 }
 
-fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     parser.in_wikidot_div_body() && wikidot_named_close_ahead(parser, "div")
 }
 
-fn wikidot_named_close_ahead<'r, 't>(parser: &Parser<'r, 't>, name: &str) -> bool
-where
-    'r: 't,
-{
+fn wikidot_named_close_ahead<'r, 't>(parser: &Parser<'r, 't>, name: &str) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
@@ -3277,7 +3245,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let Some(close_offset) = source[start..].find("]]") else {
         return false;
     };
@@ -3388,11 +3356,11 @@ fn form_quote_row_unit<'t>(
     stack.pop_line_break();
     let mut formed = stack.into_elements();
     for _ in 0..depth {
-        formed = vec![Element::Container(Container::new(
+        formed = vec![Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             formed,
             AttributeMap::new(),
-        ))];
+        )))];
     }
     formed
 }
@@ -3434,7 +3402,7 @@ fn crossed_row_remainder(
         _ => {}
     }
     let source = parser.full_text().inner();
-    let pos = parser.current().span.start.min(source.len());
+    let pos = parser.current().span_start().min(source.len());
     let line_start = source[..pos].rfind('\n').map_or(0, |offset| offset + 1);
     let rest = &source[line_start..];
     let quotes = rest.bytes().take_while(|byte| *byte == b'>').count();
@@ -3474,8 +3442,7 @@ fn next_line_break_end(parser: &Parser<'_, '_>) -> usize {
                 || token.token == Token::InputEnd
         })
         .expect("tokenization always ends with input-end")
-        .span
-        .end
+        .span_end()
 }
 
 fn is_wikidot_multiline_inline_token(element: &Element<'_>) -> bool {
@@ -3599,14 +3566,14 @@ fn collect_native_blockquote_line<'r, 't>(
         elements.extend(chunk);
         escaped_units.extend(parser.take_quote_escaped_units());
 
-        if parser.current().span.start >= line_end {
+        if parser.current().span_start() >= line_end {
             let at_break = matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             );
             let row_marker_ahead = parser.current().token == Token::Quote;
             let source = parser.full_text().inner();
-            let here = parser.current().span.start.min(source.len());
+            let here = parser.current().span_start().min(source.len());
             let line_start = source[..here].rfind('\n').map_or(0, |index| index + 1);
             let row_marker_at_line_start = row_marker_ahead && here == line_start;
             // In Wikidot Text_Wiki, inline/token rules (Freelink, Footnote, User)
@@ -3829,7 +3796,7 @@ fn build_blockquote_element(
                         row.elements = vec![
                             Element::List {
                                 ltype: crate::tree::ListType::Bullet,
-                                items: Vec::new(),
+                                items: Box::new(Vec::new()),
                                 attributes,
                                 wikidot_explicit_block: true,
                                 wikidot_marker_head_spawn: false,
@@ -3956,20 +3923,20 @@ fn build_blockquote_element(
                 crate::tree::WIKIDOT_EMPTY_QUOTE_MARKER,
                 std::borrow::Cow::Borrowed(""),
             );
-            return Some(Element::Container(Container::new(
+            return Some(Element::Container(Box::new(Container::new(
                 ContainerType::Blockquote,
                 Vec::new(),
                 attributes,
-            )));
+            ))));
         }
         return None;
     }
 
-    Some(Element::Container(Container::new(
+    Some(Element::Container(Box::new(Container::new(
         ContainerType::Blockquote,
         elements,
         AttributeMap::new(),
-    )))
+    ))))
 }
 
 /// Live Wikidot leaves a quote line unwrapped when a paired scored span or
@@ -3999,7 +3966,7 @@ fn wrap_wikidot_orphan_quote_list_items<'t>(
                 if !pending_items.is_empty() {
                     output.push(Element::List {
                         ltype: ListType::Bullet,
-                        items: std::mem::take(&mut pending_items),
+                        items: Box::new(std::mem::take(&mut pending_items)),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: true,
                         wikidot_unclosed: false,
@@ -4013,7 +3980,7 @@ fn wrap_wikidot_orphan_quote_list_items<'t>(
     if !pending_items.is_empty() {
         output.push(Element::List {
             ltype: ListType::Bullet,
-            items: pending_items,
+            items: Box::new(pending_items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -4504,7 +4471,7 @@ fn insert_native_list_item<'t>(
     if depth == 0 {
         items.push(ListItem::Elements {
             attributes: AttributeMap::new(),
-            elements,
+            elements: Box::new(elements),
         });
         return true;
     }
@@ -4516,7 +4483,7 @@ fn insert_native_list_item<'t>(
             if !matches!(last_elements.last(), Some(Element::List { .. })) {
                 last_elements.push(Element::List {
                     ltype,
-                    items: Vec::new(),
+                    items: Box::new(Vec::new()),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
@@ -4532,7 +4499,7 @@ fn insert_native_list_item<'t>(
         None => {
             let mut sublist = Element::List {
                 ltype,
-                items: Vec::new(),
+                items: Box::new(Vec::new()),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
@@ -4612,7 +4579,7 @@ fn merge_native_list_rows<'t>(
     let Some(ListItem::Elements { elements, .. }) = current_items.pop() else {
         return false;
     };
-    insert_native_list_item(previous_list, depth, current_type, elements)
+    insert_native_list_item(previous_list, depth, current_type, *elements)
 }
 
 fn row_is_definition_list_row(row: &NativeQuoteRow<'_>) -> bool {
@@ -5006,7 +4973,7 @@ fn try_consume_wikidot_scored_anchor_literal_row<'r, 't>(
         }
         let keep_break = !ended_at_para
             && parser.current().token == Token::Quote
-            && parser.current().slice.len() == physical_depth;
+            && parser.current_slice().len() == physical_depth;
         if ended_at_para {
             *quote_run_active = false;
         }
@@ -5293,13 +5260,9 @@ fn normalize_wikidot_scored_anchor_quote_rows<'t>(
                 && wikidot_elements_end_with_scored_anchor(container.elements())
             {
                 let inner = std::mem::take(container.elements_mut());
-                container
-                    .elements_mut()
-                    .push(Element::Container(Container::new(
-                        ContainerType::Paragraph,
-                        inner,
-                        AttributeMap::new(),
-                    )));
+                container.elements_mut().push(Element::Container(Box::new(
+                    Container::new(ContainerType::Paragraph, inner, AttributeMap::new()),
+                )));
             }
         }
 
@@ -5380,15 +5343,15 @@ fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
                 let clear_style = cf.wd_html_style();
                 let mut div_attrs = AttributeMap::new();
                 div_attrs.insert("style", std::borrow::Cow::Borrowed(clear_style));
-                escaped_elements.push(Element::Container(Container::new(
+                escaped_elements.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![Element::Anchor {
-                        elements: Vec::new(),
+                        elements: Box::new(Vec::new()),
                         attributes: anchor_attrs.clone(),
                         target: anchor_target,
                     }],
                     div_attrs,
-                )));
+                ))));
             }
             other => escaped_elements.push(other),
         }
@@ -5543,7 +5506,7 @@ fn strip_wikidot_scored_span_bridges(source: &str) -> String {
 
 /// Whether the quote ends with `>` rows that hold no space, which live drops.
 fn only_bare_quote_rows_follow(parser: &Parser<'_, '_>) -> bool {
-    parser.full_text().inner()[parser.current().span.start..]
+    parser.full_text().inner()[parser.current().span_start()..]
         .lines()
         .take_while(|line| line.starts_with('>'))
         .all(|line| line.trim_start_matches('>').is_empty())
@@ -6259,19 +6222,19 @@ mod coverage_tests {
     }
 
     fn bq_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -6468,10 +6431,13 @@ mod coverage_tests {
         let list = Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![bq_container(vec![text!("q")]), text!("[[/ul]]")],
-            }],
+                elements: Box::new(vec![
+                    bq_container(vec![text!("q")]),
+                    text!("[[/ul]]"),
+                ]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -6621,11 +6587,11 @@ mod helper_coverage_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn list_element(
@@ -6636,7 +6602,7 @@ mod helper_coverage_tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -6649,13 +6615,13 @@ mod helper_coverage_tests {
             ltype,
             vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
+                elements: Box::new(elements),
             }],
         )
     }
 
     fn table_element(table_type: TableType) -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
@@ -6668,7 +6634,7 @@ mod helper_coverage_tests {
                     elements: Vec::new(),
                 }],
             }],
-        })
+        }))
     }
 
     fn def_list(value: Vec<Element<'static>>) -> Element<'static> {
@@ -6833,11 +6799,11 @@ mod helper_coverage_tests {
             vec![
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("a")],
+                    elements: Box::new(vec![text!("a")]),
                 },
                 ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("b")],
+                    elements: Box::new(vec![text!("b")]),
                 },
             ],
         )]);
@@ -6861,12 +6827,13 @@ mod helper_coverage_tests {
             &mut current
         ));
 
-        let mut previous =
-            quote_row(vec![def_list(vec![Element::Container(Container::new(
+        let mut previous = quote_row(vec![def_list(vec![Element::Container(Box::new(
+            Container::new(
                 ContainerType::Div,
                 vec![text!("block")],
                 AttributeMap::new(),
-            ))])]);
+            ),
+        ))])]);
         let mut current = quote_row(vec![def_list(vec![text!("b")])]);
         assert!(!merge_native_definition_list_rows(
             &mut previous,
@@ -6923,11 +6890,11 @@ mod helper_coverage_tests {
                 vec![
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![text!("a")],
+                        elements: Box::new(vec![text!("a")]),
                     },
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![text!("b")],
+                        elements: Box::new(vec![text!("b")]),
                     },
                 ],
             )],
@@ -6953,11 +6920,11 @@ mod helper_coverage_tests {
         let residual = unwrap_residual_run_paragraphs(vec![
             paragraph(vec![text!(">")]),
             Element::LineBreak,
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![text!("d")],
                 AttributeMap::new(),
-            )),
+            ))),
         ]);
         assert!(!residual.is_empty());
         let residual = unwrap_residual_run_paragraphs(vec![
@@ -7001,11 +6968,11 @@ mod helper_coverage_tests {
 
         let mut stack = ParagraphStack::new_wikidot();
         let mut row = quote_row(vec![
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Note,
                 vec![text!("note")],
                 AttributeMap::new(),
-            )),
+            ))),
             Element::LineBreak,
         ]);
         row.paragraph_split = Some(vec![
@@ -7026,7 +6993,7 @@ mod helper_coverage_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(""))))
     }
 
     #[test]
@@ -7040,7 +7007,11 @@ mod helper_coverage_tests {
                     ListType::Bullet,
                     vec![ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![scored_open(), text!("item"), scored_close()],
+                        elements: Box::new(vec![
+                            scored_open(),
+                            text!("item"),
+                            scored_close(),
+                        ]),
                     }],
                 )]),
             ),
@@ -7225,21 +7196,21 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     fn simple_list(ltype: ListType, elements: Vec<Element<'static>>) -> Element<'static> {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
-            }],
+                elements: Box::new(elements),
+            }]),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -7247,7 +7218,7 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn table_element(table_type: TableType) -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type,
             attributes: AttributeMap::new(),
             rows: vec![TableRow {
@@ -7260,7 +7231,7 @@ mod targeted_blockquote_batch4_tests {
                     elements: Vec::new(),
                 }],
             }],
-        })
+        }))
     }
 
     fn scored_anchor_attrs() -> AttributeMap<'static> {
@@ -7291,7 +7262,9 @@ mod targeted_blockquote_batch4_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     fn wiki(source: &str) -> String {
@@ -7347,10 +7320,10 @@ mod targeted_blockquote_batch4_tests {
             paragraph(vec![Element::LineBreak]),
             Element::List {
                 ltype: ListType::Bullet,
-                items: vec![ListItem::Elements {
+                items: Box::new(vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("item")],
-                }],
+                    elements: Box::new(vec![text!("item")]),
+                }]),
                 attributes: AttributeMap::new(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -7500,11 +7473,11 @@ mod targeted_blockquote_batch4_tests {
         let mut escaped_rows = Vec::new();
         let span_open = Element::Partial(PartialElement::InlineSpanOpen(
             scored_span_attrs(),
-            cow!("\u{5b}\u{5b}span_]]"),
+            Box::new(cow!("\u{5b}\u{5b}span_]]")),
             false,
         ));
-        let span_close = Element::Partial(PartialElement::InlineSpanClose(cow!(
-            "\u{5b}\u{5b}/span]]"
+        let span_close = Element::Partial(PartialElement::InlineSpanClose(Box::new(
+            cow!("\u{5b}\u{5b}/span]]"),
         )));
         let mut depths = vec![
             (0, (), quote_row(vec![table_element(TableType::Simple)])),
@@ -7557,7 +7530,7 @@ mod targeted_blockquote_batch4_tests {
 
         let source = "\u{5b}\u{5b}footnote]] x";
         with_parser(source, |parser, source| {
-            while parser.current().span.start <= 12 {
+            while parser.current().span_start() <= 12 {
                 parser.step().expect("advance");
             }
             assert!(!wikidot_unquoted_quote_footnote_tail(parser, 5, 2));
@@ -7764,7 +7737,7 @@ mod targeted_blockquote_batch4_extra_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser, _| {
                 while parser.current().token != Token::Identifier
-                    || parser.current().slice != "tail"
+                    || parser.current_slice() != "tail"
                 {
                     parser.step().expect("tail token");
                 }
@@ -7856,12 +7829,8 @@ mod targeted_blockquote_batch4_more_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn with_parser<R>(
@@ -7932,7 +7901,8 @@ mod targeted_blockquote_batch4_more_tests {
             BlankFollowerLead::Keep
         ));
 
-        let custom = base.with_tokens(vec![
+        let raw_base = crate::tokenize("\n\u{5b}\u{5b}raw]]\n");
+        let custom = raw_base.with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
             tok(Token::Identifier, "raw", 3..6),
@@ -7945,7 +7915,8 @@ mod targeted_blockquote_batch4_more_tests {
             BlankFollowerLead::Paragraph
         ));
 
-        let custom = base.with_tokens(vec![
+        let div_line_base = crate::tokenize("\n\u{5b}\u{5b}div]]\n");
+        let custom = div_line_base.with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
             tok(Token::Identifier, "div", 3..6),
@@ -8176,7 +8147,7 @@ mod targeted_blockquote_batch5_tests {
         Element::List {
             ltype,
             attributes: AttributeMap::new(),
-            items,
+            items: Box::new(items),
             wikidot_explicit_block: explicit,
             wikidot_marker_head_spawn: false,
             wikidot_unclosed: false,
@@ -8189,7 +8160,7 @@ mod targeted_blockquote_batch5_tests {
             ltype,
             vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements,
+                elements: Box::new(elements),
             }],
         )
     }
@@ -8214,7 +8185,9 @@ mod targeted_blockquote_batch5_tests {
     }
 
     fn scored_close() -> Element<'static> {
-        Element::Partial(PartialElement::InlineAnchorClose(cow!("\u{5b}\u{5b}/a]]")))
+        Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!(
+            "\u{5b}\u{5b}/a]]"
+        ))))
     }
 
     #[test]
@@ -8299,7 +8272,7 @@ mod targeted_blockquote_batch5_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser| {
                 while parser.current().token != Token::Identifier
-                    || parser.current().slice != "tail"
+                    || parser.current_slice() != "tail"
                 {
                     parser.step().expect("tail");
                 }
@@ -8433,17 +8406,17 @@ mod targeted_blockquote_batch5_tests {
         let mut elements = vec![Element::List {
             ltype: ListType::Bullet,
             attributes: AttributeMap::new(),
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![
-                    Element::Container(Container::new(
+                elements: Box::new(vec![
+                    Element::Container(Box::new(Container::new(
                         ContainerType::Blockquote,
                         vec![text!("q")],
                         AttributeMap::new(),
-                    )),
+                    ))),
                     text!("\u{5b}\u{5b}/ul]]"),
-                ],
-            }],
+                ]),
+            }]),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
@@ -8457,7 +8430,10 @@ mod targeted_blockquote_batch5_tests {
                 ListType::Bullet,
                 vec![ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![simple_list(ListType::Bullet, vec![text!("nested")])],
+                    elements: Box::new(vec![simple_list(
+                        ListType::Bullet,
+                        vec![text!("nested")],
+                    )]),
                 }],
             )],
             ..quote_row(Vec::new())
@@ -8610,31 +8586,11 @@ mod targeted_blockquote_batch5_tests {
         let src = "\n> x";
         let base = crate::tokenize(src);
         let custom = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: &src[0..1],
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::Quote,
-                slice: &src[1..2],
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: &src[2..3],
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: &src[3..4],
-                span: 3..4,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 4..4,
-            },
+            ExtractedToken::new(Token::LineBreak, &src[0..1], 0..1),
+            ExtractedToken::new(Token::Quote, &src[1..2], 1..2),
+            ExtractedToken::new(Token::Whitespace, &src[2..3], 2..3),
+            ExtractedToken::new(Token::Identifier, &src[3..4], 3..4),
+            ExtractedToken::new(Token::InputEnd, "", 4..4),
         ]);
         let mut parser = Parser::new(&custom, &page_info, &settings);
         skip_break_before_quote(&mut parser);
@@ -8650,16 +8606,8 @@ mod targeted_blockquote_batch5_tests {
         let src = "\n\n";
         let base = crate::tokenize(src);
         let para = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::ParagraphBreak,
-                slice: src,
-                span: 0..2,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 2..2,
-            },
+            ExtractedToken::new(Token::ParagraphBreak, src, 0..2),
+            ExtractedToken::new(Token::InputEnd, "", 2..2),
         ]);
         let mut parser = Parser::new(&para, &page_info, &settings);
         let mut active = true;
@@ -8671,16 +8619,8 @@ mod targeted_blockquote_batch5_tests {
         let lb_src = "\n";
         let lb_base = crate::tokenize(lb_src);
         let lb = lb_base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: lb_src,
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 1..1,
-            },
+            ExtractedToken::new(Token::LineBreak, lb_src, 0..1),
+            ExtractedToken::new(Token::InputEnd, "", 1..1),
         ]);
         let mut parser = Parser::new(&lb, &page_info, &settings);
         let mut active = true;
@@ -8722,11 +8662,11 @@ mod targeted_blockquote_batch5_tests {
 
     #[test]
     fn blockquote_batch26_unwrap_blockquote_containers_direct() {
-        let bq = Element::Container(Container::new(
+        let bq = Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ));
+        )));
         let out = unwrap_blockquote_containers(vec![bq, Element::HorizontalRule]);
         assert_eq!(out.len(), 2);
         assert!(matches!(out[0], Element::LineBreak));

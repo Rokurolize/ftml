@@ -461,7 +461,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn end_block_link_head_outcome(
         &self,
-        remaining: &[ExtractedToken<'t>],
+        remaining: &[ExtractedToken],
         region_end: usize,
         context: Option<RuleAttemptKey>,
     ) -> Option<bool> {
@@ -490,7 +490,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn cache_end_block_link_head_outcome(
         &self,
-        remaining: &[ExtractedToken<'t>],
+        remaining: &[ExtractedToken],
         region_end: usize,
         saw_left_block: bool,
         context: Option<RuleAttemptKey>,

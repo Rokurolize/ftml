@@ -29,7 +29,7 @@ pub const RULE_BIBCITE: Rule = Rule {
 
 fn bibliography_cite(label: Cow<'_, str>) -> Element<'_> {
     Element::BibliographyCite {
-        label,
+        label: Box::new(label),
         brackets: false,
         inline: true,
     }
@@ -47,7 +47,7 @@ fn try_consume_fn<'r, 't>(
 
     let current = parser.current();
     if current.token != Token::Identifier
-        || !current.slice.eq_ignore_ascii_case("bibcite")
+        || !parser.token_slice(current).eq_ignore_ascii_case("bibcite")
     {
         warn!("'((' not followed by 'bibcite', failing rule");
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -56,10 +56,10 @@ fn try_consume_fn<'r, 't>(
 
     if parser.settings().layout.legacy() {
         let separator_ok = match parser.current().token {
-            Token::Whitespace => parser.current().slice == " ",
+            Token::Whitespace => parser.current_slice() == " ",
             Token::LineBreak => true,
             Token::DiscardedControl => {
-                matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+                matches!(parser.current_slice(), "\u{000b}" | "\u{000c}")
             }
             _ => false,
         };
@@ -188,7 +188,7 @@ mod tests {
                     brackets,
                     inline,
                 },
-            ] if label == "alpha" && !brackets && *inline
+            ] if label.as_ref() == "alpha" && !brackets && *inline
         ));
     }
 

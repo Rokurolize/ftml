@@ -90,19 +90,20 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 ctx.disable_invisible();
             }
         }
-        Element::Module(Module::Runtime { name, .. })
+        Element::Module(module) => {
             if ctx.settings().layout.legacy()
-                && !Module::is_wikidot_standard_runtime_name(name) =>
-        {
-            ctx.add_newline();
-            ctx.push_str("[[module ");
-            ctx.push_str(name);
-            ctx.push_str(
-                "]] No such module, please check available modules and fix this page.",
-            );
-            ctx.add_newline();
+                && let Module::Runtime { name, .. } = module.as_ref()
+                && !Module::is_wikidot_standard_runtime_name(name)
+            {
+                ctx.add_newline();
+                ctx.push_str("[[module ");
+                ctx.push_str(name);
+                ctx.push_str(
+                    "]] No such module, please check available modules and fix this page.",
+                );
+                ctx.add_newline();
+            }
         }
-        Element::Module(_) => {}
         Element::Text(text)
         | Element::LiteralText(text)
         | Element::Raw(text)
@@ -144,19 +145,22 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
         Element::EmailDescribed {
             email,
             label,
-            claimed_placeholder,
-            newline_placeholders,
+            details,
         } => {
             if ctx.title_mode() && ctx.settings().layout.legacy() {
-                match claimed_placeholder {
+                match details.claimed_placeholder {
                     Some(index) => {
-                        ctx.push_str(&wikidot_obfuscated_email_claimed(email, *index));
+                        ctx.push_str(&wikidot_obfuscated_email_claimed(
+                            email,
+                            usize::try_from(index)
+                                .expect("claimed placeholder index fits in usize"),
+                        ));
                     }
                     None if email.contains('@') => {
                         ctx.push_str(&wikidot_obfuscated_email_described(
                             email,
                             label,
-                            newline_placeholders,
+                            &details.newline_placeholders,
                         ));
                     }
                     None => ctx.push_str(label),
@@ -238,7 +242,7 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 ctx.add_newline();
             }
 
-            for item in items {
+            for item in items.iter() {
                 match item {
                     ListItem::SubList { element } => render_element(ctx, element),
                     ListItem::Elements { elements, .. } => {
@@ -322,10 +326,16 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                         "en",
                     )
                 } else {
-                    value.format_or_default_wikidot(format.as_deref(), ctx.language())
+                    value.format_or_default_wikidot(
+                        format.as_deref().map(std::borrow::Cow::as_ref),
+                        ctx.language(),
+                    )
                 }
             } else {
-                value.format_or_default(format.as_deref(), ctx.language())
+                value.format_or_default(
+                    format.as_deref().map(std::borrow::Cow::as_ref),
+                    ctx.language(),
+                )
             };
             ctx.push_str(&formatted);
         }
@@ -479,12 +489,12 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
     let tree = SyntaxTree {
         elements: vec![
             Element::Text(cow!("start ")),
-            Element::Container(Container::new(
+            Element::Container(Box::new(Container::new(
                 ContainerType::Hidden,
                 vec![Element::Text(cow!("hidden"))],
                 AttributeMap::new(),
-            )),
-            Element::Module(Module::Rate),
+            ))),
+            Element::Module(Box::new(Module::Rate)),
             Element::Include(Box::new(IncludeElement {
                 paragraph_safe: true,
                 variables,
@@ -497,19 +507,19 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
-                items: vec![
+                items: Box::new(vec![
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![],
+                        elements: Box::new(vec![]),
                     },
                     ListItem::Elements {
                         attributes: AttributeMap::new(),
-                        elements: vec![Element::Text(cow!("list item"))],
+                        elements: Box::new(vec![Element::Text(cow!("list item"))]),
                     },
-                ],
+                ]),
             },
             Element::RadioButton {
-                name: cow!("choice"),
+                name: Box::new(cow!("choice")),
                 checked: true,
                 attributes: AttributeMap::new(),
             },
@@ -520,25 +530,25 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
             Element::TableOfContents {
                 align: Some(Alignment::Left),
                 attributes: AttributeMap::new(),
-                wikidot_label_spans: Vec::new(),
+                wikidot_label_spans: Box::new(Vec::new()),
             },
             Element::Footnote(1.into()),
             Element::FootnoteBlock {
-                title: Some(cow!("Notes")),
+                title: Some(Box::new(cow!("Notes"))),
                 hide: false,
-                wikidot_wrappers: Vec::new(),
+                wikidot_wrappers: Box::new(Vec::new()),
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
             },
             Element::BibliographyCite {
-                label: cow!("ref"),
+                label: Box::new(cow!("ref")),
                 brackets: true,
                 inline: false,
             },
             Element::BibliographyBlock {
                 index: 0,
-                title: Some(cow!("References")),
+                title: Some(Box::new(cow!("References"))),
                 hide: false,
             },
         ],
@@ -589,7 +599,7 @@ fn text_render_tolerates_partial_elements() {
         elements: vec![
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![Element::Text(cow!("partial"))],
+                elements: Box::new(vec![Element::Text(cow!("partial"))]),
             })),
             Element::Text(cow!("after")),
         ],
@@ -621,25 +631,23 @@ mod targeted_text_tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let elements = vec![
             Element::EmailDescribed {
-                email: cow!("a@example.com"),
-                label: cow!("a"),
-                claimed_placeholder: Some(1),
-                newline_placeholders: Vec::new(),
+                email: Box::new(cow!("a@example.com")),
+                label: Box::new(cow!("a")),
+                details: crate::tree::EmailDescriptionDetails::new(Some(1), Vec::new()),
             },
             Element::EmailDescribed {
-                email: cow!("plain"),
-                label: cow!("plain-label"),
-                claimed_placeholder: None,
-                newline_placeholders: Vec::new(),
+                email: Box::new(cow!("plain")),
+                label: Box::new(cow!("plain-label")),
+                details: crate::tree::EmailDescriptionDetails::empty(),
             },
             Element::BibliographyCite {
-                label: cow!("alpha"),
+                label: Box::new(cow!("alpha")),
                 brackets: true,
                 inline: false,
             },
             Element::Partial(PartialElement::WikidotEquationNumber(
                 NonZeroUsize::new(3).unwrap(),
-                Vec::new(),
+                Box::new(Vec::new()),
             )),
         ];
         let mut bibliography = Bibliography::new();

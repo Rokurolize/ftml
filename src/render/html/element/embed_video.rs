@@ -47,7 +47,7 @@ mod targeted_render_tests {
             }))
             .unwrap();
         let tree = SyntaxTree {
-            elements: vec![Element::EmbedVideo(embed_video)],
+            elements: vec![Element::EmbedVideo(Box::new(embed_video))],
             ..SyntaxTree::default()
         };
         let output = HtmlRender.render(&tree, &page_info, &settings);

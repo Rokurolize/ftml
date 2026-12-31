@@ -34,7 +34,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create a named anchor");
-    let source_start = parser.current().span.start;
+    let source_start = parser.current().span_start();
     assert_step(parser, Token::LeftBlockAnchor)?;
 
     let whitespace = parser.get_token(Token::Whitespace, ParseErrorKind::RuleFailed)?;
@@ -55,10 +55,7 @@ fn try_consume_anchor_body<'r, 't>(
     parser: &mut Parser<'r, 't>,
     source_start: usize,
     surplus: &str,
-) -> ParseResult<'r, 't, Elements<'t>>
-where
-    'r: 't,
-{
+) -> ParseResult<'r, 't, Elements<'t>> {
     let close: &[ParseCondition] = if parser.settings().layout.legacy() {
         &[
             ParseCondition::current(Token::RightBracket),
@@ -108,7 +105,7 @@ where
 
     if name.is_empty() {
         let source = parser.full_text().inner();
-        return ok!(text!(&source[source_start..closer.span.end]));
+        return ok!(text!(&source[source_start..closer.span_end()]));
     }
 
     if parser.settings().layout.legacy() && (single_bracket_closer || !valid_wikidot_name)
@@ -117,7 +114,7 @@ where
         // pass 32, so earlier/later inline rules (`[[span]]`, `[[a]]`, `[[size]]`,
         // `@@raw@@`, etc.) inside the body still parse in pass order instead of
         // being swallowed into a `[<a href="javascript:;">...</a>]` fallback.
-        let raw_body = &parser.full_text().inner()[source_start + 3..closer.span.start];
+        let raw_body = &parser.full_text().inner()[source_start + 3..closer.span_start()];
         if wikidot_invalid_anchor_yields_to_inner_markup(raw_body) {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
@@ -132,8 +129,10 @@ where
         let label = discard_wikidot_controls(Cow::Borrowed(label));
         elements.push(Element::Link {
             ltype: LinkType::Anchor,
-            link: LinkLocation::Url(Cow::Borrowed("javascript:;")),
-            label: LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(&label))),
+            link: Box::new(LinkLocation::Url(Cow::Borrowed("javascript:;"))),
+            label: Box::new(LinkLabel::Text(Cow::Owned(collapse_horizontal_spaces(
+                &label,
+            )))),
             target: None,
         });
         if has_trailing {

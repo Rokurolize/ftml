@@ -371,11 +371,11 @@ pub(super) fn collapse_wikidot_tableadv_blank_lines<'t>(
         let mut remaining: Vec<Vec<Element<'t>>> = iter.collect();
         let last = remaining.pop().unwrap_or_default();
         for middle in remaining {
-            out.push(Element::Container(Container::new(
+            out.push(Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
                 middle,
                 AttributeMap::new(),
-            )));
+            ))));
             out.push(Element::Text(Cow::Borrowed("\n")));
         }
         out.extend(last);
@@ -847,11 +847,11 @@ pub(super) fn push_ejection_post_text(
         post_tail[..pos].trim_matches(WIKIDOT_ROW_TRIM_CHARS)
     });
     if !before.is_empty() {
-        ejected.push(Element::Container(Container::new(
+        ejected.push(Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::Text(Cow::Owned(before.to_owned()))],
             AttributeMap::new(),
-        )));
+        ))));
     }
     let bare = split.map_or("", |(pos, closer_len)| {
         strip_trailing_row_closers(&post_tail[pos + closer_len..])
@@ -985,7 +985,7 @@ pub(super) fn extract_leading_elements_before_cell_row_closer<'t>(
                 if !flat.is_empty() && !matches!(flat.last(), Some(Element::LineBreak)) {
                     flat.push(Element::LineBreak);
                 }
-                let children: Vec<Element<'t>> = container.into();
+                let children: Vec<Element<'t>> = (*container).into();
                 flat.extend(children);
             }
             other => flat.push(other),
@@ -1195,7 +1195,7 @@ pub(super) fn push_wikidot_trailing_gap_lines<'t>(
             skipped_inline_close = true;
             if let Some(ejected) = post_table_ejected.as_deref_mut() {
                 ejected.push(Element::Partial(PartialElement::InlineSpanClose(
-                    Cow::Owned(line_trimmed.to_owned()),
+                    Box::new(Cow::Owned(line_trimmed.to_owned())),
                 )));
             }
             continue;
@@ -1204,7 +1204,7 @@ pub(super) fn push_wikidot_trailing_gap_lines<'t>(
             skipped_inline_close = true;
             if let Some(ejected) = post_table_ejected.as_deref_mut() {
                 ejected.push(Element::Partial(PartialElement::InlineAnchorClose(
-                    Cow::Owned(line_trimmed.to_owned()),
+                    Box::new(Cow::Owned(line_trimmed.to_owned())),
                 )));
             }
             continue;
@@ -1400,25 +1400,22 @@ pub(super) fn wikidot_skip_blank_line_prefix(s: &str) -> Option<usize> {
 }
 
 fn advance_probe_to_byte(probe: &mut Parser<'_, '_>, target: usize) -> Option<()> {
-    while probe.current().span.start < target {
+    while probe.current().span_start() < target {
         if probe.current().token == Token::InputEnd {
             return None;
         }
         probe.step().ok()?;
     }
-    (probe.current().span.start == target).then_some(())
+    (probe.current().span_start() == target).then_some(())
 }
 
 pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
     parser: &mut Parser<'r, 't>,
     is_ol: bool,
     is_scored: bool,
-) -> Option<(Element<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Element<'t>, Vec<ParseError>)> {
     let full = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let rest = full.get(start..)?;
     let tail_rel = wikidot_skip_blank_line_prefix(rest)?;
     let tail_start = start + tail_rel;
@@ -1444,7 +1441,7 @@ where
     let mut saw_tail = false;
     {
         let mut wrap = ParserWrap::new(&mut probe, AcceptsPartial::None);
-        while wrap.current().span.start < li_close_start {
+        while wrap.current().span_start() < li_close_start {
             if matches!(
                 wrap.current().token,
                 Token::ParagraphBreak | Token::InputEnd
@@ -1456,12 +1453,12 @@ where
                 wrap.step().ok()?;
                 continue;
             }
-            let before = wrap.current().span.start;
+            let before = wrap.current().span_start();
             let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
                 return None;
             };
             let (items, mut item_errors, paragraph_safe) = parsed.into();
-            if !paragraph_safe || wrap.current().span.start == before {
+            if !paragraph_safe || wrap.current().span_start() == before {
                 return None;
             }
             errors.append(&mut item_errors);
@@ -1469,7 +1466,7 @@ where
             saw_tail = true;
         }
     }
-    if !saw_tail || probe.current().span.start != li_close_start {
+    if !saw_tail || probe.current().span_start() != li_close_start {
         return None;
     }
     advance_probe_to_byte(&mut probe, para_start)?;
@@ -1494,12 +1491,12 @@ where
                 }
                 continue;
             }
-            let before = wrap.current().span.start;
+            let before = wrap.current().span_start();
             let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
                 return None;
             };
             let (items, mut item_errors, paragraph_safe) = parsed.into();
-            if !paragraph_safe || wrap.current().span.start == before {
+            if !paragraph_safe || wrap.current().span_start() == before {
                 return None;
             }
             errors.append(&mut item_errors);
@@ -1513,21 +1510,18 @@ where
 
     parser.update(&probe);
     Some((
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        )),
+        ))),
         errors,
     ))
 }
 
 pub(super) fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Option<(Element<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Element<'t>, Vec<ParseError>)> {
     if parser.shared.store.cursor.borrow().in_spaced_tail.get() {
         return None;
     }
@@ -1559,7 +1553,7 @@ where
             }
             continue;
         }
-        let before = tail_wrap.current().span.start;
+        let before = tail_wrap.current().span_start();
         let Ok(parsed) = crate::parsing::consume::consume(&mut tail_wrap) else {
             return None;
         };
@@ -1567,7 +1561,7 @@ where
         if !paragraph_safe {
             return None;
         }
-        if tail_wrap.current().span.start == before {
+        if tail_wrap.current().span_start() == before {
             return None;
         }
         errors.append(&mut item_errors);
@@ -1580,11 +1574,11 @@ where
     drop(tail_wrap);
     parser.update(&tail_probe);
     Some((
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        )),
+        ))),
         errors,
     ))
 }
@@ -1615,11 +1609,11 @@ mod coverage_tests {
     }
 
     fn paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(Container::new(
+        Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             elements,
             AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -1969,36 +1963,12 @@ mod coverage_tests {
     fn spaced_paragraph_returns_none_on_zero_width_consume_b50() {
         let base = crate::tokenize("  x");
         let tokens = base.with_tokens(vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: " ",
-                span: 0..1,
-            },
-            ExtractedToken {
-                token: Token::LineBreak,
-                slice: " ",
-                span: 1..2,
-            },
-            ExtractedToken {
-                token: Token::Whitespace,
-                slice: "",
-                span: 2..2,
-            },
-            ExtractedToken {
-                token: Token::Identifier,
-                slice: "x",
-                span: 2..3,
-            },
-            ExtractedToken {
-                token: Token::InputEnd,
-                slice: "",
-                span: 3..3,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::Whitespace, " ", 0..1),
+            ExtractedToken::new(Token::LineBreak, " ", 1..2),
+            ExtractedToken::new(Token::Whitespace, "", 2..2),
+            ExtractedToken::new(Token::Identifier, "x", 2..3),
+            ExtractedToken::new(Token::InputEnd, "", 3..3),
         ]);
         let info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

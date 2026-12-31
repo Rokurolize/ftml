@@ -165,19 +165,19 @@ mod tests {
     const DT15: &str = "[[ul]][[li]]0[[/li]][[li]]text\n|| h ||[[/li]][[/ul]]\n* y\n\n[reader@example.org [[$tli$]]]";
 
     fn simple_table() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     fn advanced_table() -> Element<'static> {
-        Element::Table(Table {
+        Element::Table(Box::new(Table {
             table_type: TableType::Advanced,
             attributes: AttributeMap::new(),
             rows: Vec::new(),
-        })
+        }))
     }
 
     #[test]

@@ -145,8 +145,13 @@ fn module_head_value_containing_brackets_parses() {
         let (tree, errors) = parse_tree(source, layout);
 
         assert!(errors.is_empty(), "{layout:?}: {errors:?}");
-        let [Element::Module(Module::ListPages { arguments, .. })] = &tree.elements[..]
-        else {
+        let [Element::Module(module)] = &tree.elements[..] else {
+            panic!(
+                "{layout:?}: expected a ListPages module, got {:?}",
+                tree.elements
+            );
+        };
+        let Module::ListPages { arguments, .. } = module.as_ref() else {
             panic!(
                 "{layout:?}: expected a ListPages module, got {:?}",
                 tree.elements

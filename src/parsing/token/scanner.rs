@@ -8,7 +8,7 @@ struct RawScanTables<'a> {
     ordinary_double_close_exists: &'a [bool],
 }
 
-pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
+pub fn extract_all(text: &str) -> Vec<ExtractedToken> {
     crate::work::observe_input(text.len());
     extract_all_with_trailing_comment_closer(text, false)
 }
@@ -16,14 +16,14 @@ pub fn extract_all(text: &str) -> Vec<ExtractedToken<'_>> {
 pub(super) fn extract_all_with_trailing_comment_closer(
     text: &str,
     trailing_comment_closer: bool,
-) -> Vec<ExtractedToken<'_>> {
+) -> Vec<ExtractedToken> {
     extract_all_with_comment_scan_visits(text, trailing_comment_closer).0
 }
 
 fn extract_all_with_comment_scan_visits(
     text: &str,
     trailing_comment_closer: bool,
-) -> (Vec<ExtractedToken<'_>>, usize) {
+) -> (Vec<ExtractedToken>, usize) {
     let mut tokens = Vec::with_capacity(text.len() / 2 + 2);
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
@@ -203,23 +203,19 @@ impl<'a> CommentCloserCursor<'a> {
     }
 }
 
-fn push<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
-    text: &'t str,
+fn push(
+    tokens: &mut Vec<ExtractedToken>,
+    text: &str,
     token: Token,
     start: usize,
     end: usize,
 ) {
-    tokens.push(ExtractedToken {
-        token,
-        slice: &text[start..end],
-        span: start..end,
-    });
+    tokens.push(ExtractedToken::new(token, &text[start..end], start..end));
 }
 
-fn push_dash_run<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
-    text: &'t str,
+fn push_dash_run(
+    tokens: &mut Vec<ExtractedToken>,
+    text: &str,
     start: usize,
     end: usize,
     split_quad: bool,
@@ -382,39 +378,39 @@ fn is_dash_padding(byte: Option<u8>) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn rewrite_pest_dash_runs<'t>(
-    text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+pub(super) fn rewrite_pest_dash_runs(
+    text: &str,
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let quad_dash_markers = quad_dash_body_markers(bytes);
     let mut rewritten = Vec::with_capacity(tokens.len() + 4);
     let mut quad_dash_body_marker = None;
     for token in tokens {
         let mut token = token;
-        if quad_dash_body_marker == Some(token.span.start)
+        if quad_dash_body_marker == Some(token.span_start())
             && token.token == Token::DoubleDash
         {
             token.token = Token::TripleDash;
             quad_dash_body_marker = None;
         }
         if token.token == Token::TripleDash
-            && token.slice.len() == 4
-            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
+            && token.len() == 4
+            && split_dash_run_allowed(bytes, token.span_start(), token.span_end())
         {
-            if line_contains_footage_marker(bytes, token.span.start) {
+            if line_contains_footage_marker(bytes, token.span_start()) {
                 push_dash_run(
                     &mut rewritten,
                     text,
-                    token.span.start,
-                    token.span.end,
+                    token.span_start(),
+                    token.span_end(),
                     true,
                 );
                 continue;
             }
             quad_dash_body_marker =
-                quad_dash_marker_allowed(bytes, token.span.start, token.span.end)
-                    .then(|| quad_dash_markers.get(token.span.end).copied())
+                quad_dash_marker_allowed(bytes, token.span_start(), token.span_end())
+                    .then(|| quad_dash_markers.get(token.span_end()).copied())
                     .flatten();
             if quad_dash_body_marker == Some(usize::MAX) {
                 quad_dash_body_marker = None;
@@ -426,16 +422,16 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
                 rewritten.push(token);
             }
         } else if token.token == Token::TripleDash
-            && token.slice.len() >= 4
-            && token.slice.len() % 5 >= 2
-            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
+            && token.len() >= 4
+            && token.len() % 5 >= 2
+            && split_dash_run_allowed(bytes, token.span_start(), token.span_end())
         {
             push_dash_run(
                 &mut rewritten,
                 text,
-                token.span.start,
-                token.span.end,
-                line_contains_footage_marker(bytes, token.span.start),
+                token.span_start(),
+                token.span_end(),
+                line_contains_footage_marker(bytes, token.span_start()),
             );
         } else {
             rewritten.push(token);
@@ -550,44 +546,44 @@ fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn rewrite_pest_math_closers<'t>(
-    text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+pub(super) fn rewrite_pest_math_closers(
+    text: &str,
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let mut rewritten = Vec::with_capacity(tokens.len() + 1);
     let mut tokens = tokens.into_iter().peekable();
     while let Some(token) = tokens.next() {
-        let start = token.span.start;
+        let start = token.span_start();
         let divergent = token.token == Token::RightMath
             && has(bytes, start, b"$]]]")
             && !math_dollar_closes(bytes, start)
             && tokens.peek().is_some_and(|next| {
-                next.token == Token::RightBracket && next.span.start == token.span.end
+                next.token == Token::RightBracket && next.span_start() == token.span_end()
             });
         if !divergent {
             rewritten.push(token);
             continue;
         }
         let bracket = tokens.next().expect("peeked right bracket");
-        rewritten.push(ExtractedToken {
-            token: Token::Other,
-            slice: &text[start..start + 1],
-            span: start..start + 1,
-        });
-        rewritten.push(ExtractedToken {
-            token: Token::RightLink,
-            slice: &text[start + 1..bracket.span.end],
-            span: start + 1..bracket.span.end,
-        });
+        rewritten.push(ExtractedToken::new(
+            Token::Other,
+            &text[start..start + 1],
+            start..start + 1,
+        ));
+        rewritten.push(ExtractedToken::new(
+            Token::RightLink,
+            &text[start + 1..bracket.span_end()],
+            start + 1..bracket.span_end(),
+        ));
     }
     rewrite_pest_raw_overlap_tokens(text, rewritten)
 }
 
 #[cfg(test)]
-fn push_rewritten_at_run<'t>(
-    tokens: &mut Vec<ExtractedToken<'t>>,
-    text: &'t str,
+fn push_rewritten_at_run(
+    tokens: &mut Vec<ExtractedToken>,
+    text: &str,
     start: usize,
     end: usize,
     close_owned: &[bool],
@@ -619,10 +615,10 @@ fn push_rewritten_at_run<'t>(
 }
 
 #[cfg(test)]
-fn rewrite_pest_raw_overlap_tokens<'t>(
-    text: &'t str,
-    tokens: Vec<ExtractedToken<'t>>,
-) -> Vec<ExtractedToken<'t>> {
+fn rewrite_pest_raw_overlap_tokens(
+    text: &str,
+    tokens: Vec<ExtractedToken>,
+) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
     let angle_raw_end_positions = angle_raw_end_positions(bytes);
     let ordinary_close_exists = ordinary_double_close_exists(bytes);
@@ -631,12 +627,12 @@ fn rewrite_pest_raw_overlap_tokens<'t>(
     let mut rewritten = Vec::with_capacity(tokens.len() + 4);
     let mut position = 0;
     for token in tokens {
-        if token.span.start < position {
+        if token.span_start() < position {
             continue;
         }
-        let start = token.span.start;
+        let start = token.span_start();
         if token.token == Token::Other
-            && token.slice == "@"
+            && token.slice_in(text) == "@"
             && has(bytes, start + 1, b"@<")
             && angle_raw_end_positions.get(start + 1).copied().unwrap_or(0) != 0
             && !ordinary_close_exists
@@ -710,7 +706,7 @@ fn rewrite_pest_raw_overlap_tokens<'t>(
             position = at_end;
             continue;
         }
-        position = token.span.end;
+        position = token.span_end();
         rewritten.push(token);
     }
     rewritten
@@ -1786,7 +1782,7 @@ mod tests {
         assert_eq!(tokens.len(), 3);
         assert_eq!(tokens[0].token, Token::InputStart);
         assert_eq!(tokens[1].token, Token::LineBreak);
-        assert_eq!(tokens[1].slice, "\\\n");
+        assert_eq!(tokens[1].slice_in("\\\n"), "\\\n");
         assert_eq!(tokens[2].token, Token::InputEnd);
     }
 
@@ -1847,7 +1843,7 @@ mod tests {
                 tokens
                     .iter()
                     .filter(|token| token.token == Token::Email)
-                    .all(|token| !token.slice.contains('|')),
+                    .all(|token| !token.slice_in(input).contains('|')),
                 "{input}: {tokens:#?}",
             );
         }
@@ -1865,7 +1861,7 @@ mod tests {
             extract_all(input)
                 .into_iter()
                 .find(|token| token.token == Token::Url)
-                .map(|token| token.slice.to_owned())
+                .map(|token| token.slice_in(input).to_owned())
         };
 
         assert_eq!(
@@ -1916,19 +1912,34 @@ mod tests {
     fn email_does_not_swallow_delimiter_separated_url_scheme() {
         let dash = Token::extract_all("user@example.com---https://example.com/u");
         assert_eq!(dash[1].token, Token::Email);
-        assert_eq!(dash[1].slice, "user@example.com---");
+        assert_eq!(
+            dash[1].slice_in("user@example.com---https://example.com/u"),
+            "user@example.com---"
+        );
         assert_eq!(dash[2].token, Token::Url);
-        assert_eq!(dash[2].slice, "https://example.com/u");
+        assert_eq!(
+            dash[2].slice_in("user@example.com---https://example.com/u"),
+            "https://example.com/u"
+        );
 
         let dot = Token::extract_all("user@example.com.https://example.com/u");
         assert_eq!(dot[1].token, Token::Email);
-        assert_eq!(dot[1].slice, "user@example.com");
-        assert_eq!(dot[2].slice, ".");
+        assert_eq!(
+            dot[1].slice_in("user@example.com.https://example.com/u"),
+            "user@example.com"
+        );
+        assert_eq!(
+            dot[2].slice_in("user@example.com.https://example.com/u"),
+            "."
+        );
         assert_eq!(dot[3].token, Token::Url);
 
         let glued = Token::extract_all("user@example.comhttps://example.com/u");
         assert_eq!(glued[1].token, Token::Email);
-        assert_eq!(glued[1].slice, "user@example.comhttps");
+        assert_eq!(
+            glued[1].slice_in("user@example.comhttps://example.com/u"),
+            "user@example.comhttps"
+        );
     }
 
     #[test]
@@ -1952,45 +1963,33 @@ mod tests {
         let text = "@@x@@<>@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Other,
-                slice: "@",
-                span: 3..4,
-            }],
+            vec![ExtractedToken::new(Token::Other, "@", 3..4)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::Raw, "@@"), (Token::Other, "<")]);
 
         let text = "@@<x>@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Raw,
-                slice: "@@",
-                span: 0..2,
-            }],
+            vec![ExtractedToken::new(Token::Raw, "@@", 0..2)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::Other, "@"), (Token::LeftRaw, "@<")]);
 
         let text = "@<x>@@@";
         let rewritten = rewrite_pest_raw_overlap_tokens(
             text,
-            vec![ExtractedToken {
-                token: Token::Quote,
-                slice: ">",
-                span: 3..4,
-            }],
+            vec![ExtractedToken::new(Token::Quote, ">", 3..4)],
         );
         let kinds: Vec<_> = rewritten
             .iter()
-            .map(|token| (token.token, token.slice))
+            .map(|token| (token.token, token.slice_in(text)))
             .collect();
         assert_eq!(kinds, vec![(Token::RightRaw, ">@"), (Token::Raw, "@@")]);
     }
@@ -2034,16 +2033,8 @@ mod tests {
         let rewritten = rewrite_pest_dash_runs(
             source,
             vec![
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[..4],
-                    span: 0..4,
-                },
-                ExtractedToken {
-                    token: Token::DoubleDash,
-                    slice: &source[6..8],
-                    span: 6..8,
-                },
+                ExtractedToken::new(Token::TripleDash, &source[..4], 0..4),
+                ExtractedToken::new(Token::DoubleDash, &source[6..8], 6..8),
             ],
         );
         assert_eq!(rewritten[1].token, Token::DoubleDash);
@@ -2052,16 +2043,8 @@ mod tests {
         let rewritten = rewrite_pest_dash_runs(
             source,
             vec![
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[..9],
-                    span: 0..9,
-                },
-                ExtractedToken {
-                    token: Token::TripleDash,
-                    slice: &source[10..],
-                    span: 10..14,
-                },
+                ExtractedToken::new(Token::TripleDash, &source[..9], 0..9),
+                ExtractedToken::new(Token::TripleDash, &source[10..], 10..14),
             ],
         );
         assert!(
@@ -2075,7 +2058,7 @@ mod tests {
         tokens
             .iter()
             .filter(|token| matches!(token.token, Token::DoubleDash | Token::TripleDash))
-            .map(|token| (token.token, token.span.start, token.span.end))
+            .map(|token| (token.token, token.span_start(), token.span_end()))
             .collect()
     }
 

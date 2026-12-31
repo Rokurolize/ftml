@@ -10,9 +10,9 @@ enum WikidotContent {
 
 pub(super) fn starts_footnote(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::LeftBlock
-        && parser
-            .look_ahead(0)
-            .is_some_and(|token| token.slice.eq_ignore_ascii_case("footnote"))
+        && parser.look_ahead(0).is_some_and(|token| {
+            parser.token_slice(token).eq_ignore_ascii_case("footnote")
+        })
 }
 
 pub(super) fn closed_inline_wrapper(ctype: ContainerType) -> bool {
@@ -284,17 +284,17 @@ mod targeted_footnote_first_tests {
             Element::Partial(PartialElement::InlineFormatOpen(
                 crate::tree::InlineFormatKind::Bold,
             )),
-            Element::Container(crate::tree::Container::new(
+            Element::Container(Box::new(crate::tree::Container::new(
                 crate::tree::ContainerType::Paragraph,
                 vec![Element::Footnote(1.into())],
                 crate::tree::AttributeMap::new(),
-            )),
+            ))),
         ];
         assert!(remove_first_footnote(&mut elements));
         let mut elements = vec![Element::Anchor {
             target: None,
             attributes: crate::tree::AttributeMap::new(),
-            elements: vec![Element::Footnote(1.into())],
+            elements: Box::new(vec![Element::Footnote(1.into())]),
         }];
         assert!(remove_first_footnote(&mut elements));
         let mut elements = vec![Element::Color(Box::new(ColorElement {
@@ -312,11 +312,11 @@ mod targeted_footnote_first_tests {
         assert!(remove_first_footnote(&mut elements));
         let mut elements = vec![Element::Text(cow!(" "))];
         assert!(!remove_first_footnote(&mut elements));
-        let mut element = Element::Container(crate::tree::Container::new(
+        let mut element = Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Paragraph,
             vec![Element::Text(cow!("x"))],
             crate::tree::AttributeMap::new(),
-        ));
+        )));
         assert!(!remove_first_footnote_from_element(&mut element));
         let mut line_break = Element::LineBreak;
         assert!(!remove_first_footnote_from_element(&mut line_break));

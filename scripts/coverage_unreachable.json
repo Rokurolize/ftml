@@ -77,15 +77,15 @@
   ],
   "src/parsing/consume.rs": [
     [
-      884,
+      886,
       "wikidot_flat_close_kind_at_byte",
-      "389b20f65dd14905",
+      "072bc77a8c48a8fa",
       "emits_flat only allows Div, Collapsible, Note, and Align."
     ],
     [
-      3281,
+      3375,
       "try_consume_pending_iftags_end_swallow",
-      "890f6e9ba425cae0",
+      "c1046fbde9cae0be",
       "has_pending_iftags_end_swallow(position) returned true and probe stepping does not mutate pending state."
     ]
   ],
@@ -219,193 +219,193 @@
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
-      1416,
+      1410,
       "sequence_has_inline_repair_material",
       "6cc269b15d944f91",
       "The all-text precondition excludes every other element variant."
     ],
     [
-      1467,
+      1461,
       "substitute_number_unit_spaces",
       "8d418b8b4a79b150",
       "The run advances only over Text elements and all three passes use the same half-open range."
     ],
     [
-      1474,
+      1468,
       "substitute_number_unit_spaces",
       "b0974dd1c7d35a5c",
       "The run advances only over Text elements and all three passes use the same half-open range."
     ],
     [
-      1487,
+      1481,
       "substitute_number_unit_spaces",
       "049de30080f5bf1d",
       "The run advances only over Text elements and all three passes use the same half-open range."
     ],
     [
-      1549,
+      1543,
       "substitute_ellipses",
       "2a5bfa5336d0c97c",
       "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
     ],
     [
-      1556,
+      1550,
       "substitute_ellipses",
       "f83025b6c01a1742",
       "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
     ],
     [
-      1606,
+      1600,
       "ellipsis_rebuilt_run",
       "5646f723f2250623",
       "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
     ],
     [
-      1639,
+      1633,
       "push_ellipsis_gap",
       "f8caf7d81294c4c8",
       "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
     ],
     [
-      1705,
+      1699,
       "repair_fifo_triples_pass",
       "75834e327d6f3a79",
       "FormatShell::from_element only succeeds when formatter_children is Some."
     ],
     [
-      1720,
+      1714,
       "repair_fifo_triples_pass",
       "6c1661f257e3a733",
       "FormatShell::from_element only succeeds when formatter_children is Some."
     ],
     [
-      2266,
+      2260,
       "trailing_dash_residual_start",
       "b8c57f2c8d313d12",
       "Preceding while loop only accepts Element::Text elements."
     ],
     [
-      2293,
+      2287,
       "strike_split_close",
       "c50bff0dff5eb966",
       "trailing_dash_residual_start only returns an index pointing to Element::Text."
     ],
     [
-      2552,
+      2546,
       "repair_strike_empty_raw_at_residue_pass",
       "c637047ab1f823bb",
       "The removal count is derived from consecutive text pieces beginning with at signs. Consumption ends before the first other node."
     ],
     [
-      2738,
+      2732,
       "script_shell",
       "f77791bb782d5d24",
       "repair_script_split_close_pass constructs the kind from superscript and subscript containers only."
     ],
     [
-      2804,
+      2798,
       "repair_script_split_close_pass",
       "ca313edf325e0560",
       "The peek predicate matches Text with the requested prefix before next consumes it."
     ],
     [
-      3158,
+      3187,
       "repair_wikidot_scheme_star_pass",
-      "f5d5d98c2841283e",
+      "cdcb8feeda11fc25",
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
-      3161,
+      3190,
       "repair_wikidot_scheme_star_pass",
-      "36b4555f2d4f2382",
+      "f07b994ddb8c13e9",
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
-      3169,
+      3163,
       "repair_wikidot_scheme_star_pass",
       "8fd2f5e0d824bfc4",
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
-      3457,
+      3451,
       "table_cell_segment",
       "55ad00c602569897",
       "The single-child test requires a paragraph container before borrowing child zero."
     ],
     [
-      3893,
+      3887,
       "split_dash_joined",
       "f3d09f48837d2e58",
       "The split predicate matches the container before destructuring that element."
     ],
     [
-      4406,
+      4400,
       "apply_marker_roles",
       "de0479878186cae0",
       "expansion_of requires a formatter shell. into_parts sees the same element before any edits."
     ],
     [
-      4565,
+      4559,
       "expansion_of",
       "25b200c3dad20332",
       "kind_from_container never returns Some(FormatKind::Color)."
     ],
     [
-      5099,
+      5093,
       "pair_color_markers",
       "db212f50e33fdd91",
       "The literal head branch takes the checked pending color head without assigning a different head."
     ],
     [
-      5198,
+      5192,
       "boundary_shell",
       "0317cf87054d79c0",
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
     ],
     [
-      5217,
+      5211,
       "strip_cross_boundary_dash_open",
       "2373855898c3a706",
       "elements.last() matched Some(Element::Text(_)), so split_last() cannot be None."
     ],
     [
-      5250,
+      5244,
       "strip_trailing_dash_marker",
       "e0aae71f5be2dd59",
       "The only callers inspect the terminal or initial text for a double dash before stripping it."
     ],
     [
-      5265,
+      5259,
       "strip_leading_dash_marker",
       "7e06e4daba832888",
       "The only callers inspect the terminal or initial text for a double dash before stripping it."
     ],
     [
-      6268,
+      6262,
       "dash_flatten_edge",
       "23d20a4abb5e8670",
       "Container shells derive from container types. Color has a separate FormatShell variant."
     ],
     [
-      6433,
+      6427,
       "expand_dash_format_container",
       "715d1aafd243691a",
       "dash_flatten_shell only returns Some for Element::Container and Element::Color."
     ],
     [
-      6521,
+      6515,
       "emit_dash_pairs_flat",
       "f066285228ed4925",
       "Every event position lies inside scan.units and is emitted in-loop."
     ],
     [
-      6582,
+      6576,
       "next_crossed_indices",
       "61cc3966957e3ffe",
       "FormatShell::from_element only returns Some when formatter_children is Some."
     ],
     [
-      6698,
+      6692,
       "unwrap_wikidot_bare_color_ol_lead_paragraphs",
       "16fed84fe23c1e88",
       "Preceding check guaranteed Container/FormatShell/link/star invariant."
@@ -555,9 +555,9 @@
       "foster_sole_explicit_list rejects non-containers on entry. The element variant is unchanged at the second borrow."
     ],
     [
-      186,
+      188,
       "foster_sole_explicit_list",
-      "40597b50e986ae10",
+      "3bb9e0b2e04e3655",
       "children.remove(0) is the explicit Element::List located by list_index."
     ],
     [
@@ -623,9 +623,9 @@
       "tail is Some only when derived from Element::List."
     ],
     [
-      2486,
+      2569,
       "flatten_crossing_inline_containers",
-      "1d0b6aac74db743b",
+      "d24feb3ccca64035",
       "The flatten predicate accepts only the wrapper variants handled by the following match."
     ],
     [
@@ -665,15 +665,15 @@
       "sequence_has_inline_content(&children[..list_index]) requires list_index > 0, so chunk is non-empty."
     ],
     [
-      6066,
+      6197,
       "deep_scope_sibling_merge",
-      "77e3a4973aa5aafd",
+      "69c4b0786353d2df",
       "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
     ],
     [
-      6075,
+      6206,
       "deep_scope_sibling_merge",
-      "8749bd3018ee3d73",
+      "66980ebd830f30e1",
       "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
     ],
     [
@@ -839,15 +839,15 @@
       "is_closer_literal_span requires a span container. The split arm reuses the checked child."
     ],
     [
-      14198,
+      15140,
       "dissolve_element",
-      "06e729f487a53b1e",
+      "32b9cc0eb56214f1",
       "Inside Element::List arm."
     ],
     [
-      14221,
+      15163,
       "dissolve_span_children",
-      "2d9c2e21b5408198",
+      "8e171a9b79fb24bc",
       "Inside Element::List arm."
     ],
     [
@@ -883,13 +883,13 @@
   ],
   "src/parsing/mod.rs": [
     [
-      4649,
+      5448,
       "unwrap_wikidot_bare_div_definition_paragraph",
       "2ad635940df877b2",
       "elements.len() == 1 and is_paragraph confirmed the single Element::Container before pop()."
     ],
     [
-      4757,
+      5556,
       "restore_wikidot_quoted_div_residuals_in_elements",
       "fc983cfc917d10b0",
       "is_div verified children.get(index) is Container(Div) before inserting before it."
@@ -905,9 +905,9 @@
   ],
   "src/parsing/paragraph/mod.rs": [
     [
-      1463,
+      1578,
       "gather_paragraphs",
-      "c99e4c37e9107ad9",
+      "188ef71b907fc933",
       "split batch counts are non-empty; line 1479 computes counts.len() - 1 unconditionally."
     ],
     [
@@ -1005,7 +1005,7 @@
     [
       698,
       "lower_wikidot_blockquote_scored_anchor_joins",
-      "7f09500e184a1248",
+      "cf90637cbaea5bde",
       "The alignment arm matches an aligned container before extracting its alignment and moving the same entry."
     ],
     [
@@ -1029,7 +1029,7 @@
     [
       775,
       "lower_wikidot_blockquote_scored_anchor_joins",
-      "5e277f1c0f244c54",
+      "ee61354828a914f2",
       "The outer match selects the exact tab view, list or definition list removed at next_idx."
     ],
     [
@@ -1065,13 +1065,13 @@
     [
       1083,
       "lower_wikidot_deflist_div_breaks",
-      "4186a0d9164333fb",
+      "08e049cdb4e380d0",
       "The selected definition value begins with the div used to compute split_info."
     ],
     [
       1096,
       "lower_wikidot_deflist_div_breaks",
-      "573b0bef7f306e25",
+      "9b26ebbf623252ff",
       "The following paragraph check matches a container at i + 1 immediately before remove."
     ],
     [
@@ -1131,13 +1131,13 @@
     [
       1699,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "99c801d83e56a616",
+      "e0d2ff53ab26c188",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
       1703,
       "lower_wikidot_unscored_outer_bq_inner_scored",
-      "1dbfa3b475a22f01",
+      "c5b4932f15d42d65",
       "The nested quote shape check requires paragraph heads and inline anchor openers at the positions consumed by the corresponding branch."
     ],
     [
@@ -1161,13 +1161,13 @@
     [
       1828,
       "lower_wikidot_cross_blockquote_anchors",
-      "f711985fc231a85d",
+      "e599d47aba2ecae1",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
       1832,
       "lower_wikidot_cross_blockquote_anchors",
-      "a9f6228cf5574ecb",
+      "d5c64adb46e447df",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
@@ -1209,13 +1209,13 @@
     [
       2008,
       "lower_wikidot_blockquote_anchor_tree",
-      "2f35da791425f833",
+      "60814eb5cb5d2768",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
       2011,
       "lower_wikidot_blockquote_anchor_tree",
-      "7c74d8f9b6345cc4",
+      "7b7c2799a8d2756f",
       "Preceding check guaranteed matching Element variant (Container/DefinitionList/List/InlineAnchorOpen)."
     ],
     [
@@ -1407,9 +1407,9 @@
       "skip_comment only returns None when self.tokens.get(idx) is None."
     ],
     [
-      2177,
+      2454,
       "scored_alias_literal_div_head",
-      "c2b6a420c5e930d6",
+      "de71432abd5180f3",
       "read_head only returns Some after consuming >= 1 token within self.tokens."
     ],
     [
@@ -1431,9 +1431,9 @@
       "activated guarantees an unpaired orphan div closer after insert_at that is neither in outer_closers nor inner_div_closers, so find_exhibited_div_terminator returns Some."
     ],
     [
-      4244,
+      4417,
       "walk_range",
-      "5ce612518ce2a0f4",
+      "3b2cfa18a672f4bc",
       "skip_comment only returns None when self.tokens.get(i) is None."
     ],
     [
@@ -1443,17 +1443,17 @@
       "The sole pair_align_events input filters to center, right, left and justify. Recursion passes only those event kinds."
     ],
     [
-      5720,
+      6092,
       "measure_table_inner",
-      "789d382be8f414de",
+      "98f8fac8bd6c0452",
       "scan_table_block_depth ensures body_open_end_byte <= close_table_byte."
     ]
   ],
   "src/parsing/rule/impls/block/argument_value.rs": [
     [
-      181,
+      175,
       "quote_ends_block_argument",
-      "4b82fe05f7b9fa3e",
+      "39c7d1e972bbfa09",
       "InputEnd sentinel guarantees step() succeeds on Whitespace or LeftComment tokens."
     ]
   ],
@@ -1507,9 +1507,9 @@
       "idx >= close_count implies close_count < num_inner."
     ],
     [
-      1825,
+      1848,
       "wikidot_next_line_is_scored_anchor_inline_cont",
-      "1097066d72be6100",
+      "81a9e234f6ec804c",
       "after_nl_start = parser.current().span.end <= source.len()."
     ]
   ],
@@ -1563,9 +1563,9 @@
       "The marker lookup succeeds only for a text node at index."
     ],
     [
-      456,
+      460,
       "parse_fn",
-      "df47848c510a9ef4",
+      "e6b933dbac57eab6",
       "The first element is checked as a container before removal."
     ]
   ],
@@ -1613,21 +1613,21 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      892,
+      980,
       "try_recover_wikidot_div_literal",
-      "e47f3bd3f21d286d",
+      "fee682d7fee14d61",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      904,
+      992,
       "try_recover_wikidot_div_literal",
-      "e8f5a6d2fe53e818",
+      "e65b530663f7aa94",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      920,
+      1008,
       "try_recover_wikidot_div_literal",
-      "09259e6349a3ed80",
+      "443251b28983d519",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1649,15 +1649,15 @@
       "elements.iter().all(|e| matches!(e, Element::Text(_))) succeeded above."
     ],
     [
-      1319,
+      1413,
       "skip_wikidot_scored_div_leading_comments",
-      "60b4752ff2b8759e",
+      "923c724aa7a365c1",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      1323,
+      1417,
       "skip_wikidot_scored_div_leading_comments",
-      "3d3a8a7148a0e427",
+      "d75c51b8f01343ec",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1673,15 +1673,15 @@
       "items[run_start..run_end] was verified to contain only Element::Text elements."
     ],
     [
-      1803,
+      1943,
       "try_consume_wikidot_div_scored_alias_head",
-      "dabbb2e2dfb678d7",
+      "c8130e1a9a8b99d9",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      1839,
+      1964,
       "try_consume_wikidot_div_scored_alias_head",
-      "e76c1bc3b4094126",
+      "e9f7f2a0f65b8e78",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1739,9 +1739,9 @@
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      2172,
+      2317,
       "try_absorb_wikidot_inline_tail_sibling_div",
-      "91ddedbda13192c2",
+      "148615510e0b952d",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1757,15 +1757,15 @@
       "Inside while scan.current().token != Token::InputEnd, so step() cannot fail."
     ],
     [
-      2674,
+      2803,
       "parse_fn",
-      "2eca708ea851eca0",
+      "904d5be91eea478e",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
-      2975,
+      3123,
       "parse_fn",
-      "550c1d57fb6400e5",
+      "2d59501ff7ef61be",
       "Token is not InputEnd (or span.start < owner_end <= source.len()), so Parser::step() cannot fail."
     ],
     [
@@ -1781,29 +1781,29 @@
       "Preceding match guaranteed Elements::Multiple starting with Element::Container(Div)."
     ],
     [
-      3769,
+      3907,
       "advance_flat_div_closer_gap",
-      "9b2a83f83d0f0af7",
+      "72f06be0a14d4219",
       "sub.step() is only reached on Whitespace/LineBreak/ParagraphBreak before closer_byte."
     ],
     [
-      4050,
+      4021,
       "try_parse_self_contained_wikidot_scored_flat_div",
-      "231986b279e4038d",
+      "9729520f5ce744bc",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ],
     [
-      4174,
+      4145,
       "try_parse_self_contained_wikidot_unscored_flat_div",
-      "f4264681fba5547f",
+      "be1b2dd672262a11",
       "ScoredConstruct::Div.match_closer_at matched at closer_byte immediately above."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/footnote.rs": [
     [
-      158,
+      218,
       "parse_footnote_ref",
-      "fd2015c039b96a61",
+      "c06a36542d4ce66e",
       "The paragraph test checks the container being removed."
     ],
     [
@@ -1825,21 +1825,21 @@
       "The matching literal text was read from the same index before removal."
     ],
     [
-      1413,
+      1409,
       "wikidot_joined_definition_term_swallows_footnote",
-      "8d28c2eb94e018aa",
+      "0d9c22a8d12c82d4",
       "line_start is 0 or after ASCII newline and <= opener_start <= source.len()."
     ],
     [
-      1474,
+      1475,
       "wikidot_leave_enclosing_closer_for_parent",
-      "1f493e734d8ca8d6",
+      "86d1a2f04942f1aa",
       "wikidot_footnote_at_enclosing_closer already validated end block."
     ],
     [
-      1477,
+      1478,
       "wikidot_leave_enclosing_closer_for_parent",
-      "dca0d1f0050de057",
+      "72653eba94da2e3a",
       "wikidot_footnote_at_enclosing_closer already confirmed yield via wikidot_footnote_yields_enclosing_closer."
     ],
     [
@@ -1861,9 +1861,9 @@
       "The tail match checks a text prefix, adjacent container and its leading text child before moving those three values."
     ],
     [
-      1883,
+      1888,
       "merge_wikidot_footnote_literal_div_tail",
-      "f84802948fe8c637",
+      "9aac6d35a833762b",
       "The tail match checks a text prefix, adjacent container and its leading text child before moving those three values."
     ],
     [
@@ -1873,9 +1873,9 @@
       "Prior elements.iter().any(...) succeeded, so elements is non-empty."
     ],
     [
-      1987,
+      1993,
       "repair_wikidot_footnote_bibliography_marker_line",
-      "b8ed5a9c3756563b",
+      "fe75a18b7316efac",
       "line.chars().next() matched *, #, or > above."
     ],
     [
@@ -1885,23 +1885,23 @@
       "The quote tail check requires a container with only paragraph children before consuming it."
     ],
     [
-      2043,
+      2052,
       "bare_wikidot_footnote_spent_quote_tail",
-      "329aabc4a32118c4",
+      "9d0b8fb1388fa06a",
       "The quote tail check requires a container with only paragraph children before consuming it."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/gallery.rs": [
     [
-      163,
+      170,
       "parse_segmented_arg_gallery",
-      "b1d2c19cb6d79413",
+      "eb75bed52802b304",
       "Preceding while probe.current().span.start < name_end loop guarantees collect_start >= name_end."
     ],
     [
-      183,
+      190,
       "parse_segmented_arg_gallery",
-      "684bfe957cffd42b",
+      "1e0902254d87773f",
       "Lines 154-160 ran the same loop from a fresh parser.clone() and returned None on InputEnd or step error."
     ],
     [
@@ -1913,39 +1913,39 @@
   ],
   "src/parsing/rule/impls/block/blocks/iftags.rs": [
     [
-      405,
+      401,
       "skip_discarded_iftags_segment",
-      "c5f8461d9faa11e8",
+      "c01e7c22f340cbf2",
       "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
     ],
     [
-      408,
+      404,
       "skip_discarded_iftags_segment",
-      "018744003255dabe",
+      "919982bbca9e895b",
       "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
     ],
     [
-      415,
+      411,
       "skip_discarded_iftags_segment",
-      "33f6935612c393b4",
+      "3d60e45cd22a1690",
       "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
     ],
     [
-      478,
+      476,
       "skip_discarded_iftags_segment",
-      "0bf555969a61ae33",
+      "d1cdcee63eca725e",
       "Preceding guard returned false when probe.current().token == Token::InputEnd."
     ],
     [
-      490,
+      488,
       "skip_discarded_iftags_segment",
-      "ab3fd9b66ed70e05",
+      "76e43061964ccee8",
       "Preceding check ensured probe.current().token == Token::LeftBlockEnd."
     ],
     [
-      495,
+      493,
       "skip_discarded_iftags_segment",
-      "6f32bc76ed1c0e2b",
+      "6a3b056453d45251",
       "lazy_iftags_end_head_end (src/parsing/rule/impls/block/parser.rs:274-301) requires LeftBlockEnd, Identifier(\"iftags\"), and RightBlock | RightLink before returning Some(pairing_end)."
     ],
     [
@@ -1957,15 +1957,15 @@
   ],
   "src/parsing/rule/impls/block/blocks/list/crossed_tail.rs": [
     [
-      199,
+      193,
       "wikidot_remaining_list_closers_ahead",
-      "becae2c8c8ec09c9",
+      "0e6dcfbeb74f2da7",
       "get_end_block() consumes at least [[/name]], advancing span.start."
     ],
     [
-      208,
+      199,
       "wikidot_remaining_list_closers_ahead",
-      "5b3b1f76428fdd45",
+      "3cd19b13e04600d7",
       "Line 184 breaks on Token::InputEnd, so scan.step() cannot fail."
     ],
     [
@@ -1999,9 +1999,9 @@
       "written is sliced from the end of tail, so strip_suffix(written) is always Some."
     ],
     [
-      553,
+      557,
       "post_list_blank_gap",
-      "ec986ba5962773ed",
+      "2f495b4a21e6630a",
       "Token::InputEnd sentinel returns before split_first() exhaustion."
     ],
     [
@@ -2017,9 +2017,9 @@
       "tail is non-empty and starts with \"[[li\", so line 0 always pushes Element::Text."
     ],
     [
-      1498,
+      1502,
       "try_consume_wikidot_post_table_unclosed_list_tail",
-      "69d36970d3858ac4",
+      "daabfde8ce93eaad",
       "Inside while parser.current().token != Token::InputEnd, so step() cannot fail."
     ],
     [
@@ -2181,39 +2181,39 @@
       "Preceding guard requires non-overlapping \"[[\" prefix and \"]]\" suffix."
     ],
     [
-      5257,
+      5406,
       "same_kind_closers_ahead",
-      "47760240e35b669b",
+      "d7a1228cf56c96b7",
       "get_end_block() consumes [[/name]], advancing span.start."
     ],
     [
-      5263,
+      5414,
       "same_kind_closers_ahead",
-      "e05d50c0e39d60b8",
+      "7c0cb48aadea56cd",
       "Token::InputEnd breaks the loop above, so scan.step() cannot fail."
     ],
     [
-      5685,
+      5869,
       "wikidot_single_nl_followed_by_tabview",
-      "7f5833a2842a00b4",
+      "7f1879141bdf156b",
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      5689,
+      5873,
       "wikidot_single_nl_followed_by_tabview",
-      "e880086f48e2d8f5",
+      "61af6502e5673fdd",
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      5726,
+      5908,
       "wikidot_blank_separated_from_explicit_table_or_div",
-      "afda477b5f1f5bde",
+      "457c70a75c0b3019",
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      5732,
+      5914,
       "wikidot_blank_separated_from_explicit_table_or_div",
-      "dd09f8b178fa6195",
+      "8c1de469d61ab3a2",
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
@@ -2229,9 +2229,9 @@
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      6301,
+      6488,
       "parse_list_item",
-      "411ba880308ab8aa",
+      "18c561ae2fb9c8ee",
       "Preceded by items.iter().all(|item| matches!(item, ListItem::Elements { .. }))."
     ],
     [
@@ -2253,9 +2253,9 @@
       "elements.last() matched Element::List immediately before pop()."
     ],
     [
-      6800,
+      7080,
       "splice_dissolved_formation_run",
-      "372e024765e50505",
+      "bbde0681f28ecd56",
       "spliceable required every item in items to match ListItem::Elements."
     ],
     [
@@ -2271,15 +2271,15 @@
       "The candidate and deep item predicates respectively require a bullet list and an Elements item."
     ],
     [
-      6953,
+      7169,
       "split_mixed_deep_marker_list",
-      "3933132a15626adc",
+      "9f93f746096925f1",
       "The candidate and deep item predicates respectively require a bullet list and an Elements item."
     ],
     [
-      8760,
+      9036,
       "parse_wikidot_implicit_list_block",
-      "c623a706f560242e",
+      "0a5edfc1984e289a",
       "probe.get_block_name(false) succeeded immediately above on cloned parser."
     ]
   ],
@@ -2375,9 +2375,9 @@
       "slot is only set after matching ListItem::Elements without mutating items."
     ],
     [
-      271,
+      278,
       "extract_table_cells",
-      "8f7fd0b2f2278e22",
+      "b60671649b068504",
       "The enclosing match arm requires Element::List."
     ],
     [
@@ -2431,21 +2431,21 @@
   ],
   "src/parsing/rule/impls/block/blocks/table/mod.rs": [
     [
-      1678,
+      1713,
       "try_recover_legacy_table_flat_to_first_close",
-      "6076331f03414a05",
+      "32ec7c51d386081c",
       "Every non-InputEnd token strictly advances span.start in flat table recovery."
     ],
     [
-      1687,
+      1722,
       "try_recover_legacy_table_flat_to_first_close",
-      "8a21af2f536b2229",
+      "e2ed0f00810d840f",
       "first_close_start came from find_ignore_ascii_case(raw_body, [[/table]]) and matched span.start."
     ],
     [
-      1871,
+      1889,
       "consume_legacy_paired_elements_until",
-      "6041013453c05746",
+      "17a35b180c88e853",
       "Every non-InputEnd token strictly advances span.start in paired table body."
     ],
     [
@@ -2455,9 +2455,9 @@
       "last_row_end is only set after rows.push."
     ],
     [
-      2839,
+      2879,
       "parse_row",
-      "825c1f73ca525e48",
+      "bf70b6ab22546e4f",
       "row_pair matched WikidotBlockKind::Row, so get_end_block() at closer_byte is always row."
     ],
     [
@@ -2495,9 +2495,9 @@
       "first_is_single_anchor_para verified elements[0] is a paragraph Container."
     ],
     [
-      698,
+      699,
       "normalize_wikidot_tab_leading_scored_anchor",
-      "7705ae1fba143f89",
+      "542e4ae8855427e9",
       "After remove(0), the Container verified at index 1 is now first_mut()."
     ],
     [
@@ -2525,9 +2525,9 @@
       "end_block_tag_at (tabs.rs:1252-1264) only returns Some(\"tab\"), Some(\"tabview\"), or None."
     ],
     [
-      1879,
+      1850,
       "tab_title_scoped_block_unit",
-      "07e40660aa97187c",
+      "1cc71a250db363a8",
       "tab_title_head_block_kind and tab_title_token_block_kind inspect the same token slot."
     ],
     [
@@ -2599,21 +2599,21 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      5050,
+      5076,
       "wikidot_next_line_has_content",
-      "b332588b8f987131",
+      "21f67b860733ce31",
       "remaining[index - 1] is the extracted comment token, so the slice passed to TokenWindow::from_slice is non-empty."
     ],
     [
-      5137,
+      5165,
       "wikidot_next_line_is_post_list_keep_head",
-      "a67e9957ab08bb45",
+      "75ce649046075a25",
       "remaining[index - 1] is the extracted comment token, so the slice passed to TokenWindow::from_slice is non-empty."
     ],
     [
-      5357,
+      5483,
       "wikidot_li_cross_skip_redundant_here",
-      "059deab2f535e382",
+      "fe29d85f674c3f4a",
       "exact_wikidot_li_close_end already succeeded immediately above."
     ],
     [
@@ -2629,15 +2629,15 @@
       "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
     ],
     [
-      5911,
+      6066,
       "consume_wikidot_li_body_segments",
-      "e555b80ccb78ef52",
+      "1ea54875db0fbd12",
       "wikidot_li_non_ending_close_here already ran exact_wikidot_li_close_end()? without mutating self."
     ],
     [
-      5924,
+      6079,
       "consume_wikidot_li_body_segments",
-      "8caf402c2663b92f",
+      "d7a89d22c9a741ae",
       "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
     ],
     [
@@ -2653,15 +2653,15 @@
       "Every stack.pop() immediately returns when stack.is_empty(), and the loop has no break."
     ],
     [
-      7012,
+      7169,
       "get_math_body_text",
-      "8325971fdddbc21a",
+      "0266727dd72c65c0",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      7018,
+      7132,
       "get_math_body_text",
-      "12296f23e9e0e0f9",
+      "73f90da2428039ec",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
@@ -2689,9 +2689,9 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      10259,
+      10513,
       "shallower_text_region_list_close_depth",
-      "89b6891d02add6af",
+      "a26f8eda7373017a",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
@@ -2707,9 +2707,9 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      10780,
+      11035,
       "evaporation_blank_prefix_armed",
-      "4b5ca89434a80fc6",
+      "422d2a6ba801599e",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
@@ -2719,9 +2719,9 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
-      11074,
+      11329,
       "unquoted_list_close_ahead_after_head",
-      "0841f539c70f22b4",
+      "e19a6714e79e1957",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ],
     [
@@ -2789,9 +2789,9 @@
       "ok!(...) macro always constructs Ok(...)."
     ],
     [
-      3157,
+      3230,
       "wikidot_unquoted_quote_footnote_tail",
-      "5c5aeab147aab692",
+      "f5a15c7fc58bd890",
       "source.get(opener..cursor) matched [[/footnote]] at closer, so closer_end <= cursor <= source.len()."
     ],
     [
@@ -2819,9 +2819,9 @@
       "native_list_element only returns Some when current_list starts with Element::List."
     ],
     [
-      4695,
+      4511,
       "insert_native_list_item",
-      "2687f6688901bbd5",
+      "aad56e3c3f2096a0",
       "Fresh Element::List always accepts nested item insertion."
     ],
     [
@@ -2887,15 +2887,15 @@
       "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
     ],
     [
-      1072,
+      1164,
       "mark_format_stop_at_list",
-      "cf02cd7b03e5fb11",
+      "ae15317bb52a4ed1",
       "color stop-at-list attrs matched above."
     ],
     [
-      1173,
+      1279,
       "mark_format_stop_at_list",
-      "a84d51eba9ffc3a8",
+      "74524c4b382d26e9",
       "The immutable stop-at-list search already found this container before the matching mutable search."
     ]
   ],
@@ -2927,9 +2927,9 @@
       "The split search requires a monospace container and searches its children for text containing the hash pair."
     ],
     [
-      693,
+      695,
       "split_swallowed_mono_close",
-      "00f0d1da108c42e9",
+      "ad636391c55edf6c",
       "The split search requires a monospace container and searches its children for text containing the hash pair."
     ],
     [
@@ -2947,15 +2947,15 @@
   ],
   "src/parsing/rule/impls/comment.rs": [
     [
-      292,
+      295,
       "match_wikidot_iftags_in_comment",
-      "e3445174cb57ce22",
+      "fa0f0f9d615f04b3",
       "iftags closer matched by pairing scan."
     ],
     [
-      304,
+      307,
       "match_wikidot_iftags_in_comment",
-      "31f061ccc691cd88",
+      "69ec35c391a3599c",
       "iftags closer terminated by pairing scan."
     ]
   ],
@@ -2981,9 +2981,9 @@
   ],
   "src/parsing/rule/impls/double_angle.rs": [
     [
-      50,
+      55,
       "try_consume_fn",
-      "d6b112c94a99cbcf",
+      "de7cc2698714fccf",
       "The token mapping assigns RULE_DOUBLE_ANGLE only to LeftDoubleAngle and Quote."
     ]
   ],
@@ -2995,9 +2995,9 @@
       "The header collection creates a single heading container before the three consumers inspect it."
     ],
     [
-      273,
+      277,
       "consume_header_once",
-      "e51bacfd7dcf90de",
+      "97b4243ce7ac2367",
       "Line 255 already guarded Elements::Single(Element::Container(_)) via unreachable!."
     ],
     [
@@ -3013,15 +3013,15 @@
       "The header collection creates a single heading container before the three consumers inspect it."
     ],
     [
-      503,
+      546,
       "collect_wikidot_replacement_merged_heading",
-      "d3a72845d1e6d5cc",
+      "2da83cff8c48c622",
       "collect_container always returns Elements::Single(Element::Container(_))."
     ],
     [
       508,
       "collect_wikidot_heading_with_barriers",
-      "f8d3f901d850656d",
+      "3fd38975b39767bc",
       "collect_container always returns Elements::Single(Element::Container(_))."
     ],
     [
@@ -3047,35 +3047,35 @@
   ],
   "src/parsing/rule/impls/line_break.rs": [
     [
-      135,
+      136,
       "try_fuse_own_line_attempt",
-      "034edb7d95dadebe",
+      "3bba7c6698b4797d",
       "A successful own-line rule that leaves the pointer unchanged consumes no token; a token stream always has InputEnd after the current bullet or numbered item, so the fallback step cannot fail."
     ]
   ],
   "src/parsing/rule/impls/line_owner.rs": [
     [
-      1006,
+      1110,
       "parse_lost_owner_block",
-      "532ee0b47cc0fed9",
+      "0b95b53a93eaa627",
       "BlockHead::Note is only built for LineOwner::DefinitionList, which returned None at line 987."
     ],
     [
-      1446,
+      1581,
       "collect_hoisted_chunk_item",
-      "cef4eb782a65a3be",
+      "ad2aa260ebcf45ec",
       "The enclosing any predicate rules out every List variant before consuming the sequence."
     ],
     [
-      1486,
+      1625,
       "collect_hoisted_chunk_item",
-      "51f2492fdd0fb6ab",
+      "77866b02a65b9cec",
       "push_hoisted_seq only constructs HoistedSeq::List with Element::List."
     ],
     [
-      1598,
+      1730,
       "collect_hoisted_leaf_items",
-      "0f133aa78515fcdc",
+      "1426117e658a8c5d",
       "partition_hoisted_elements only pushes Element::List into lists."
     ],
     [
@@ -3105,9 +3105,9 @@
       "disposition == LabelOnly and !wikidot_interwiki_path_starts_with_colon(&url) make wikidot_interwiki_url identically equal to interwiki.build_ignore_ascii_case(&url)."
     ],
     [
-      10408,
+      10409,
       "wikidot_link_from_target",
-      "cb86ff2c08d45a6d",
+      "567644199558e27e",
       "Literal disposition already returned InvalidUrl before the later disposition match."
     ],
     [
@@ -3181,9 +3181,9 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1565,
+      1640,
       "absorb_scored_div_close_line",
-      "3f6696e00021bf72",
+      "d1e4e57d9aa80724",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
@@ -3193,15 +3193,15 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1630,
+      1720,
       "absorb_empty_span_close_line",
-      "ebb9aad2427c53ce",
+      "88bef1ae5e0e3151",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      1858,
+      1945,
       "absorb_scored_anchor_close_line",
-      "4f8f008ef084f2f2",
+      "45f810d272effe38",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
@@ -3223,9 +3223,9 @@
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
-      2057,
+      2210,
       "at_lost_owner_close",
-      "7f94828377ebeda5",
+      "87620d0584352b2c",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
@@ -3253,9 +3253,9 @@
       "is_plain_para_div verified elements.last() is Some(Element::Container(Div))."
     ],
     [
-      2637,
+      2822,
       "absorb_wikidot_scored_prespan_block",
-      "f0ec22c95349c8da",
+      "a30d767d8b3df971",
       "Token is non-InputEnd (LineBreak/ParagraphBreak/Whitespace), so step() cannot fail."
     ],
     [
@@ -3277,15 +3277,15 @@
       "The all predicate requires each sublist item to be Elements with one child."
     ],
     [
-      3385,
+      3599,
       "fuse_wikidot_run_item",
-      "3478ec348cba8384",
+      "cdf6125e95892a6d",
       "Preceding guard requires elements.len() == 1 before pop()."
     ],
     [
-      3439,
+      3653,
       "flatten_wikidot_run_partial",
-      "ac353f4dbb6587ad",
+      "77f5ad702aca6842",
       "Line 3393 guarantees inner is ListItem::Elements."
     ]
   ],
@@ -3299,9 +3299,9 @@
   ],
   "src/parsing/rule/impls/strikethrough.rs": [
     [
-      310,
+      321,
       "try_consume_strikethrough",
-      "d2308c094a01b74c",
+      "0b6e5763beaec009",
       "vertical_control_literal_span slices source bounded by opening Token::DoubleDash."
     ],
     [
@@ -3337,9 +3337,9 @@
   ],
   "src/parsing/rule/impls/table.rs": [
     [
-      1801,
+      1800,
       "interior",
-      "106906e43df24db9",
+      "f08b0779bc390d2a",
       "is_row_block only matches Container or Collapsible."
     ],
     [
@@ -3355,9 +3355,9 @@
       "Lowercased line matched list opener and \"[[\" is ASCII, so find(\"[[\") is always Some."
     ],
     [
-      3458,
+      3477,
       "try_consume_fn",
-      "897164faa6bb364a",
+      "6248be21d460d64a",
       "success.item verified as Element::Table at entry."
     ]
   ],
@@ -3369,9 +3369,9 @@
       "wikidot_url_elements_rest only returns Elements::Single or Elements::Multiple."
     ],
     [
-      390,
+      380,
       "wikidot_star_link_fallback",
-      "c69438e03aaece5e",
+      "7b52162fd0fe5d18",
       "wikidot_url_elements_rest only returns Elements::Single or Elements::Multiple."
     ],
     [
@@ -3439,9 +3439,9 @@
       "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
     ],
     [
-      978,
+      987,
       "paragraph_heading_body_continuation",
-      "7cce818a2b93be91",
+      "c63c1189ba682787",
       "The leading newline check matches the first Text child before first_mut."
     ],
     [
@@ -3557,7 +3557,7 @@
     [
       481,
       "bibliography_merge_into",
-      "df9c94d77c882882",
+      "1ba8ba4c23aab3ae",
       "shared matches BibliographyScopeWrapper (Container or Color only) on both elements."
     ]
   ],

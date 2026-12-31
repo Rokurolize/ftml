@@ -44,10 +44,7 @@ enum BlockHead<'t> {
 pub(crate) fn try_consume_lost_owner_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     owner: LineOwner,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlock {
         return Ok(None);
     }
@@ -69,10 +66,7 @@ where
 
 pub(crate) fn try_consume_definition_list_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
-) -> Result<Option<Vec<Element<'t>>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Vec<Element<'t>>>, ParseError> {
     if !parser.settings().layout.legacy()
         || !parser.start_of_line()
         || parser.current().token != Token::Colon
@@ -112,17 +106,14 @@ pub(crate) fn try_consume_literal_list_alignment<'r, 't>(
     parser: &mut Parser<'r, 't>,
     depth: usize,
     ltype: ListType,
-) -> Result<Option<Element<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<Element<'t>>, ParseError> {
     if parser.current().token != Token::LeftBlock {
         return Ok(None);
     }
 
     let state = parser.get_mutable_state();
     let mut candidate = parser.clone();
-    let opener_start = candidate.current().span.start;
+    let opener_start = candidate.current().span_start();
     let parsed: Result<Option<Element<'t>>, ParseError> = (|| {
         let crate::parsing::rule::impls::block::BlockHeadName {
             name,
@@ -178,7 +169,7 @@ fn first_matching_close_is_unprefixed(
         ListType::Numbered => '#',
         ListType::Generic => return false,
     };
-    let source = &parser.full_text().inner()[parser.current().span.start..];
+    let source = &parser.full_text().inner()[parser.current().span_start()..];
     for line in source.lines() {
         crate::work::record_work(1);
         let line = line.trim_end_matches([' ', '\t', '\r']);
@@ -846,12 +837,9 @@ fn line_matches_close(line: &str, close_name: &str) -> bool {
 fn parse_lost_owner_block<'r, 't>(
     parser: &mut Parser<'r, 't>,
     owner: LineOwner,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     let entry_parser = parser.clone();
-    let head_byte = entry_parser.current().span.start;
+    let head_byte = entry_parser.current().span_start();
     let crate::parsing::rule::impls::block::BlockHeadName {
         name,
         in_head,
@@ -1060,7 +1048,7 @@ where
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && parser.wikidot_stack_accepts_table_cell_end()
-                && parser.wikidot_flat_pair_open_at(parser.current().span.start)
+                && parser.wikidot_flat_pair_open_at(parser.current().span_start())
             {
                 return Ok(true);
             }
@@ -1102,23 +1090,22 @@ where
         BlockHead::Div(attributes) => {
             // Live keeps an empty shell only when the authored head carries a
             // non-empty attribute; a bare authored div head loses the line.
-            attributes
-                .get()
-                .values()
-                .any(|value| !value.is_empty())
-                .then(|| {
-                    Element::Container(Container::new(
-                        ContainerType::Div,
-                        Vec::new(),
-                        attributes,
-                    ))
-                })
+            let has_non_empty = attributes.get().values().any(|value| !value.is_empty());
+            has_non_empty.then(|| {
+                Element::Container(Box::new(Container::new(
+                    ContainerType::Div,
+                    Vec::new(),
+                    attributes,
+                )))
+            })
         }
-        BlockHead::Align(alignment) => Some(Element::Container(Container::new(
-            ContainerType::Align(alignment),
-            Vec::new(),
-            AttributeMap::new(),
-        ))),
+        BlockHead::Align(alignment) => {
+            Some(Element::Container(Box::new(Container::new(
+                ContainerType::Align(alignment),
+                Vec::new(),
+                AttributeMap::new(),
+            ))))
+        }
         BlockHead::Collapsible(head) => Some(head.into_element(Vec::new())),
         BlockHead::Note => unreachable!(),
     };
@@ -1159,9 +1146,7 @@ fn absorb_post_close_lazy_lines<'r, 't>(
     parser: &mut Parser<'r, 't>,
     body: &mut Vec<Element<'t>>,
     errors: &mut Vec<ParseError>,
-) where
-    'r: 't,
-{
+) {
     let lazy_line_closes = [
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::ParagraphBreak),
@@ -1358,7 +1343,7 @@ pub(crate) fn consumed_closer_line_marker(
 
 fn list_head_line_has_text(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let line = source[parser.current().span.start..]
+    let line = source[parser.current().span_start()..]
         .split('\n')
         .next()
         .unwrap_or_default();
@@ -1397,7 +1382,7 @@ fn lost_owner_list_body_is_unowned(
     skip_blank_lines: bool,
 ) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let Some(offset) = source[start..].find('\n') else {
         return false;
     };
@@ -1421,7 +1406,7 @@ fn lost_owner_list_body_is_unowned(
 /// shapes); the enclosing run marker is not authoritative.
 fn lost_owner_list_body_sibling_items_ltype(parser: &Parser<'_, '_>) -> Option<ListType> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let offset = source[start..].find('\n')?;
     let body_start = start + offset + 1;
     let line = source[body_start..].lines().next()?.trim_start();
@@ -1455,7 +1440,7 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
     let mut parts: Vec<HoistPart<'t>> = Vec::new();
     let mut current: Vec<ListItem<'t>> = Vec::new();
     let mut armed = false;
-    for item in items {
+    for item in items.into_iter() {
         crate::work::record_work(1);
         collect_hoisted_chunk_item(item, &mut parts, &mut current, &mut armed);
     }
@@ -1474,7 +1459,7 @@ fn hoisted_split_lists<'t>(element: Element<'t>, ltype: ListType) -> Vec<Element
             HoistPart::Items(items) if !items.is_empty() => Some(vec![Element::List {
                 ltype,
                 attributes: attributes.clone(),
-                items,
+                items: Box::new(items),
                 wikidot_explicit_block: false,
                 wikidot_marker_head_spawn: false,
                 wikidot_unclosed: false,
@@ -1522,7 +1507,7 @@ fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
             elements,
             ..
         })) => {
-            for element in elements {
+            for element in elements.into_iter() {
                 crate::work::record_work(1);
                 push_hoisted_seq(out, element);
             }
@@ -1556,7 +1541,7 @@ fn collect_hoisted_chunk_item<'t>(
                     start_new_hoisted_chunk(parts, current);
                     *armed = true;
                 }
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     let frame = hoisted_item_contains_frame(&sub);
                     collect_hoisted_chunk_item(sub, parts, current, armed);
@@ -1581,7 +1566,7 @@ fn collect_hoisted_chunk_item<'t>(
             elements,
         } => {
             let mut sequence = Vec::new();
-            for element in elements {
+            for element in elements.into_iter() {
                 crate::work::record_work(1);
                 push_hoisted_seq(&mut sequence, element);
             }
@@ -1598,7 +1583,7 @@ fn collect_hoisted_chunk_item<'t>(
                     .collect();
                 current.push(ListItem::Elements {
                     attributes,
-                    elements,
+                    elements: Box::new(elements),
                 });
                 return;
             }
@@ -1620,7 +1605,7 @@ fn collect_hoisted_chunk_item<'t>(
                                     start_new_hoisted_chunk(parts, current);
                                     *armed = true;
                                 }
-                                for sub in items {
+                                for sub in items.into_iter() {
                                     crate::work::record_work(1);
                                     let frame = hoisted_item_contains_frame(&sub);
                                     collect_hoisted_chunk_item(
@@ -1632,7 +1617,7 @@ fn collect_hoisted_chunk_item<'t>(
                                 }
                             }
                             Element::List { items, .. } => {
-                                for sub in items {
+                                for sub in items.into_iter() {
                                     crate::work::record_work(1);
                                     collect_hoisted_leaf_items(sub, current);
                                 }
@@ -1710,7 +1695,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
     match item {
         ListItem::SubList { element } => {
             if let Element::List { items, .. } = *element {
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
                 }
@@ -1722,11 +1707,11 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
         } => {
             let mut lists = Vec::new();
             let mut rest = Vec::new();
-            partition_hoisted_elements(elements, &mut lists, &mut rest);
+            partition_hoisted_elements(*elements, &mut lists, &mut rest);
             if lists.is_empty() {
                 leaves.push(ListItem::Elements {
                     attributes,
-                    elements: rest,
+                    elements: Box::new(rest),
                 });
                 return;
             }
@@ -1736,7 +1721,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
             {
                 leaves.push(ListItem::Elements {
                     attributes,
-                    elements: rest,
+                    elements: Box::new(rest),
                 });
             }
             for list in lists {
@@ -1744,7 +1729,7 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
                 let Element::List { items, .. } = list else {
                     unreachable!("partition_hoisted_elements only pushes List");
                 };
-                for sub in items {
+                for sub in items.into_iter() {
                     crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
                 }
@@ -1765,7 +1750,7 @@ fn partition_hoisted_elements<'t>(
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 elements,
                 ..
-            })) => partition_hoisted_elements(elements, lists, rest),
+            })) => partition_hoisted_elements(*elements, lists, rest),
             Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
                 if let Element::List { .. } = *element {
                     lists.push(*element);
@@ -1803,10 +1788,7 @@ fn parse_lost_owner_list_block<'r, 't>(
     decompose_siblings: Option<ListType>,
     dissolve_run: Option<(usize, ListType)>,
     quote_owner: bool,
-) -> Result<Option<LostOwnerBlock<'t>>, ParseError>
-where
-    'r: 't,
-{
+) -> Result<Option<LostOwnerBlock<'t>>, ParseError> {
     // Item 88: a lost-owner list candidate accepts either list close as
     // its terminator (live any-list-close) when it is either an unowned
     // dissolve or a sibling decomposition inside an explicit `[[li]]`
@@ -1862,7 +1844,7 @@ where
             }
             if candidate.current().token == Token::InputEnd {
                 let source = parser.full_text().inner();
-                let head_start = entry.current().span.start.min(source.len());
+                let head_start = entry.current().span_start().min(source.len());
                 let is_ordered =
                     source[head_start..].strip_prefix("[[").is_some_and(|rest| {
                         rest.get(..2)
@@ -1873,10 +1855,10 @@ where
                     item_attributes.insert("style", cow!("list-style: none"));
                     vec![Element::List {
                         ltype: ListType::Bullet,
-                        items: vec![ListItem::Elements {
-                            elements: vec![Element::LineBreak],
+                        items: Box::new(vec![ListItem::Elements {
+                            elements: Box::new(vec![Element::LineBreak]),
                             attributes: item_attributes,
-                        }],
+                        }]),
                         attributes: AttributeMap::new(),
                         wikidot_explicit_block: false,
                         wikidot_marker_head_spawn: false,
@@ -1911,7 +1893,7 @@ where
     let mut closer_hash_marker = false;
     if dissolve_run.is_some() {
         let source = parser.full_text().inner();
-        let end = candidate.current().span.start.min(source.len());
+        let end = candidate.current().span_start().min(source.len());
         // Item 88 follow-up (closer-line anchor): a hash marker on the
         // consumed closer's line anchors like a numbered item close on
         // live, so the enclosing numbered list re-emits an anchor chrome
@@ -1984,7 +1966,7 @@ where
     let mut quote_loose_control = None;
     if quote_owner && decompose_siblings.is_none() && dissolve_run.is_none() {
         let source = parser.full_text().inner();
-        let head_start = entry.current().span.start;
+        let head_start = entry.current().span_start();
         let line_end = source[head_start..]
             .find('\n')
             .map_or(source.len(), |offset| head_start + offset);
@@ -2012,7 +1994,7 @@ where
             let first_item = items.remove(0);
             quote_loose_control = Some(Element::List {
                 ltype: *ltype,
-                items: vec![first_item],
+                items: Box::new(vec![first_item]),
                 attributes: attributes.clone(),
                 wikidot_explicit_block: true,
                 wikidot_marker_head_spawn: false,
@@ -2020,7 +2002,7 @@ where
             });
         }
     }
-    let scored_head = entry.full_text().inner()[entry.current().span.start..]
+    let scored_head = entry.full_text().inner()[entry.current().span_start()..]
         .get(..5)
         .is_some_and(|head| head.eq_ignore_ascii_case("[[ol_"));
     let flipped_numbered = matches!(
@@ -2061,7 +2043,7 @@ where
             let mut item_attributes = AttributeMap::new();
             item_attributes.insert("style", cow!("list-style: none"));
             items.push(ListItem::Elements {
-                elements: vec![Element::LineBreak],
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: item_attributes,
             });
         }
@@ -2089,19 +2071,19 @@ where
         });
     let formation_unstarred = !starred_list_closer_in_source(
         &parser.full_text().inner()
-            [entry.current().span.start..parser.current().span.start],
+            [entry.current().span_start()..parser.current().span_start()],
     );
     if stash_anchor && let Some(Element::List { attributes, .. }) = elements.first() {
         let anchor = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::LineBreak],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: {
                     let mut item_attributes = AttributeMap::new();
                     item_attributes.insert("style", cow!("list-style: none"));
                     item_attributes
                 },
-            }],
+            }]),
             attributes: attributes.clone(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2123,14 +2105,14 @@ where
     {
         let anchor = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
-                elements: vec![Element::LineBreak],
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![Element::LineBreak]),
                 attributes: {
                     let mut item_attributes = AttributeMap::new();
                     item_attributes.insert("style", cow!("list-style: none"));
                     item_attributes
                 },
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -2142,11 +2124,11 @@ where
         && decompose_siblings.is_none()
     {
         let items = dissolve_list_items(elements.into_iter().next(), flipped_numbered);
-        let dissolve_head = entry.current().span.start;
+        let dissolve_head = entry.current().span_start();
         let dissolved_run_items: Vec<(usize, ListType, Vec<Element<'t>>)> = items
             .into_iter()
             .map(|item| match item {
-                ListItem::Elements { elements, .. } => (run_depth, run_ltype, elements),
+                ListItem::Elements { elements, .. } => (run_depth, run_ltype, *elements),
                 ListItem::SubList { element } => (run_depth, run_ltype, vec![*element]),
             })
             .collect();
@@ -2206,7 +2188,7 @@ fn dissolve_list_items<'t>(
             }
             items
         }
-        _ => Vec::new(),
+        _ => Box::new(Vec::new()),
     };
     items.retain(|item| match item {
         ListItem::Elements { elements, .. } => {
@@ -2217,7 +2199,7 @@ fn dissolve_list_items<'t>(
             _ => true,
         },
     });
-    items
+    *items
 }
 
 fn hoist_first_split_list<'t>(
@@ -2234,10 +2216,7 @@ fn has_matching_close<'r, 't>(
     parser: &Parser<'r, 't>,
     close_name: &'static str,
     owner: LineOwner,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     let (owner_kind, owner_depth) = match owner {
         LineOwner::Quote { depth } => {
             (crate::parsing::parser::LostOwnerKind::Quote, depth)
@@ -2261,7 +2240,7 @@ where
     let mut scan = parser.clone();
     let mut visited = Vec::new();
     loop {
-        let token_start = scan.current().span.start;
+        let token_start = scan.current().span_start();
         let start_of_line = scan.start_of_line();
         if let Some(outcome) = scan.lost_owner_scan_outcome((
             close_name,
@@ -2285,7 +2264,7 @@ where
 
         if let Some(literal_end) = scan.lost_owner_literal_range_end(token_start) {
             while scan.current().token != Token::InputEnd
-                && scan.current().span.start < literal_end
+                && scan.current().span_start() < literal_end
             {
                 scan.step()?;
             }
@@ -2371,17 +2350,17 @@ fn append_residual_list_close<'t>(elements: &mut Vec<Element<'t>>, ltype: ListTy
         container.elements_mut().push(text!(marker));
         return;
     }
-    elements.push(Element::Container(Container::new(
+    elements.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![text!(marker)],
         AttributeMap::new(),
-    )));
+    ))));
 }
 
 fn current_line_has_quote_owner(parser: &Parser<'_, '_>, required_depth: usize) -> bool {
     parser.start_of_line()
         && parser.current().token == Token::Quote
-        && parser.current().slice.len() >= required_depth
+        && parser.current_slice().len() >= required_depth
 }
 
 fn consume_matching_close<'r, 't>(
@@ -2391,10 +2370,7 @@ fn consume_matching_close<'r, 't>(
     append_unquoted_close_break: &mut bool,
     residual_list_close: &mut Option<ListType>,
     close_tail: &mut Option<Cow<'t, str>>,
-) -> Result<bool, ParseError>
-where
-    'r: 't,
-{
+) -> Result<bool, ParseError> {
     if !parser.start_of_line() {
         return Ok(false);
     }
@@ -2423,12 +2399,12 @@ where
                 continue;
             }
             let source = close.full_text().inner();
-            let start = close.current().span.start;
+            let start = close.current().span_start();
             let end = source[start..]
                 .find('\n')
                 .map_or(source.len(), |offset| start + offset);
             *close_tail = Some(Cow::Borrowed(source[start..end].trim_end_matches('\r')));
-            while close.current().span.start < end
+            while close.current().span_start() < end
                 && close.current().token != Token::InputEnd
             {
                 close.step()?;
@@ -2463,7 +2439,7 @@ fn consume_owner_prefix(
     match owner {
         LineOwner::Quote { depth } => {
             if parser.current().token != Token::Quote
-                || parser.current().slice.len() != depth
+                || parser.current_slice().len() != depth
             {
                 return Ok(false);
             }
@@ -2482,7 +2458,7 @@ fn consume_owner_prefix(
         LineOwner::List { depth, ltype } => {
             if depth > 0 {
                 if parser.current().token != Token::Whitespace
-                    || parser.current().slice.len() != depth
+                    || parser.current_slice().len() != depth
                 {
                     return Ok(false);
                 }
@@ -2656,7 +2632,7 @@ mod tests {
 
         let mut openers = 0;
         while parser.current().token != Token::InputEnd {
-            let start = parser.current().span.start;
+            let start = parser.current().span_start();
             if parser.current().token == Token::LeftBlock
                 && source[start..].starts_with("[[div]]")
             {
@@ -2738,7 +2714,7 @@ mod targeted_line_owner_tests {
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items,
+            items: Box::new(items),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: false,
             wikidot_marker_head_spawn: false,
@@ -2748,7 +2724,7 @@ mod targeted_line_owner_tests {
 
     fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
         ListItem::Elements {
-            elements,
+            elements: Box::new(elements),
             attributes: AttributeMap::new(),
         }
     }
@@ -2939,7 +2915,7 @@ mod targeted_line_owner_tests {
         partition_hoisted_elements(
             vec![
                 Element::Partial(PartialElement::ListItem(ListItem::Elements {
-                    elements: vec![Element::Text(cow!("x"))],
+                    elements: Box::new(vec![Element::Text(cow!("x"))]),
                     attributes: AttributeMap::new(),
                 })),
                 Element::Partial(PartialElement::ListItem(ListItem::SubList {
@@ -2984,11 +2960,11 @@ mod targeted_line_owner_tests {
         let mut elements = vec![Element::LineBreak];
         trim_trailing_physical_break(&mut elements);
         assert!(elements.is_empty());
-        let mut elements = vec![Element::Container(Container::new(
+        let mut elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             vec![Element::LineBreak],
             AttributeMap::new(),
-        ))];
+        )))];
         trim_trailing_physical_break(&mut elements);
         assert!(
             crate::test::element_container(&elements[0])
@@ -3098,12 +3074,12 @@ mod targeted_line_owner_batch5_tests {
     fn line_owner_batch5_literal_list_alignment_non_actionable() {
         use crate::parsing::ExtractedToken;
 
-        fn tok<'a>(
+        fn tok(
             token: Token,
-            slice: &'a str,
+            slice: &str,
             span: std::ops::Range<usize>,
-        ) -> ExtractedToken<'a> {
-            ExtractedToken { token, slice, span }
+        ) -> ExtractedToken {
+            ExtractedToken::new(token, slice, span)
         }
 
         let source = "\u{5b}\u{5b}\u{5b}\u{5b}iftags -zzz]]=\u{5b}\u{5b}/iftags]]]]\nbody\n\u{5b}\u{5b}/=]]";
@@ -3163,7 +3139,7 @@ mod targeted_line_owner_batch5_tests {
 
         let source = "abc\n\n";
         let tok =
-            |token, slice: &'static str, span| ExtractedToken { token, slice, span };
+            |token, slice: &'static str, span| ExtractedToken::new(token, slice, span);
         let custom = crate::tokenize(source).with_tokens(vec![
             tok(Token::Identifier, "abc", 0..3),
             tok(Token::LineBreak, "\n", 3..4),
@@ -3214,9 +3190,9 @@ mod targeted_line_owner_batch5_tests {
         assert!(dissolve_list_items(None, false).is_empty());
         let non_list_sub = Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::SubList {
+            items: Box::new(vec![ListItem::SubList {
                 element: Box::new(Element::LineBreak),
-            }],
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,

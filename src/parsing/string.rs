@@ -25,10 +25,7 @@ use crate::parsing::rule::Rule;
 use crate::parsing::{ParseError, ParseErrorKind, Parser, Token};
 use std::borrow::Cow;
 
-impl<'r, 't> Parser<'r, 't>
-where
-    'r: 't,
-{
+impl<'r, 't> Parser<'r, 't> {
     pub fn get_quoted_string(&mut self, rule: Rule) -> Result<Cow<'t, str>, ParseError> {
         let escaped = self.get_quoted_string_escaped(rule)?;
         let value = parse_string(escaped);

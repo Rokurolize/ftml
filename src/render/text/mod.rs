@@ -360,11 +360,11 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
         let mut element = Element::Text(cow!("deep"));
         for _ in 0..70 {
-            element = Element::Container(Container::new(
+            element = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![element],
                 AttributeMap::new(),
-            ));
+            )));
         }
         let elements = vec![element];
         assert_eq!(

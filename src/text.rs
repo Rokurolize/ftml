@@ -56,8 +56,8 @@ impl<'t> FullText<'t> {
         start_token: &ExtractedToken,
         end_token: &ExtractedToken,
     ) -> &'t str {
-        let start = start_token.span.start;
-        let end = end_token.span.end;
+        let start = start_token.span_start();
+        let end = end_token.span_end();
         self.slice_impl("full", start, end)
     }
 
@@ -79,9 +79,14 @@ impl<'t> FullText<'t> {
         start_token: &ExtractedToken,
         end_token: &ExtractedToken,
     ) -> &'t str {
-        let start = start_token.span.start;
-        let end = end_token.span.start;
+        let start = start_token.span_start();
+        let end = end_token.span_start();
         self.slice_impl("partial", start, end)
+    }
+
+    /// Slices the source range covered by one token.
+    pub fn slice_token(&self, token: &ExtractedToken) -> &'t str {
+        self.slice_impl("token", token.span_start(), token.span_end())
     }
 
     /// Slices an arbitrary byte range of the full text.
@@ -114,11 +119,7 @@ fn slice() {
 
     macro_rules! range {
         ($span:expr) => {
-            &ExtractedToken {
-                token: Token::Other,
-                slice: &text[$span],
-                span: $span,
-            }
+            &ExtractedToken::new(Token::Other, &text[$span], $span)
         };
     }
 
@@ -143,11 +144,7 @@ fn slice_invalid() {
 
     macro_rules! range {
         ($span:expr) => {
-            &ExtractedToken {
-                token: Token::Other,
-                slice: &text[$span],
-                span: $span,
-            }
+            &ExtractedToken::new(Token::Other, &text[$span], $span)
         };
     }
 
@@ -164,11 +161,7 @@ fn slice_partial_invalid() {
 
     macro_rules! range {
         ($span:expr) => {
-            &ExtractedToken {
-                token: Token::Other,
-                slice: &text[$span],
-                span: $span,
-            }
+            &ExtractedToken::new(Token::Other, &text[$span], $span)
         };
     }
 

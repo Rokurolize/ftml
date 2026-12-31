@@ -97,11 +97,11 @@ mod targeted_tests {
     fn elements_to_owned_dispatches_deep_trees_to_the_bounded_stack() {
         let mut deep = Element::Text(cow!("leaf"));
         for _ in 0..70 {
-            deep = Element::Container(Container::new(
+            deep = Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![deep],
                 AttributeMap::new(),
-            ));
+            )));
         }
         let owned = elements_to_owned(std::slice::from_ref(&deep));
         assert_eq!(owned.len(), 1);

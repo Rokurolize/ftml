@@ -31,17 +31,14 @@ pub(super) struct CellCrossingScript<'t> {
 pub(super) fn try_consume_cell_crossing_script<'r, 't>(
     parser: &mut Parser<'r, 't>,
     searched_until: &mut usize,
-) -> Result<Option<CellCrossingScript<'t>>, ParseError>
-where
-    'r: 't,
-{
-    let delimiter = match parser.current().slice.as_bytes() {
+) -> Result<Option<CellCrossingScript<'t>>, ParseError> {
+    let delimiter = match parser.current_slice().as_bytes() {
         [b',', b',', ..] => b',',
         [b'^', b'^', ..] => b'^',
         _ => return Ok(None),
     };
     let source = parser.full_text().inner();
-    let open = parser.current().span.start;
+    let open = parser.current().span_start();
     if open < *searched_until || !script_crosses_cell(source, open, searched_until) {
         return Ok(None);
     }
@@ -50,7 +47,7 @@ where
     let mut body = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_break = false;
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     parser.step()?;
     if opener_end > body_start {
         body.push(text!(&source[body_start..opener_end]));
@@ -71,7 +68,11 @@ where
         (ContainerType::Superscript, Token::Superscript)
     };
     Ok(Some(CellCrossingScript {
-        element: Element::Container(Container::new(ctype, body, AttributeMap::new())),
+        element: Element::Container(Box::new(Container::new(
+            ctype,
+            body,
+            AttributeMap::new(),
+        ))),
         closer,
         errors,
     }))

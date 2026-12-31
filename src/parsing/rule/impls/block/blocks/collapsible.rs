@@ -96,10 +96,7 @@ pub(crate) fn parse_collapsible_head<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
     in_head: bool,
-) -> Result<(CollapsibleHead<'t>, BlockBodyStart), ParseError>
-where
-    'r: 't,
-{
+) -> Result<(CollapsibleHead<'t>, BlockBodyStart), ParseError> {
     let (mut arguments, body_start) =
         parser.get_head_map_with_body_start_wikidot(&BLOCK_COLLAPSIBLE, in_head)?;
     let show_text = wikidot_collapsible_label(&mut arguments, "show");
@@ -143,11 +140,11 @@ fn wikidot_reopen_body_paragraphs<'t>(body: Vec<Element<'t>>) -> Vec<Element<'t>
     if !inline_only {
         return body;
     }
-    vec![Element::Container(Container::new(
+    vec![Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         body,
         AttributeMap::new(),
-    ))]
+    )))]
 }
 
 /// The rest of the heading line after a same-line collapsible closer. Live
@@ -174,7 +171,7 @@ fn collect_wikidot_heading_line_tail_after_close<'r, 't>(
         ));
     }
     let line_end = parser
-        .wikidot_heading_line_range(parser.current().span.start)
+        .wikidot_heading_line_range(parser.current().span_start())
         .map(|(_, end)| end)
         .unwrap_or_else(|| parser.full_text().inner().len());
     let conditions = [
@@ -235,7 +232,7 @@ fn collect_wikidot_heading_line_tail<'r, 't>(
             false,
         ));
     }
-    let current = parser.current().span.start;
+    let current = parser.current().span_start();
     let line_end = parser
         .wikidot_heading_line_range(opener_start)
         .map(|(_, end)| end)
@@ -274,11 +271,11 @@ fn wrap_collapsible_heading_tail<'t>(tail: Vec<Element<'t>>) -> Vec<Element<'t>>
     if tail.is_empty() {
         tail
     } else {
-        vec![Element::Container(Container::new(
+        vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             tail,
             AttributeMap::new(),
-        ))]
+        )))]
     }
 }
 
@@ -438,8 +435,8 @@ fn parse_fn<'r, 't>(
     // L85: the dispatcher consumes the head and any trailing spaces before
     // entry, so capture the head-end line break position now; live keeps a
     // break for trailing spaces after a collapsible head (z-head-trail-space-c).
-    let wikidot_head_break_at =
-        (parser.current().token == Token::LineBreak).then(|| parser.current().span.start);
+    let wikidot_head_break_at = (parser.current().token == Token::LineBreak)
+        .then(|| parser.current().span_start());
     let before_head_break = parser.clone();
     let (head, mut body_start) = parse_collapsible_head(parser, name, in_head)?;
     // L85: detect trailing spaces after the head from source: the head-end
@@ -464,18 +461,20 @@ fn parse_fn<'r, 't>(
         let label_empty = reopen_heading.label_empty;
         let reopen_label_had_trailing_space = reopen_heading.label_had_trailing_space;
         let shell = WikidotBlockShell::Collapsible {
-            head: opener_start,
-            start_open: head.start_open,
-            show_text: head.show_text,
-            hide_text: head.hide_text,
-            show_top: head.show_top,
-            show_bottom: head.show_bottom,
-            reopen_heading: Some(reopen_heading),
+            head: crate::tree::byte_index_u32(opener_start),
+            data: Box::new(crate::tree::WikidotCollapsibleShellData {
+                start_open: head.start_open,
+                show_text: head.show_text,
+                hide_text: head.hide_text,
+                show_top: head.show_top,
+                show_bottom: head.show_bottom,
+                reopen_heading: Some(reopen_heading),
+            }),
             outer_close_eof: false,
         };
         let mut elements =
             vec![Element::Partial(PartialElement::WikidotBlockOpen(shell))];
-        let current = parser.current().span.start;
+        let current = parser.current().span_start();
         let source = parser.full_text().inner();
         let same_line_closer = parser
             .wikidot_heading_pair_same_line_closer(opener_start)
@@ -488,7 +487,9 @@ fn parse_fn<'r, 't>(
             });
         let mut errors = Vec::new();
         let close = Element::Partial(PartialElement::WikidotBlockClose(
-            crate::tree::WikidotBlockCloseKind::Collapsible { head: opener_start },
+            crate::tree::WikidotBlockCloseKind::Collapsible {
+                head: crate::tree::byte_index_u32(opener_start),
+            },
         ));
         if let Some(stop) = same_line_closer {
             let conditions = [
@@ -532,22 +533,22 @@ fn parse_fn<'r, 't>(
                     .insert(WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER, cow!(""));
             }
             elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                body_elements,
+                Box::new(body_elements),
             )));
             elements.push(close);
             if line_tail.is_empty() {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    line_tail,
+                    Box::new(line_tail),
                 )));
             } else {
                 let mut tail_attributes = AttributeMap::new();
                 tail_attributes.insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         line_tail,
                         tail_attributes,
-                    ))],
+                    )))]),
                 )));
             }
             return ok!(false; Elements::Multiple(elements), errors);
@@ -585,7 +586,7 @@ fn parse_fn<'r, 't>(
             }
             if label_empty {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    body,
+                    Box::new(body),
                 )));
                 elements.push(Element::Partial(
                     PartialElement::WikidotCollapsibleHeadingEnd,
@@ -603,7 +604,7 @@ fn parse_fn<'r, 't>(
                         .insert(WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER, cow!(""));
                 }
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    body_elements,
+                    Box::new(body_elements),
                 )));
             }
             elements.push(close);
@@ -615,7 +616,7 @@ fn parse_fn<'r, 't>(
         if tail_inside_heading {
             if !tail.item.is_empty() {
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    tail.item,
+                    Box::new(tail.item),
                 )));
             }
             elements.push(Element::Partial(
@@ -630,11 +631,11 @@ fn parse_fn<'r, 't>(
                 tail_attributes
                     .insert(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_PARAGRAPH_MARKER, cow!(""));
                 elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-                    vec![Element::Container(Container::new(
+                    Box::new(vec![Element::Container(Box::new(Container::new(
                         ContainerType::Paragraph,
                         tail.item,
                         tail_attributes,
-                    ))],
+                    )))]),
                 )));
             }
         }
@@ -655,7 +656,7 @@ fn parse_fn<'r, 't>(
         let (body_elements, mut body_errors, _) = body?.into();
         errors.append(&mut body_errors);
         elements.push(Element::Partial(PartialElement::WikidotCollapsibleTail(
-            wikidot_heading_collapsible_body(body_elements),
+            Box::new(wikidot_heading_collapsible_body(body_elements)),
         )));
         elements.push(close);
         return ok!(false; Elements::Multiple(elements), errors);
@@ -666,13 +667,15 @@ fn parse_fn<'r, 't>(
     {
         consume_wikidot_flat_head_break(parser, true)?;
         let shell = WikidotBlockShell::Collapsible {
-            head: opener_start,
-            start_open: head.start_open,
-            show_text: head.show_text,
-            hide_text: head.hide_text,
-            show_top: head.show_top,
-            show_bottom: head.show_bottom,
-            reopen_heading: None,
+            head: crate::tree::byte_index_u32(opener_start),
+            data: Box::new(crate::tree::WikidotCollapsibleShellData {
+                start_open: head.start_open,
+                show_text: head.show_text,
+                hide_text: head.hide_text,
+                show_top: head.show_top,
+                show_bottom: head.show_bottom,
+                reopen_heading: None,
+            }),
             outer_close_eof: parser.wikidot_pair_closer_on_heading_line(&pair),
         };
         return ok!(Element::Partial(PartialElement::WikidotBlockOpen(shell)));
@@ -739,7 +742,7 @@ fn parse_fn<'r, 't>(
         return ok!(false; head.into_element(Vec::new()));
     }
     let in_quote_rows = parser.in_native_blockquote_line();
-    let body_start_byte = parser.current().span.start;
+    let body_start_byte = parser.current().span_start();
     let borrowed_quote_rows = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()
         && parser.quote_body_cursor().is_none()
@@ -918,11 +921,11 @@ fn parse_fn<'r, 't>(
         && matches!(collected_suffix.first(), Some(Element::Text(_)))
     {
         let body = std::mem::take(&mut collected_suffix);
-        elements = vec![Element::Container(Container::new(
+        elements = vec![Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
             body,
             AttributeMap::new(),
-        ))];
+        )))];
     }
 
     let mut element = head.into_element_with_unfolded_tail(elements, unfolded_tail_start);
@@ -1177,11 +1180,11 @@ mod tests {
 
     #[test]
     fn collapsible_span_scope_helper_detects_span_containers() {
-        let span = Element::Container(Container::new(
+        let span = Element::Container(Box::new(Container::new(
             ContainerType::Span,
             vec![text!("x")],
             AttributeMap::new(),
-        ));
+        )));
         assert!(wikidot_collapsible_body_completes_span_scope(&[span]));
         assert!(!wikidot_collapsible_body_completes_span_scope(&[text!(
             "x"
@@ -1292,7 +1295,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\nviewer";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 13 {
+        while parser.current().span_start() < 13 {
             parser.step().unwrap();
         }
         parser.set_pending_wikidot_collapsible_closer(true);
@@ -1318,7 +1321,7 @@ mod targeted_batch6_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let inner_head = source.find("+ \u{5b}\u{5b}collapsible").unwrap() + 2;
         let tail_pos = source.find("tail").unwrap();
-        while parser.current().span.start < tail_pos {
+        while parser.current().span_start() < tail_pos {
             parser.step().unwrap();
         }
         let tail = super::collect_wikidot_heading_line_tail(&mut parser, inner_head)
@@ -1349,17 +1352,16 @@ mod targeted_batch6_tests {
     fn collapsible_batch6_inline_quote_suffix_removes_text_newline() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "> \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]y";
-        let y_pos = source.rfind('y').unwrap();
+        let source = "> \u{5b}\u{5b}collapsible]]\u{5b}\u{5b}/collapsible]]\n";
+        let y_pos = source.len() - 1;
         let tokenization = crate::tokenize(source);
         let tokens: Vec<_> = tokenization
             .tokens()
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == y_pos {
+                if token.span_start() == y_pos {
                     token.token = Token::Other;
-                    token.slice = "\n";
                 }
                 token
             })

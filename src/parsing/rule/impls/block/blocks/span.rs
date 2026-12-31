@@ -95,7 +95,7 @@ fn wikidot_blank_body_span_in_footnote(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let Some(rest) = source.get(body_start..) else {
         return false;
     };
@@ -181,7 +181,7 @@ fn parse_fn<'r, 't>(
         });
         if space_only_head {
             clear_wikidot_space_only_fused_open(parser, opener_start, name)?;
-            if source[parser.current().span.start..]
+            if source[parser.current().span_start()..]
                 .starts_with("[!--ftml-residual-bracket--]]")
             {
                 consume_valid_comment(parser)?;
@@ -200,7 +200,7 @@ fn parse_fn<'r, 't>(
                 .take_while(|byte| *byte == b']')
                 .count();
             let end = close_start + close_len;
-            while close_len > 2 && parser.current().span.start < end {
+            while close_len > 2 && parser.current().span_start() < end {
                 parser.step()?;
             }
         }
@@ -209,7 +209,7 @@ fn parse_fn<'r, 't>(
         Cow::Borrowed("")
     } else {
         Cow::Borrowed(
-            &parser.full_text().inner()[opener_start..parser.current().span.start],
+            &parser.full_text().inner()[opener_start..parser.current().span_start()],
         )
     };
     let scored_starts_next_physical_line = flag_score
@@ -283,7 +283,7 @@ fn parse_fn<'r, 't>(
             && let Some(close_start) =
                 wikidot_scored_span_single_list_line_before_blank_list(
                     parser.full_text().inner(),
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 )
         {
             if parser.current().token == Token::LineBreak {
@@ -295,7 +295,7 @@ fn parse_fn<'r, 't>(
             let prev_single = parser.in_wikidot_single_line_content();
             parser.set_in_wikidot_single_line_content(true);
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < close_start
+                && parser.current().span_start() < close_start
             {
                 let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
                 errors.extend(errs);
@@ -318,7 +318,7 @@ fn parse_fn<'r, 't>(
             parser.clear_start_of_line();
             let container =
                 Container::new(ContainerType::Span, body_elements, attributes);
-            return ok!(true; Element::Container(container), errors);
+            return ok!(true; Element::Container(Box::new(container)), errors);
         }
         if flag_score
             && !post_footnoteblock_close
@@ -327,7 +327,7 @@ fn parse_fn<'r, 't>(
             && parser.body_end_boundary_depth() == 0
             && let Some(close_start) = wikidot_scored_span_ends_list_into_size_line(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             )
             && let Some((elems, errs)) =
                 parse_wikidot_scored_span_ends_list_into_size_line(
@@ -344,7 +344,7 @@ fn parse_fn<'r, 't>(
             && wikidot_scored_span_list_before_blockquote(
                 parser.full_text().inner(),
                 opener_start,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
         {
             let prev_single_line = parser.in_wikidot_single_line_content();
@@ -380,11 +380,11 @@ fn parse_fn<'r, 't>(
             } else {
                 ok!(
                     true;
-                    Elements::Single(Element::Container(Container::new(
+                    Elements::Single(Element::Container(Box::new(Container::new(
                         ContainerType::Span,
                         inline,
                         attributes,
-                    ))),
+                    )))),
                     errors
                 )
             };
@@ -403,7 +403,7 @@ fn parse_fn<'r, 't>(
             }
             let source = parser.full_text().inner();
             if ScoredConstruct::Span
-                .nested_closer(source, parser.current().span.start)
+                .nested_closer(source, parser.current().span_start())
                 .is_some_and(|closer| {
                     super::anchor::wikidot_preceded_by_underscore_break(
                         source,
@@ -431,7 +431,7 @@ fn parse_fn<'r, 't>(
             || leading_break_separator;
         let span = Element::Partial(PartialElement::InlineSpanOpen(
             attributes,
-            head_source,
+            Box::new(head_source),
             leading_separator,
         ));
         if in_head
@@ -455,7 +455,7 @@ fn parse_fn<'r, 't>(
             && parser.full_text().inner()[..opener_start].ends_with('\n')
             && !wikidot_close_followed_by_horiz_ws_break(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
                 b"[[/span]]",
             )
         {
@@ -540,12 +540,9 @@ fn parse_fn<'r, 't>(
 fn wikidot_span_has_sufficient_closers<'r, 't>(
     parser: &Parser<'r, 't>,
     needed: usize,
-) -> bool
-where
-    'r: 't,
-{
+) -> bool {
     const CACHE_LT2: &str = "wikidot-span-closers-lt2";
-    let start_pos = parser.current().span.start;
+    let start_pos = parser.current().span_start();
     if needed >= 2
         && parser.block_end_scan_outcome((CACHE_LT2, start_pos, false)) == Some(false)
     {
@@ -558,7 +555,7 @@ where
     loop {
         crate::work::record_work(1);
         if needed == 2 {
-            visited_for_lt2.push((scan.current().span.start, false));
+            visited_for_lt2.push((scan.current().span_start(), false));
         }
         if scan.skip_discarded_iftags_segment(false) {
             continue;
@@ -608,10 +605,7 @@ where
     }
 }
 
-fn wikidot_mark_scored_span_close<'r, 't>(parser: &Parser<'r, 't>)
-where
-    'r: 't,
-{
+fn wikidot_mark_scored_span_close<'r, 't>(parser: &Parser<'r, 't>) {
     let mut scan = parser.clone();
     loop {
         crate::work::record_work(1);
@@ -631,7 +625,7 @@ where
         match scan.current().token {
             Token::InputEnd => return,
             Token::LeftBlockEnd => {
-                let close_start = scan.current().span.start;
+                let close_start = scan.current().span_start();
                 let mut close = scan.clone();
                 if let Ok((name, _)) = close.get_wikidot_end_block_with_residual()
                     && name.eq_ignore_ascii_case("span")
@@ -652,7 +646,7 @@ fn wikidot_span_close_then_simple_table_delimiter_on_same_line(
     close: &mut Parser,
 ) -> bool {
     let text = close.full_text().inner();
-    let rest_start = close.current().span.start;
+    let rest_start = close.current().span_start();
     let line_end = text[rest_start..]
         .find(['\r', '\n'])
         .map(|offset| rest_start + offset)
@@ -665,14 +659,11 @@ fn wikidot_span_close_then_simple_table_delimiter_on_same_line(
         .is_some_and(|suffix| suffix.starts_with("||"))
 }
 
-fn has_wikidot_composite_span_close_on_line<'r, 't>(parser: &Parser<'r, 't>) -> bool
-where
-    'r: 't,
-{
+fn has_wikidot_composite_span_close_on_line<'r, 't>(parser: &Parser<'r, 't>) -> bool {
     let mut scan = parser.clone();
     let mut traversed_token_starts = Vec::new();
     loop {
-        let token_start = scan.current().span.start;
+        let token_start = scan.current().span_start();
         if let Some(outcome) = parser.wikidot_composite_span_close_outcome(token_start) {
             parser.cache_wikidot_composite_span_close_outcomes(
                 &traversed_token_starts,
@@ -785,7 +776,7 @@ fn wikidot_body_leading_separator(parser: &Parser<'_, '_>, opener_start: usize) 
         return false;
     }
     let source = parser.full_text().inner();
-    source[..parser.current().span.start]
+    source[..parser.current().span_start()]
         .rfind("]]")
         .map(|close| close + 2)
         .is_some_and(|body_start| {
@@ -884,10 +875,7 @@ fn parse_wikidot_scored_span_ends_list_into_size_line<'r, 't>(
     mut attributes: crate::tree::AttributeMap<'t>,
     head_source: Cow<'t, str>,
     close_start: usize,
-) -> Option<(Elements<'t>, Vec<ParseError>)>
-where
-    'r: 't,
-{
+) -> Option<(Elements<'t>, Vec<ParseError>)> {
     let mut probe = parser.clone();
     if probe.current().token == Token::Whitespace {
         probe.step().ok()?;
@@ -902,7 +890,7 @@ where
     attributes.insert(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE, cow!(""));
     let open_span = Element::Partial(PartialElement::InlineSpanOpen(
         attributes,
-        head_source,
+        Box::new(head_source),
         false,
     ));
 
@@ -912,10 +900,10 @@ where
     probe.enter_wikidot_span_body(true);
 
     while probe.current().token != Token::InputEnd
-        && probe.current().span.start < close_start
+        && probe.current().span_start() < close_start
     {
         if probe.current().token == Token::LineBreak {
-            let next_start = probe.current().span.end;
+            let next_start = probe.current().span_end();
             probe.step().ok()?;
             if next_start >= close_start {
                 break;
@@ -923,12 +911,12 @@ where
             stack.push_element(Element::LineBreak, true);
             continue;
         }
-        let before = probe.current().span.start;
+        let before = probe.current().span_start();
         let Ok(parsed) = crate::parsing::consume::consume(&mut probe) else {
             return None;
         };
         let (elems, errs, paragraph_safe) = parsed.into();
-        if probe.current().span.start == before {
+        if probe.current().span_start() == before {
             return None;
         }
         errors.extend(errs);
@@ -939,7 +927,7 @@ where
             stack.push_element(elem, paragraph_safe);
         }
     }
-    if probe.current().span.start != close_start {
+    if probe.current().span_start() != close_start {
         return None;
     }
     let _ = probe.get_end_block().ok()?;
@@ -950,9 +938,9 @@ where
     probe.step().ok()?;
 
     let mut out = stack.into_elements();
-    out.push(Element::Partial(PartialElement::InlineSpanClose(
+    out.push(Element::Partial(PartialElement::InlineSpanClose(Box::new(
         Cow::Borrowed("[[/span]]"),
-    )));
+    ))));
 
     let Ok(size_parsed) = super::super::RULE_BLOCK.try_consume(&mut probe) else {
         return None;
@@ -969,12 +957,12 @@ where
         probe.current().token,
         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
     ) {
-        let before = probe.current().span.start;
+        let before = probe.current().span_start();
         let Ok(parsed) = crate::parsing::consume::consume(&mut probe) else {
             return None;
         };
         let (elems, errs, paragraph_safe) = parsed.into();
-        if !paragraph_safe || probe.current().span.start == before {
+        if !paragraph_safe || probe.current().span_start() == before {
             return None;
         }
         errors.extend(errs);
@@ -983,11 +971,11 @@ where
     if probe.current().token == Token::LineBreak {
         probe.step().ok()?;
     }
-    out.push(Element::Container(Container::new(
+    out.push(Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         next_para_elems,
         crate::tree::AttributeMap::new(),
-    )));
+    ))));
 
     parser.update(&probe);
     Some((Elements::Multiple(out), errors))
@@ -1037,7 +1025,7 @@ pub(super) fn wikidot_head_source<'r, 't>(
     opener_start: usize,
 ) -> Cow<'t, str> {
     let source = parser.full_text().inner();
-    let end = parser.current().span.start;
+    let end = parser.current().span_start();
     if opener_start > end {
         return Cow::Borrowed("");
     }
@@ -1093,16 +1081,13 @@ mod targeted_span_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'a> {
-        ExtractedToken {
-            token: kind,
-            slice,
-            span,
-        }
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     fn slot(range: std::ops::Range<usize>) -> GeneratedInput {
@@ -1280,7 +1265,7 @@ mod targeted_span_tests {
 
         let tokenization = crate::tokenize("[[span_]] \nx[[/span]]");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance to body");
         }
         let result = parse_wikidot_scored_span_ends_list_into_size_line(
@@ -1354,7 +1339,7 @@ mod targeted_span_tests {
             let body_start = source.find("[[span_]]").map(|i| i + 9).unwrap_or(0);
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < body_start {
+            while parser.current().span_start() < body_start {
                 parser.step().expect("advance to body");
             }
             let _ = parse_wikidot_scored_span_ends_list_into_size_line(
@@ -1446,7 +1431,7 @@ mod targeted_span_tests {
         let tokenization = crate::tokenize(source);
         let mut tokens = tokenization.tokens().to_vec();
         for token in &mut tokens {
-            if token.token == Token::RightBracket && token.span.start == 37 {
+            if token.token == Token::RightBracket && token.span_start() == 37 {
                 token.token = Token::Identifier;
             }
         }
@@ -1487,7 +1472,7 @@ mod targeted_span_tests {
         let source = "\u{5b}\u{5b}span_]] \n\nx\u{5b}\u{5b}/span]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance to whitespace");
         }
         let _ = parse_fn(&mut parser, "span", 0, false, true, false);
@@ -1540,7 +1525,7 @@ mod targeted_span_tests {
             let body_start = source.find("\u{5b}\u{5b}span_]]").expect("span opener") + 9;
             let tokenization = crate::tokenize(&source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < body_start {
+            while parser.current().span_start() < body_start {
                 parser.step().expect("advance to body");
             }
             let _ = parse_wikidot_scored_span_ends_list_into_size_line(
@@ -1585,7 +1570,7 @@ mod targeted_span_tests {
             token(Token::InputEnd, "", 21..21),
         ]);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().expect("advance to head");
         }
         let _ = parse_fn(&mut parser, "span", 0, false, false, true);
@@ -1623,7 +1608,7 @@ mod targeted_span_tests {
         ));
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < body_start {
+        while parser.current().span_start() < body_start {
             parser.step().expect("advance to body");
         }
         let success = parse_fn(&mut parser, "span", opener_start, false, true, false)
@@ -1665,7 +1650,7 @@ mod targeted_span_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < body_start {
+        while parser.current().span_start() < body_start {
             parser.step().expect("advance to body");
         }
         assert!(
@@ -1689,7 +1674,7 @@ mod targeted_span_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < body_start {
+        while parser.current().span_start() < body_start {
             parser.step().expect("advance to body");
         }
         assert!(
@@ -1707,7 +1692,7 @@ mod targeted_span_tests {
         let body_start = source.find("\u{5b}\u{5b}span_]]").expect("span opener") + 9;
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < body_start {
+        while parser.current().span_start() < body_start {
             parser.step().expect("advance to body");
         }
         assert!(

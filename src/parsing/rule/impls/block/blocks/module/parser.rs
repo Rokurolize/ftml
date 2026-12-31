@@ -21,10 +21,7 @@
 use super::ModuleRule;
 use crate::parsing::Parser;
 
-impl<'r, 't> Parser<'r, 't>
-where
-    'r: 't,
-{
+impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub fn set_module(&mut self, module_rule: &ModuleRule) {
         debug!("Running module rule {} for these tokens", module_rule.name);

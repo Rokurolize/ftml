@@ -991,9 +991,9 @@ pub struct Parser<'r, 't> {
     settings: &'r WikitextSettings,
     user_info: UserInfoResolverRef<'r>,
 
-    current: &'r ExtractedToken<'t>,
-    remaining: &'r [ExtractedToken<'t>],
-    tokens: &'r [ExtractedToken<'t>],
+    current: &'r ExtractedToken,
+    remaining: &'r [ExtractedToken],
+    tokens: &'r [ExtractedToken],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -1252,7 +1252,7 @@ fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usiz
 }
 
 fn triple_run_close_events(
-    tokens: &[ExtractedToken<'_>],
+    tokens: &[ExtractedToken],
     token: Token,
     delimiter: u8,
     bytes: &[u8],
@@ -1279,22 +1279,24 @@ fn triple_run_close_events(
 
     for (index, closer) in tokens.iter().enumerate() {
         if closer.token != token
-            || closer.span.end - closer.span.start != 2
-            || closer.span.start == 0
-            || !matches!(bytes[closer.span.start - 1], b' ' | b'\t')
+            || closer.span_end() - closer.span_start() != 2
+            || closer.span_start() == 0
+            || !matches!(bytes[closer.span_start() - 1], b' ' | b'\t')
         {
             continue;
         }
-        let run_start = closer.span.start;
+        let run_start = closer.span_start();
         let mut run_end = run_start;
         for following in &tokens[index..] {
-            if following.span.start != run_end
-                || following.slice.is_empty()
-                || !following.slice.bytes().all(|byte| byte == delimiter)
+            if following.span_start() != run_end
+                || following.is_empty()
+                || !bytes[following.span()]
+                    .iter()
+                    .all(|&byte| byte == delimiter)
             {
                 break;
             }
-            run_end = following.span.end;
+            run_end = following.span_end();
         }
         if run_end - run_start >= 3 {
             events.push((index, run_end));
@@ -1570,7 +1572,7 @@ impl<'r, 't> Parser<'r, 't> {
             .memos
             .borrow()
             .wikidot_inline_markers
-            .role_at_byte(current.span.start)
+            .role_at_byte(current.span_start())
             .cloned()
     }
 
@@ -2150,7 +2152,7 @@ impl<'r, 't> Parser<'r, 't> {
     /// ahead of the current position (the post-list text belongs to its
     /// body even though the gate's boundary is not on the stack).
     pub(crate) fn has_pending_iftags_end_ahead(&self) -> bool {
-        let here = self.current().span.start;
+        let here = self.current().span_start();
         self.shared
             .store
             .cursor
@@ -3616,7 +3618,7 @@ impl<'r, 't> Parser<'r, 't> {
                 | Token::InputEnd
                 | Token::LeftBlock
                 | Token::LeftBlockEnd => return None,
-                _ => name.push_str(token.slice),
+                _ => name.push_str(self.token_slice(token)),
             }
             scan += 1;
         }
@@ -3639,7 +3641,7 @@ impl<'r, 't> Parser<'r, 't> {
                 return Ok(None);
             };
             match token.token {
-                Token::RightBlock => break token.span.end,
+                Token::RightBlock => break token.span_end(),
                 Token::LineBreak
                 | Token::ParagraphBreak
                 | Token::InputEnd
@@ -3649,7 +3651,7 @@ impl<'r, 't> Parser<'r, 't> {
             }
             scan += 1;
         };
-        let text = &self.full_text().inner()[self.current.span.start..head_end];
+        let text = &self.full_text().inner()[self.current.span_start()..head_end];
         for _ in 0..=scan {
             self.step()?;
         }
@@ -3664,7 +3666,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn quote_body_owns_current_line(&self) -> bool {
         self.quote_body_cursor.is_some_and(|cursor| {
             let source = self.full_text.inner();
-            let before = &source[..self.current().span.start.min(source.len())];
+            let before = &source[..self.current().span_start().min(source.len())];
             let line = before.rsplit('\n').next().unwrap_or(before);
             line.bytes().take_while(|byte| *byte == b'>').count() == cursor.required_depth
         })
@@ -3689,6 +3691,16 @@ impl<'r, 't> Parser<'r, 't> {
         self.full_text
     }
 
+    #[inline]
+    pub(crate) fn token_slice(&self, token: &ExtractedToken) -> &'t str {
+        token.slice_in(self.full_text.inner())
+    }
+
+    #[inline]
+    pub(crate) fn current_slice(&self) -> &'t str {
+        self.token_slice(self.current)
+    }
+
     pub(crate) fn wikidot_size_opener_scan(
         &self,
         opener_start: usize,
@@ -3705,7 +3717,7 @@ impl<'r, 't> Parser<'r, 't> {
         match self.current.token {
             Token::GeneratedPageLink | Token::GeneratedTagLinks => self
                 .delayed_markers
-                .get(&self.current.span.start)
+                .get(&self.current.span_start())
                 .and_then(DelayedMarker::generated),
             _ => None,
         }
@@ -3714,12 +3726,12 @@ impl<'r, 't> Parser<'r, 't> {
     #[inline]
     pub(crate) fn generated_for(
         &self,
-        token: &ExtractedToken<'_>,
+        token: &ExtractedToken,
     ) -> Option<&GeneratedInput> {
         match token.token {
             Token::GeneratedPageLink | Token::GeneratedTagLinks => self
                 .delayed_markers
-                .get(&token.span.start)
+                .get(&token.span_start())
                 .and_then(DelayedMarker::generated),
             _ => None,
         }
@@ -3862,7 +3874,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub(crate) fn current_at_source_line_start(&self) -> bool {
         let source = self.full_text.inner();
         let bytes = source.as_bytes();
-        let mut pos = self.current.span.start;
+        let mut pos = self.current.span_start();
         loop {
             match pos.checked_sub(1).map(|index| bytes[index]) {
                 None => return true,
@@ -3899,7 +3911,7 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return None;
         };
-        if content_start != self.current.span.start {
+        if content_start != self.current.span_start() {
             return None;
         }
 
@@ -4008,7 +4020,7 @@ impl<'r, 't> Parser<'r, 't> {
                 return Ok(Some(QuoteBodyLineStatus::Boundary));
             }
 
-            let physical_depth = prepared.current().slice.len();
+            let physical_depth = prepared.current_slice().len();
             if physical_depth < remaining_depth {
                 remaining_depth -= physical_depth;
                 prepared.step()?;
@@ -4021,7 +4033,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedContent {
-                            content_start: prepared.current().span.start,
+                            content_start: prepared.current().span_start(),
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
                     });
@@ -4060,7 +4072,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedContent {
-                            content_start: prepared.current().span.start,
+                            content_start: prepared.current().span_start(),
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
                     });
@@ -4068,7 +4080,7 @@ impl<'r, 't> Parser<'r, 't> {
                     prepared.quote_body_cursor = Some(QuoteBodyCursor {
                         required_depth: cursor.required_depth,
                         line_state: QuoteBodyLineState::PreparedResidual {
-                            token_start: prepared.current().span.start,
+                            token_start: prepared.current().span_start(),
                             stripped_depth: remaining_depth,
                         },
                         literal_residual_quotes: cursor.literal_residual_quotes,
@@ -4086,7 +4098,7 @@ impl<'r, 't> Parser<'r, 't> {
         physical_depth: usize,
     ) -> (usize, usize) {
         if let Some(cursor) = self.quote_body_cursor {
-            if let QuoteBodyLineState::PreparedResidual { token_start, stripped_depth } = cursor.line_state && token_start == self.current().span.start {
+            if let QuoteBodyLineState::PreparedResidual { token_start, stripped_depth } = cursor.line_state && token_start == self.current().span_start() {
                 return (physical_depth - stripped_depth, cursor.required_depth + physical_depth - stripped_depth);
             }
             if matches!(cursor.line_state, QuoteBodyLineState::PreparedContent { .. }) {
@@ -4102,7 +4114,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn mark_quote_body_prepared_at_current_line(&mut self) {
-        let content_start = self.current().span.start;
+        let content_start = self.current().span_start();
         if let Some(cursor) = self.quote_body_cursor.as_mut()
             && matches!(cursor.line_state, QuoteBodyLineState::NeedPrefix)
         {
@@ -4125,12 +4137,12 @@ impl<'r, 't> Parser<'r, 't> {
 
     #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor_at_current_line(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span.start }, literal_residual_quotes: false });
+        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: false });
     }
 
     #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor_at_current_line_with_literal_residuals(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span.start }, literal_residual_quotes: true });
+        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: true });
     }
 
     pub(crate) fn quote_body_current_is_literal_residual(&self) -> bool {
@@ -4140,14 +4152,14 @@ impl<'r, 't> Parser<'r, 't> {
                 line_state: QuoteBodyLineState::PreparedContent { content_start },
                 literal_residual_quotes: true,
                 ..
-            }) if content_start == self.current().span.start
+            }) if content_start == self.current().span_start()
                 && self.current().token == Token::Quote
         )
     }
 
     #[rustfmt::skip]
     pub(crate) fn quote_body_close_allowed_here(&self) -> bool {
-        matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::PreparedContent { content_start }, .. }) if content_start == self.current().span.start)
+        matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::PreparedContent { content_start }, .. }) if content_start == self.current().span_start())
     }
 
     pub(crate) fn quote_body_close_follows_only_literal_quotes(&self) -> bool {
@@ -4159,10 +4171,11 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        if content_start >= self.current().span.start {
+        if content_start >= self.current().span_start() {
             return false;
         }
-        let prefix = &self.full_text().inner()[content_start..self.current().span.start];
+        let prefix =
+            &self.full_text().inner()[content_start..self.current().span_start()];
         prefix.contains('>')
             && prefix
                 .chars()
@@ -4234,7 +4247,7 @@ impl<'r, 't> Parser<'r, 't> {
         else {
             return false;
         };
-        let here = self.current().span.start;
+        let here = self.current().span_start();
         if content_start >= here {
             return false;
         }
@@ -5292,7 +5305,7 @@ impl<'r, 't> Parser<'r, 't> {
             .borrow()
             .wikidot_list_closer_scans
             .get(&(
-                self.current().span.start,
+                self.current().span_start(),
                 same_kind,
                 ordered,
                 self.block_end_scan_context(),
@@ -5420,7 +5433,7 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_list_closer_scans
             .insert(
                 (
-                    self.current().span.start,
+                    self.current().span_start(),
                     same_kind,
                     ordered,
                     self.block_end_scan_context(),
@@ -6211,7 +6224,7 @@ impl<'r, 't> Parser<'r, 't> {
         delimiter: u8,
     ) -> Option<(usize, usize)> {
         let scan_start = if token == Token::Subscript {
-            self.current().span.end
+            self.current().span_end()
         } else {
             self.tokens.len() - self.remaining.len()
         };
@@ -6237,7 +6250,7 @@ impl<'r, 't> Parser<'r, 't> {
         let run_start = if token == Token::Subscript {
             event_position
         } else {
-            self.tokens[event_position].span.start
+            self.tokens[event_position].span_start()
         };
         Some((run_start, run_end))
     }
@@ -7165,7 +7178,7 @@ impl<'r, 't> Parser<'r, 't> {
                 self.current.token == token
                     && self.current_at_source_line_start()
                     && !self.wikidot_break_join_head(
-                        self.source_line_start_at(self.current.span.start),
+                        self.source_line_start_at(self.current.span_start()),
                     )
             }
             ParseCondition::TokenPair(current, next) => {
@@ -7178,7 +7191,7 @@ impl<'r, 't> Parser<'r, 't> {
                     None => false,
                 }
             }
-            ParseCondition::AtSourceByte(byte) => self.current.span.start >= byte,
+            ParseCondition::AtSourceByte(byte) => self.current.span_start() >= byte,
             ParseCondition::QuotePreparedListMarker => {
                 self.in_note()
                     && matches!(
@@ -7195,14 +7208,15 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some(),
             ParseCondition::PaddedSplitClose(delimiter) => {
                 self.current.token == Token::Whitespace
-                    && TokenWindow::from_slice(self.remaining()).is_some_and(|window| {
-                        split_delimiter_end(
-                            window,
-                            SegmentCtx::from_parser(self),
-                            delimiter,
-                        )
-                        .is_some()
-                    })
+                    && TokenWindow::from_slice(self.remaining(), self.full_text().inner())
+                        .is_some_and(|window| {
+                            split_delimiter_end(
+                                window,
+                                SegmentCtx::from_parser(self),
+                                delimiter,
+                            )
+                            .is_some()
+                        })
             }
             ParseCondition::TripleRunClose {
                 token,
@@ -7210,10 +7224,10 @@ impl<'r, 't> Parser<'r, 't> {
                 run_start,
                 close_byte,
             } => {
-                self.current.span.start >= open_end
+                self.current.span_start() >= open_end
                     && self.current.token == token
-                    && !(self.current.span.start >= run_start
-                        && self.current.span.end <= close_byte)
+                    && !(self.current.span_start() >= run_start
+                        && self.current.span_end() <= close_byte)
             }
         }
     }
@@ -7231,7 +7245,7 @@ impl<'r, 't> Parser<'r, 't> {
         f(&mut self.clone()).unwrap_or(false)
     }
 
-    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken<'t>>
+    pub fn save_evaluate_fn<F>(&mut self, f: F) -> Option<&'r ExtractedToken>
     where
         F: FnOnce(&mut Parser<'r, 't>) -> Result<bool, ParseError>,
     {
@@ -7246,12 +7260,12 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn current(&self) -> &'r ExtractedToken<'t> {
+    pub fn current(&self) -> &'r ExtractedToken {
         self.current
     }
 
     #[inline]
-    pub fn remaining(&self) -> &'r [ExtractedToken<'t>] {
+    pub fn remaining(&self) -> &'r [ExtractedToken] {
         self.remaining
     }
 
@@ -7269,7 +7283,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken<'t>]) -> bool {
+    pub fn same_pointer(&self, old_remaining: &'r [ExtractedToken]) -> bool {
         ptr::eq(self.remaining, old_remaining)
     }
 
@@ -7293,7 +7307,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn step(&mut self) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    pub fn step(&mut self) -> Result<&'r ExtractedToken, ParseError> {
         crate::work::record_work(1);
         self.boundary.start_of_line = token_starts_line(self.current.token);
 
@@ -7323,7 +7337,7 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     #[inline]
-    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken<'t>> {
+    pub fn look_ahead(&self, offset: usize) -> Option<&'r ExtractedToken> {
         self.remaining.get(offset)
     }
 
@@ -7331,7 +7345,7 @@ impl<'r, 't> Parser<'r, 't> {
     pub fn look_ahead_err(
         &self,
         offset: usize,
-    ) -> Result<&'r ExtractedToken<'t>, ParseError> {
+    ) -> Result<&'r ExtractedToken, ParseError> {
         self.look_ahead(offset)
             .ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))
     }
@@ -7356,7 +7370,7 @@ impl<'r, 't> Parser<'r, 't> {
     ) -> Result<&'t str, ParseError> {
         let current = self.current();
         if current.token == token {
-            let text = current.slice;
+            let text = self.token_slice(current);
             self.step()?;
             Ok(text)
         } else {
@@ -8027,7 +8041,7 @@ fn quote_body_cursor_helpers_cover_split_residual_boundary_and_cache_states() {
         parser.prepare_quote_body_line().unwrap(),
         QuoteBodyLineStatus::Prepared
     );
-    assert_eq!(parser.current().slice, "body");
+    assert_eq!(parser.current_slice(), "body");
     assert!(parser.quote_body_close_allowed_here());
     assert_eq!(parser.native_blockquote_depths(1), (1, 3));
     assert_eq!(
@@ -8328,7 +8342,7 @@ fn parser_append_shared_items_and_optional_spaces_cover_helpers() {
         .get_optional_spaces_any()
         .expect("all optional spacing tokens should be consumed");
     assert_eq!(parser.current().token, Token::Identifier);
-    assert_eq!(parser.current().slice, "tail");
+    assert_eq!(parser.current_slice(), "tail");
 
     parser.step().expect("input end should follow identifier");
     assert_eq!(parser.next_two_tokens(), (Token::InputEnd, None));
@@ -8892,19 +8906,19 @@ mod targeted_batch3d_tests {
     fn tab_panel() -> Element<'static> {
         let mut attributes = crate::tree::AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_TAB_PANEL_MARKER, Cow::Borrowed(""));
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Div,
             Vec::new(),
             attributes,
-        ))
+        )))
     }
 
     fn blockquote_container(elements: Vec<Element<'static>>) -> Element<'static> {
-        Element::Container(crate::tree::Container::new(
+        Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Blockquote,
             elements,
             crate::tree::AttributeMap::new(),
-        ))
+        )))
     }
 
     #[test]
@@ -9380,16 +9394,8 @@ mod targeted_batch3d_tests {
         let settings = settings_for(Layout::Wikidot);
         let base = crate::tokenize("[[");
         let tokens = vec![
-            ExtractedToken {
-                token: Token::InputStart,
-                slice: "",
-                span: 0..0,
-            },
-            ExtractedToken {
-                token: Token::LeftBlock,
-                slice: "[[",
-                span: 0..2,
-            },
+            ExtractedToken::new(Token::InputStart, "", 0..0),
+            ExtractedToken::new(Token::LeftBlock, "[[", 0..2),
         ];
         let tokenization = base.with_tokens(tokens);
         let mut parser = simple_parser(&tokenization, &page_info, &settings);

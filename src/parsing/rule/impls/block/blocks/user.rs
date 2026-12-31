@@ -49,7 +49,7 @@ fn parse_fn<'r, 't>(
                 .full_text()
                 .inner()
                 .as_bytes()
-                .get(parser.current().span.start.saturating_sub(1)),
+                .get(parser.current().span_start().saturating_sub(1)),
             Some(b' ' | b'\t')
         )
     {
@@ -69,7 +69,7 @@ fn parse_fn<'r, 't>(
 
     if parser.settings().layout.legacy() && name.is_empty() {
         let after_name = opener_start + 2 + usize::from(flag_star) + block_name.len();
-        let head_end = parser.current().span.start;
+        let head_end = parser.current().span_start();
         let body_end = head_end.saturating_sub(2);
         let raw_body = parser.full_text().inner().get(after_name..body_end);
         if raw_body.is_some_and(|body| body.len() <= 1) {
@@ -78,7 +78,7 @@ fn parse_fn<'r, 't>(
     }
 
     let element = Element::User {
-        name,
+        name: Box::new(name),
         show_avatar: flag_star,
     };
 

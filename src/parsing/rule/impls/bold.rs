@@ -45,7 +45,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create bold (strong) container");
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
     if parser.current().token == Token::BulletItem {
         return try_consume_split_delimiter(parser);
@@ -88,7 +88,7 @@ fn try_consume_fn<'r, 't>(
     ];
     let ctype = ContainerType::Bold;
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let mut collected =
         collect_container(parser, RULE_BOLD, ctype, &close, &invalid, None)?;
     let body_has_control =
@@ -112,7 +112,7 @@ fn closes_bold_of_previous_item(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
-    parser.wikidot_bold_closes_previous_item(parser.current().span.start)
+    parser.wikidot_bold_closes_previous_item(parser.current().span_start())
 }
 
 /// Offsets of the bold delimiters that open a list item and close bold left open by the item above.
@@ -180,7 +180,8 @@ fn is_break_token(token: Token) -> bool {
 }
 
 fn block_head_is(
-    tokens: &[ExtractedToken<'_>],
+    source: &str,
+    tokens: &[ExtractedToken],
     index: usize,
     name: &str,
     closing: bool,
@@ -192,14 +193,15 @@ fn block_head_is(
     };
     tokens.get(index).is_some_and(|token| token.token == open)
         && tokens.get(index + 1).is_some_and(|token| {
-            token.token == Token::Identifier && token.slice.eq_ignore_ascii_case(name)
+            token.token == Token::Identifier
+                && token.slice_in(source).eq_ignore_ascii_case(name)
         })
         && tokens
             .get(index + 2)
             .is_some_and(|token| token.token == Token::RightBlock)
 }
 
-fn skip_breaks(tokens: &[ExtractedToken<'_>], mut index: usize) -> usize {
+fn skip_breaks(tokens: &[ExtractedToken], mut index: usize) -> usize {
     while tokens
         .get(index)
         .is_some_and(|token| is_break_token(token.token))
@@ -230,7 +232,7 @@ fn skip_breaks(tokens: &[ExtractedToken<'_>], mut index: usize) -> usize {
 /// prefix there (and before post-break content) is transparent too: live
 /// keeps the tail break before `</blockquote>` exactly as at page root
 /// (saved-page probes `muse-probe-bqftail-bq-*`).
-fn quote_row_prefix_end(rest: &[ExtractedToken<'_>], mut index: usize) -> Option<usize> {
+fn quote_row_prefix_end(rest: &[ExtractedToken], mut index: usize) -> Option<usize> {
     let mut saw_quote = false;
     loop {
         match rest.get(index) {
@@ -248,15 +250,16 @@ fn quote_row_prefix_end(rest: &[ExtractedToken<'_>], mut index: usize) -> Option
 }
 
 fn classify_tail_gap(
-    current: &ExtractedToken<'_>,
-    rest: &[ExtractedToken<'_>],
+    source: &str,
+    current: &ExtractedToken,
+    rest: &[ExtractedToken],
     close_names: &[&str],
 ) -> Option<SpanListCloseTail> {
     let mut break_seen = false;
     let mut blank_seen = false;
     let mut cursor = 0usize;
     loop {
-        let token: &ExtractedToken<'_> = if cursor == 0 {
+        let token: &ExtractedToken = if cursor == 0 {
             current
         } else {
             rest.get(cursor - 1)?
@@ -270,11 +273,11 @@ fn classify_tail_gap(
                 }
                 if close_names
                     .iter()
-                    .any(|name| block_head_is(rest, cursor - 1, name, true))
+                    .any(|name| block_head_is(source, rest, cursor - 1, name, true))
                     || quote_row_prefix_end(rest, cursor - 1).is_some_and(|after| {
                         close_names
                             .iter()
-                            .any(|name| block_head_is(rest, after, name, true))
+                            .any(|name| block_head_is(source, rest, after, name, true))
                     })
                 {
                     return Some(SpanListCloseTail::Break);
@@ -294,10 +297,10 @@ fn classify_tail_gap(
                     if cursor == 1 {
                         rest.first().is_some_and(|t| {
                             t.token == Token::Identifier
-                                && t.slice.eq_ignore_ascii_case(name)
+                                && t.slice_in(source).eq_ignore_ascii_case(name)
                         }) && rest.get(1).is_some_and(|t| t.token == Token::RightBlock)
                     } else {
-                        block_head_is(rest, cursor - 2, name, true)
+                        block_head_is(source, rest, cursor - 2, name, true)
                     }
                 };
                 if close_names.iter().any(|name| is_close_head(name)) {
@@ -306,7 +309,7 @@ fn classify_tail_gap(
                 return None;
             }
             Token::RuntimeText | Token::Identifier | Token::Raw
-                if !token.slice.trim().is_empty() =>
+                if !token.slice_in(source).trim().is_empty() =>
             {
                 if blank_seen {
                     return None;
@@ -337,14 +340,14 @@ fn classify_tail_gap(
                 let is_list_head = if cursor == 1 {
                     rest.first().is_some_and(|token| {
                         token.token == Token::Identifier
-                            && (token.slice.eq_ignore_ascii_case("ul")
-                                || token.slice.eq_ignore_ascii_case("ol"))
+                            && (token.slice_in(source).eq_ignore_ascii_case("ul")
+                                || token.slice_in(source).eq_ignore_ascii_case("ol"))
                     }) && rest
                         .get(1)
                         .is_some_and(|token| token.token == Token::RightBlock)
                 } else {
-                    block_head_is(rest, cursor - 2, "ul", false)
-                        || block_head_is(rest, cursor - 2, "ol", false)
+                    block_head_is(source, rest, cursor - 2, "ul", false)
+                        || block_head_is(source, rest, cursor - 2, "ol", false)
                 };
                 if is_list_head {
                     if blank_seen {
@@ -379,11 +382,11 @@ fn stamp_tail_marker<'t>(
 /// On the fr73 base `classify_tail_gap` reports list-after-blank as Blank;
 /// this still detects blank gaps with non-list followers (scope close, EOF,
 /// prose), where the sptail keep marks apply.
-fn gap_has_blank(current: &ExtractedToken<'_>, rest: &[ExtractedToken<'_>]) -> bool {
+fn gap_has_blank(current: &ExtractedToken, rest: &[ExtractedToken]) -> bool {
     let mut breaks = 0u8;
     let mut cursor = 0usize;
     loop {
-        let token: &ExtractedToken<'_> = if cursor == 0 {
+        let token: &ExtractedToken = if cursor == 0 {
             current
         } else {
             match rest.get(cursor - 1) {
@@ -456,25 +459,25 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
         return None;
     }
     let tokens = parser.remaining();
-    let list_name = if block_head_is(tokens, 0, "ul", false) {
+    let list_name = if block_head_is(parser.full_text().inner(), tokens, 0, "ul", false) {
         "ul"
-    } else if block_head_is(tokens, 0, "ol", false) {
+    } else if block_head_is(parser.full_text().inner(), tokens, 0, "ol", false) {
         "ol"
     } else {
         return None;
     };
-    if parser.current().span.end != tokens[0].span.start {
+    if parser.current().span_end() != tokens[0].span_start() {
         return None;
     }
     let mut index = skip_breaks(tokens, 3);
     let mut items = 0;
     loop {
-        if !block_head_is(tokens, index, "li", false) {
+        if !block_head_is(parser.full_text().inner(), tokens, index, "li", false) {
             break;
         }
         items += 1;
         index += 3;
-        while !block_head_is(tokens, index, "li", true) {
+        while !block_head_is(parser.full_text().inner(), tokens, index, "li", true) {
             let token = tokens.get(index)?;
             if !is_break_token(token.token) {
                 return None;
@@ -487,7 +490,7 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     if items == 0 {
         return None;
     }
-    if !block_head_is(tokens, index, list_name, true) {
+    if !block_head_is(parser.full_text().inner(), tokens, index, list_name, true) {
         return None;
     }
     let close_right = index + 2;
@@ -496,7 +499,7 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     if tokens[index].token != Token::Bold {
         return None;
     }
-    if tokens[close_right].span.end != tokens[index].span.start {
+    if tokens[close_right].span_end() != tokens[index].span_start() {
         return None;
     }
     Some(index + 1)
@@ -507,7 +510,7 @@ fn try_consume_split_delimiter<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let Some(split_match) = split_delimiter_end(
         TokenWindow::at(parser),
         SegmentCtx::from_parser(parser),
@@ -522,7 +525,7 @@ fn try_consume_split_delimiter<'r, 't>(
         ReachableCloseMode::Standard,
         None,
     )?;
-    while parser.current().span.start < split_match.consume_end
+    while parser.current().span_start() < split_match.consume_end
         && parser.current().token != Token::InputEnd
     {
         parser.step()?;
@@ -589,31 +592,31 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
     }
     let ctype = container.ctype();
     let outer_attrs = container.attributes().clone();
-    let children: Vec<Element<'t>> = container.into();
+    let children: Vec<Element<'t>> = (*container).into();
     let mut out: Vec<Element<'t>> = Vec::new();
     let mut run: Vec<Element<'t>> = Vec::new();
     for child in children {
         if let Element::Container(inner) = child {
             if is_wikidot_embed_error_block(&inner) {
                 if !run.is_empty() {
-                    out.push(Element::Container(Container::new(
+                    out.push(Element::Container(Box::new(Container::new(
                         ctype,
                         std::mem::take(&mut run),
                         outer_attrs.clone(),
-                    )));
+                    ))));
                 }
                 let inner_attrs = inner.attributes().clone();
-                let inner_children: Vec<Element<'t>> = inner.into();
-                let wrapped = Element::Container(Container::new(
+                let inner_children: Vec<Element<'t>> = (*inner).into();
+                let wrapped = Element::Container(Box::new(Container::new(
                     ctype,
                     inner_children,
                     outer_attrs.clone(),
-                ));
-                out.push(Element::Container(Container::new(
+                )));
+                out.push(Element::Container(Box::new(Container::new(
                     ContainerType::Div,
                     vec![wrapped],
                     inner_attrs,
-                )));
+                ))));
                 continue;
             }
             run.push(Element::Container(inner));
@@ -622,7 +625,11 @@ fn hoist_wikidot_embed_error_blocks<'t>(elements: Elements<'t>) -> (Elements<'t>
         }
     }
     if !run.is_empty() {
-        out.push(Element::Container(Container::new(ctype, run, outer_attrs)));
+        out.push(Element::Container(Box::new(Container::new(
+            ctype,
+            run,
+            outer_attrs,
+        ))));
     }
     (Elements::from(out), true)
 }
@@ -764,7 +771,7 @@ fn body_element_text_into(element: &Element<'_>, text: &mut String) {
             }
         }
         Element::Partial(PartialElement::WikidotFoster(elements)) => {
-            for child in elements {
+            for child in elements.iter() {
                 body_element_text_into(child, text);
             }
         }
@@ -901,7 +908,12 @@ pub(super) fn mark_span_list_close_tail<'r, 't>(
     }
     let current = parser.current();
     let rest = parser.remaining();
-    let marker = match classify_tail_gap(current, rest, &["span", "size"]) {
+    let marker = match classify_tail_gap(
+        parser.full_text().inner(),
+        current,
+        rest,
+        &["span", "size"],
+    ) {
         Some(gap) => {
             // The fold gap (pair closer immediately followed by the enclosing
             // scope close) is the pw90 frozen shape: live closes the scope right
@@ -979,7 +991,8 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     let current = parser.current();
     let rest = parser.remaining();
     if !in_anchor_body && !label_straddles {
-        if let Some(gap) = classify_tail_gap(current, rest, &[])
+        if let Some(gap) =
+            classify_tail_gap(parser.full_text().inner(), current, rest, &[])
             && matches!(
                 gap,
                 SpanListCloseTail::Bare
@@ -1001,11 +1014,11 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     let marker = if current.token == Token::LineBreak {
         crate::tree::WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BREAK_MARKER
     } else if matches!(current.token, Token::RuntimeText | Token::Identifier)
-        && !current.slice.trim().is_empty()
+        && !parser.token_slice(current).trim().is_empty()
         || current.token == Token::Whitespace
             && rest.first().is_some_and(|next| {
                 matches!(next.token, Token::RuntimeText | Token::Identifier)
-                    && !next.slice.trim().is_empty()
+                    && !parser.token_slice(next).trim().is_empty()
             })
     {
         crate::tree::WIKIDOT_FORMAT_LABEL_LIST_CLOSE_TAIL_BARE_MARKER
@@ -1062,7 +1075,8 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             if crossing {
                 let current = parser.current();
                 let rest = parser.remaining();
-                if let Some(gap) = classify_tail_gap(current, rest, &[])
+                if let Some(gap) =
+                    classify_tail_gap(parser.full_text().inner(), current, rest, &[])
                     && matches!(gap, SpanListCloseTail::Bare | SpanListCloseTail::Lead)
                     && let Some(container) =
                         find_stop_at_list_container_mut(&mut elements)
@@ -1102,7 +1116,12 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         let current = parser.current();
         let rest = parser.remaining();
         let (tail_marker, blank_companion) = if post_has_content {
-            match classify_tail_gap(current, rest, &["span", "size", "a"]) {
+            match classify_tail_gap(
+                parser.full_text().inner(),
+                current,
+                rest,
+                &["span", "size", "a"],
+            ) {
                 // Blank gap with post-list content: fr73 stamps no stopped
                 // tail (blank tails only stamp the span family), but the
                 // blank companion still records the gap for the sptail
@@ -1125,15 +1144,19 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             }
         } else {
             (
-                classify_tail_gap(current, rest, &["span", "size", "a"]).and_then(
-                    |tail| {
-                        if matches!(tail, SpanListCloseTail::Blank) {
-                            None
-                        } else {
-                            Some(understrike_tail_marker(tail))
-                        }
-                    },
-                ),
+                classify_tail_gap(
+                    parser.full_text().inner(),
+                    current,
+                    rest,
+                    &["span", "size", "a"],
+                )
+                .and_then(|tail| {
+                    if matches!(tail, SpanListCloseTail::Blank) {
+                        None
+                    } else {
+                        Some(understrike_tail_marker(tail))
+                    }
+                }),
                 None,
             )
         };
@@ -1208,7 +1231,12 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     // `b__[[/span]]` on one line): live closes the enclosing scope right
     // after the post-list segment.
     let (tail_marker, blank_companion) = if post_has_content {
-        match classify_tail_gap(current, rest, &["span", "size", "a"]) {
+        match classify_tail_gap(
+            parser.full_text().inner(),
+            current,
+            rest,
+            &["span", "size", "a"],
+        ) {
             // Blank gap with post-list content: fr73 stamps no stopped
             // tail (blank tails only stamp the span family), but the
             // blank companion still records the gap for the sptail
@@ -1231,7 +1259,13 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         }
     } else {
         (
-            classify_tail_gap(current, rest, &["span", "size", "a"]).and_then(|tail| {
+            classify_tail_gap(
+                parser.full_text().inner(),
+                current,
+                rest,
+                &["span", "size", "a"],
+            )
+            .and_then(|tail| {
                 if matches!(tail, SpanListCloseTail::Blank) {
                     None
                 } else {
@@ -1484,12 +1518,8 @@ mod targeted_bold_tests {
     use crate::render::html::HtmlRender;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     #[test]
@@ -1508,6 +1538,7 @@ mod targeted_bold_tests {
         let left = tok(Token::LeftBlock, "[[", 0..2);
         assert!(
             classify_tail_gap(
+                "[[ul]]",
                 &left,
                 &[
                     tok(Token::Identifier, "ul", 2..4),
@@ -1520,6 +1551,7 @@ mod targeted_bold_tests {
         let space = tok(Token::Whitespace, " ", 0..1);
         assert!(
             classify_tail_gap(
+                "  [[ul]]",
                 &space,
                 &[
                     tok(Token::Whitespace, " ", 1..2),
@@ -1575,17 +1607,20 @@ mod targeted_bold_tests {
 
     #[test]
     fn bold_embed_hoist_and_text_helpers() {
-        let error_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+        let error_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("err")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            }));
-        let elements = Elements::Single(Element::Container(Container::new(
+            },
+        )));
+        let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![text!("before"), error_div, text!("after")],
             AttributeMap::new(),
-        )));
+        ))));
         let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
         assert!(changed);
         assert!(!matches!(hoisted, Elements::None));
@@ -1593,16 +1628,17 @@ mod targeted_bold_tests {
         let mut text = String::new();
         body_text_into(&Elements::None, &mut text);
         assert!(text.is_empty());
-        let nested = Elements::Multiple(vec![Element::Container(Container::new(
-            ContainerType::Paragraph,
-            vec![Element::Text(cow!("[[note]] x [[/note]]"))],
-            AttributeMap::new(),
-        ))]);
+        let nested =
+            Elements::Multiple(vec![Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Text(cow!("[[note]] x [[/note]]"))],
+                AttributeMap::new(),
+            )))]);
         assert!(body_contains_literal_note_region(&nested));
         assert!(body_contains_literal_footnote_close(&Elements::Multiple(
-            vec![Element::Partial(PartialElement::WikidotFoster(vec![
-                Element::Text(cow!("[[/footnote]]"))
-            ]))]
+            vec![Element::Partial(PartialElement::WikidotFoster(Box::new(
+                vec![Element::Text(cow!("[[/footnote]]"))]
+            )))]
         )));
         assert_eq!(literal_note_head_at("[[notex [[note]]"), Some(8));
         assert!(stampable_container_index(&Elements::None).is_none());
@@ -1676,21 +1712,17 @@ mod targeted_batch4_tests {
         }
     }
 
-    fn tok(
-        token: Token,
-        slice: &str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken<'_> {
-        ExtractedToken { token, slice, span }
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        ExtractedToken::new(token, slice, span)
     }
 
     fn explicit_list() -> Element<'static> {
         Element::List {
             ltype: ListType::Bullet,
-            items: vec![ListItem::Elements {
+            items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
-                elements: vec![text!("item")],
-            }],
+                elements: Box::new(vec![text!("item")]),
+            }]),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_unclosed: false,
@@ -1720,23 +1752,29 @@ mod targeted_batch4_tests {
         }
         assert!(try_consume_split_delimiter(&mut parser).is_err());
 
-        let error_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("err")], {
+        let error_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("err")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("error-block"));
                 attrs
-            }));
-        let plain_div =
-            Element::Container(Container::new(ContainerType::Div, vec![text!("ok")], {
+            },
+        )));
+        let plain_div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("ok")],
+            {
                 let mut attrs = AttributeMap::new();
                 attrs.insert("class", cow!("plain"));
                 attrs
-            }));
-        let elements = Elements::Single(Element::Container(Container::new(
+            },
+        )));
+        let elements = Elements::Single(Element::Container(Box::new(Container::new(
             ContainerType::Bold,
             vec![plain_div, error_div, text!("after")],
             AttributeMap::new(),
-        )));
+        ))));
         let (hoisted, changed) = hoist_wikidot_embed_error_blocks(elements);
         assert!(changed);
         assert!(!matches!(hoisted, Elements::None));
@@ -1781,11 +1819,11 @@ mod targeted_batch4_tests {
             mark_format_stop_at_list(&parser, false, Elements::Single(text!("plain")));
         assert_eq!(plain, Elements::Single(text!("plain")));
 
-        let underline = Element::Container(Container::new(
+        let underline = Element::Container(Box::new(Container::new(
             ContainerType::Underline,
             vec![explicit_list()],
             AttributeMap::new(),
-        ));
+        )));
         let stamped =
             mark_format_stop_at_list(&parser, false, Elements::Single(underline));
         assert!(matches!(

@@ -57,7 +57,10 @@ mod tests {
 
         assert!(errors.is_empty(), "{input:?}: {errors:#?}");
         let element = tree.elements.first()?;
-        let Element::Module(Module::Redirect { destination }) = element else {
+        let Element::Module(module) = element else {
+            return None;
+        };
+        let Module::Redirect { destination } = module.as_ref() else {
             return None;
         };
 
@@ -115,9 +118,11 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         assert!(matches!(
             tree.elements.as_slice(),
-            [Element::Module(Module::Redirect {
-                destination: Some(destination),
-            })] if destination == "start",
+            [Element::Module(module)]
+                if matches!(
+                    module.as_ref(),
+                    Module::Redirect { destination: Some(destination) } if destination == "start"
+                ),
         ));
     }
 

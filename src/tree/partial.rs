@@ -27,6 +27,12 @@ use crate::parsing::ParseErrorKind;
 use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
+pub(crate) fn byte_index_u32(byte: usize) -> u32 {
+    u32::try_from(byte).unwrap_or(u32::MAX)
+}
+
+pub type InlineSizeOpenData<'t> = (Cow<'t, str>, Cow<'t, str>, Option<u32>);
+
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum InlineFormatKind {
     Bold,
@@ -96,9 +102,38 @@ impl<'t> HeadingReopen<'t> {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct WikidotCollapsibleShellData<'t> {
+    pub start_open: bool,
+    pub show_text: Option<Cow<'t, str>>,
+    pub hide_text: Option<Cow<'t, str>>,
+    pub show_top: bool,
+    pub show_bottom: bool,
+    pub reopen_heading: Option<HeadingReopen<'t>>,
+}
+
+impl<'t> WikidotCollapsibleShellData<'t> {
+    pub fn to_owned(&self) -> WikidotCollapsibleShellData<'static> {
+        WikidotCollapsibleShellData {
+            start_open: self.start_open,
+            show_text: self
+                .show_text
+                .as_ref()
+                .map(|text| Cow::Owned(text.to_string())),
+            hide_text: self
+                .hide_text
+                .as_ref()
+                .map(|text| Cow::Owned(text.to_string())),
+            show_top: self.show_top,
+            show_bottom: self.show_bottom,
+            reopen_heading: self.reopen_heading.as_ref().map(HeadingReopen::to_owned),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum WikidotBlockShell<'t> {
     Div {
-        head: usize,
+        head: u32,
         attributes: AttributeMap<'t>,
         scored: bool,
         /// The flat pair's scan closer sits on a heading line, where the
@@ -108,23 +143,19 @@ pub enum WikidotBlockShell<'t> {
         outer_close_eof: bool,
     },
     Collapsible {
-        head: usize,
-        start_open: bool,
-        show_text: Option<Cow<'t, str>>,
-        hide_text: Option<Cow<'t, str>>,
-        show_top: bool,
-        show_bottom: bool,
-        reopen_heading: Option<HeadingReopen<'t>>,
+        head: u32,
+        #[serde(flatten)]
+        data: Box<WikidotCollapsibleShellData<'t>>,
         /// See `Div::outer_close_eof`.
         outer_close_eof: bool,
     },
     Note {
-        head: usize,
+        head: u32,
         /// See `Div::outer_close_eof`.
         outer_close_eof: bool,
     },
     Align {
-        head: usize,
+        head: u32,
         alignment: Alignment,
         /// See `Div::outer_close_eof`.
         outer_close_eof: bool,
@@ -132,13 +163,17 @@ pub enum WikidotBlockShell<'t> {
 }
 
 impl<'t> WikidotBlockShell<'t> {
-    pub fn head_byte(&self) -> usize {
+    pub(crate) fn head_index(&self) -> u32 {
         match self {
             WikidotBlockShell::Div { head, .. }
             | WikidotBlockShell::Collapsible { head, .. }
             | WikidotBlockShell::Note { head, .. }
             | WikidotBlockShell::Align { head, .. } => *head,
         }
+    }
+
+    pub fn head_byte(&self) -> usize {
+        usize::try_from(self.head_index()).unwrap_or(usize::MAX)
     }
 
     pub fn to_owned(&self) -> WikidotBlockShell<'static> {
@@ -156,21 +191,11 @@ impl<'t> WikidotBlockShell<'t> {
             },
             WikidotBlockShell::Collapsible {
                 head,
-                start_open,
-                show_text,
-                hide_text,
-                show_top,
-                show_bottom,
-                reopen_heading,
+                data,
                 outer_close_eof,
             } => WikidotBlockShell::Collapsible {
                 head: *head,
-                start_open: *start_open,
-                show_text: show_text.as_ref().map(|text| Cow::Owned(text.to_string())),
-                hide_text: hide_text.as_ref().map(|text| Cow::Owned(text.to_string())),
-                show_top: *show_top,
-                show_bottom: *show_bottom,
-                reopen_heading: reopen_heading.as_ref().map(HeadingReopen::to_owned),
+                data: Box::new(data.as_ref().to_owned()),
                 outer_close_eof: *outer_close_eof,
             },
             WikidotBlockShell::Note {
@@ -212,7 +237,7 @@ pub enum WikidotTrailingRawShape {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum WikidotBlockCloseKind<'t> {
     Div {
-        head: usize,
+        head: u32,
         scored: bool,
         /// g10res: a crossed list tail ending at this closer keeps its
         /// final break (u-second-frame probe); set at emission when the
@@ -226,28 +251,28 @@ pub enum WikidotBlockCloseKind<'t> {
         joins_line_rule: bool,
     },
     Collapsible {
-        head: usize,
+        head: u32,
     },
     CollapsibleCrossedBottom {
-        head: usize,
-        hide_text: Option<Cow<'t, str>>,
+        head: u32,
+        hide_text: Option<Box<Cow<'t, str>>>,
     },
     Note {
-        head: usize,
+        head: u32,
     },
     Align {
-        head: usize,
+        head: u32,
         crossed_blockquote: bool,
         crossed_li_tail: bool,
     },
     BibliographyCrossed {
-        head: usize,
-        frames: usize,
+        head: u32,
+        frames: u32,
     },
 }
 
 impl WikidotBlockCloseKind<'_> {
-    pub fn head(&self) -> usize {
+    pub(crate) fn head_index(&self) -> u32 {
         match self {
             WikidotBlockCloseKind::Div { head, .. }
             | WikidotBlockCloseKind::Collapsible { head }
@@ -256,6 +281,10 @@ impl WikidotBlockCloseKind<'_> {
             | WikidotBlockCloseKind::Align { head, .. }
             | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => *head,
         }
+    }
+
+    pub fn head(&self) -> usize {
+        usize::try_from(self.head_index()).unwrap_or(usize::MAX)
     }
 
     pub fn rendered_frames(&self) -> usize {
@@ -292,7 +321,7 @@ impl WikidotBlockCloseKind<'_> {
                     head: *head,
                     hide_text: hide_text
                         .as_ref()
-                        .map(|text| Cow::Owned(text.to_string())),
+                        .map(|text| Box::new(Cow::Owned(text.to_string()))),
                 }
             }
             WikidotBlockCloseKind::Note { head } => {
@@ -317,14 +346,7 @@ impl WikidotBlockCloseKind<'_> {
     }
 
     pub fn head_byte(&self) -> usize {
-        match self {
-            WikidotBlockCloseKind::Div { head, .. }
-            | WikidotBlockCloseKind::Collapsible { head }
-            | WikidotBlockCloseKind::CollapsibleCrossedBottom { head, .. }
-            | WikidotBlockCloseKind::Note { head }
-            | WikidotBlockCloseKind::Align { head, .. }
-            | WikidotBlockCloseKind::BibliographyCrossed { head, .. } => *head,
-        }
+        self.head()
     }
 }
 
@@ -334,6 +356,7 @@ impl WikidotBlockCloseKind<'_> {
 /// build complex or nested structures. From any other
 /// context, they are errors are parsing will fail.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::box_collection)]
 pub enum PartialElement<'t> {
     WikidotEmptyInlineOwner,
 
@@ -341,48 +364,48 @@ pub enum PartialElement<'t> {
 
     WikidotBlockClose(WikidotBlockCloseKind<'t>),
 
-    WikidotFoster(Vec<Element<'t>>),
+    WikidotFoster(Box<Vec<Element<'t>>>),
 
     /// The rest of a heading line after a collapsible head, placed inside the
     /// reopened heading frame.
-    WikidotCollapsibleTail(Vec<Element<'t>>),
+    WikidotCollapsibleTail(Box<Vec<Element<'t>>>),
 
     /// Ends the reopened heading and closes the collapsible shell frames that
     /// the heading line opened.
     WikidotCollapsibleHeadingEnd,
 
-    InlineSizeOpen(Cow<'t, str>, Cow<'t, str>, Option<usize>),
+    InlineSizeOpen(Box<InlineSizeOpenData<'t>>),
 
-    InlineSizeClose(Cow<'t, str>),
+    InlineSizeClose(Box<Cow<'t, str>>),
 
-    InlineSpanOpen(AttributeMap<'t>, Cow<'t, str>, bool),
+    InlineSpanOpen(AttributeMap<'t>, Box<Cow<'t, str>>, bool),
 
-    InlineSpanClose(Cow<'t, str>),
+    InlineSpanClose(Box<Cow<'t, str>>),
 
     InlineFormatOpen(InlineFormatKind),
 
     InlineFormatClose(InlineFormatKind),
 
-    InlineColorOpen(Cow<'t, str>, bool),
+    InlineColorOpen(Box<Cow<'t, str>>, bool),
 
     InlineColorClose,
 
     InlineAnchorOpen(AttributeMap<'t>, Option<AnchorTarget>),
 
-    InlineAnchorClose(Cow<'t, str>),
+    InlineAnchorClose(Box<Cow<'t, str>>),
 
     ListItem(ListItem<'t>),
 
-    TableRow(TableRow<'t>),
+    TableRow(Box<TableRow<'t>>),
 
-    TableCell(TableCell<'t>),
+    TableCell(Box<TableCell<'t>>),
 
-    Tab(Tab<'t>),
+    Tab(Box<Tab<'t>>),
 
-    RubyText(RubyText<'t>),
+    RubyText(Box<RubyText<'t>>),
 
     /// Never produced by the parser; render-time only.
-    WikidotEquationNumber(NonZeroUsize, Vec<Element<'t>>),
+    WikidotEquationNumber(NonZeroUsize, Box<Vec<Element<'t>>>),
 }
 
 impl PartialElement<'_> {
@@ -454,33 +477,36 @@ impl PartialElement<'_> {
                 PartialElement::WikidotBlockClose(kind.to_owned())
             }
             PartialElement::WikidotFoster(elements) => {
-                PartialElement::WikidotFoster(elements_to_owned(elements))
+                PartialElement::WikidotFoster(Box::new(elements_to_owned(elements)))
             }
             PartialElement::WikidotCollapsibleTail(elements) => {
-                PartialElement::WikidotCollapsibleTail(elements_to_owned(elements))
+                PartialElement::WikidotCollapsibleTail(Box::new(elements_to_owned(
+                    elements,
+                )))
             }
             PartialElement::WikidotCollapsibleHeadingEnd => {
                 PartialElement::WikidotCollapsibleHeadingEnd
             }
-            PartialElement::InlineSizeOpen(value, head, empty_raw_units) => {
-                PartialElement::InlineSizeOpen(
+            PartialElement::InlineSizeOpen(data) => {
+                let (value, head, empty_raw_units) = data.as_ref();
+                PartialElement::InlineSizeOpen(Box::new((
                     Cow::Owned(value.to_string()),
                     Cow::Owned(head.to_string()),
                     *empty_raw_units,
-                )
+                )))
             }
             PartialElement::InlineSizeClose(source) => {
-                PartialElement::InlineSizeClose(Cow::Owned(source.to_string()))
+                PartialElement::InlineSizeClose(Box::new(Cow::Owned(source.to_string())))
             }
             PartialElement::InlineSpanOpen(attributes, head, separator) => {
                 PartialElement::InlineSpanOpen(
                     attributes.to_owned(),
-                    Cow::Owned(head.to_string()),
+                    Box::new(Cow::Owned(head.to_string())),
                     *separator,
                 )
             }
             PartialElement::InlineSpanClose(source) => {
-                PartialElement::InlineSpanClose(Cow::Owned(source.to_string()))
+                PartialElement::InlineSpanClose(Box::new(Cow::Owned(source.to_string())))
             }
             PartialElement::InlineFormatOpen(kind) => {
                 PartialElement::InlineFormatOpen(*kind)
@@ -490,7 +516,7 @@ impl PartialElement<'_> {
             }
             PartialElement::InlineColorOpen(color, background) => {
                 PartialElement::InlineColorOpen(
-                    Cow::Owned(color.to_string()),
+                    Box::new(Cow::Owned(color.to_string())),
                     *background,
                 )
             }
@@ -499,21 +525,30 @@ impl PartialElement<'_> {
                 PartialElement::InlineAnchorOpen(attributes.to_owned(), *target)
             }
             PartialElement::InlineAnchorClose(source) => {
-                PartialElement::InlineAnchorClose(Cow::Owned(source.to_string()))
+                PartialElement::InlineAnchorClose(Box::new(Cow::Owned(
+                    source.to_string(),
+                )))
             }
             PartialElement::ListItem(list_item) => {
                 PartialElement::ListItem(list_item.to_owned())
             }
             PartialElement::TableRow(table_row) => {
-                PartialElement::TableRow(table_row.to_owned())
+                PartialElement::TableRow(Box::new(table_row.as_ref().to_owned()))
             }
             PartialElement::TableCell(table_cell) => {
-                PartialElement::TableCell(table_cell.to_owned())
+                PartialElement::TableCell(Box::new(table_cell.as_ref().to_owned()))
             }
-            PartialElement::Tab(tab) => PartialElement::Tab(tab.to_owned()),
-            PartialElement::RubyText(text) => PartialElement::RubyText(text.to_owned()),
+            PartialElement::Tab(tab) => {
+                PartialElement::Tab(Box::new(tab.as_ref().to_owned()))
+            }
+            PartialElement::RubyText(text) => {
+                PartialElement::RubyText(Box::new(text.as_ref().to_owned()))
+            }
             PartialElement::WikidotEquationNumber(index, elements) => {
-                PartialElement::WikidotEquationNumber(*index, elements_to_owned(elements))
+                PartialElement::WikidotEquationNumber(
+                    *index,
+                    Box::new(elements_to_owned(elements)),
+                )
             }
         }
     }
@@ -586,45 +621,45 @@ mod tests {
             (
                 PartialElement::ListItem(ListItem::Elements {
                     attributes: AttributeMap::new(),
-                    elements: vec![text!("item")],
+                    elements: Box::new(vec![text!("item")]),
                 }),
                 "ListItem",
                 ParseErrorKind::ListItemOutsideList,
             ),
             (
-                PartialElement::TableRow(TableRow {
+                PartialElement::TableRow(Box::new(TableRow {
                     attributes: AttributeMap::new(),
                     cells: vec![],
-                }),
+                })),
                 "TableRow",
                 ParseErrorKind::TableRowOutsideTable,
             ),
             (
-                PartialElement::TableCell(TableCell {
+                PartialElement::TableCell(Box::new(TableCell {
                     header: false,
                     column_span: NonZeroU32::new(1).unwrap(),
                     align: None,
                     attributes: AttributeMap::new(),
                     elements: vec![text!("cell")],
-                }),
+                })),
                 "TableCell",
                 ParseErrorKind::TableCellOutsideTable,
             ),
             (
-                PartialElement::Tab(Tab {
+                PartialElement::Tab(Box::new(Tab {
                     label: cow!("tab"),
                     elements: vec![text!("contents")],
                     wikidot_label_spans: Vec::new(),
                     wikidot_row_cut: None,
-                }),
+                })),
                 "Tab",
                 ParseErrorKind::TabOutsideTabView,
             ),
             (
-                PartialElement::RubyText(RubyText {
+                PartialElement::RubyText(Box::new(RubyText {
                     attributes: AttributeMap::new(),
                     elements: vec![text!("annotation")],
-                }),
+                })),
                 "RubyText",
                 ParseErrorKind::RubyTextOutsideRuby,
             ),
@@ -639,16 +674,24 @@ mod tests {
             assert_eq!(partial.to_owned(), partial);
         }
         for partial in [
-            PartialElement::InlineSizeOpen(cow!("font-size: larger;"), cow!(""), None),
-            PartialElement::InlineSizeClose(cow!("[[/SiZe]]")),
-            PartialElement::InlineSpanOpen(AttributeMap::new(), cow!(""), false),
-            PartialElement::InlineSpanClose(cow!("[[/span]]")),
+            PartialElement::InlineSizeOpen(Box::new((
+                cow!("font-size: larger;"),
+                cow!(""),
+                None,
+            ))),
+            PartialElement::InlineSizeClose(Box::new(cow!("[[/SiZe]]"))),
+            PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Box::new(cow!("")),
+                false,
+            ),
+            PartialElement::InlineSpanClose(Box::new(cow!("[[/span]]"))),
             PartialElement::InlineFormatOpen(InlineFormatKind::Bold),
             PartialElement::InlineFormatClose(InlineFormatKind::Monospace),
-            PartialElement::InlineColorOpen(cow!("red"), false),
+            PartialElement::InlineColorOpen(Box::new(cow!("red")), false),
             PartialElement::InlineColorClose,
             PartialElement::InlineAnchorOpen(AttributeMap::new(), None),
-            PartialElement::InlineAnchorClose(cow!("[[/a]]")),
+            PartialElement::InlineAnchorClose(Box::new(cow!("[[/a]]"))),
         ] {
             assert!(partial.is_inline_format_control());
             assert_eq!(partial.to_owned(), partial);
@@ -707,6 +750,90 @@ mod targeted_tests {
     use super::*;
 
     #[test]
+    fn boxed_partial_variants_preserve_serde_shape() {
+        let size = PartialElement::InlineSizeOpen(Box::new((
+            cow!("font-size: larger;"),
+            cow!("[[size larger]]"),
+            Some(7),
+        )));
+        let size_val = serde_json::to_value(&size).unwrap();
+        assert_eq!(
+            size_val,
+            serde_json::json!({
+                "InlineSizeOpen": ["font-size: larger;", "[[size larger]]", 7],
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<PartialElement<'static>>(size_val).unwrap(),
+            size
+        );
+
+        let shell = WikidotBlockShell::Collapsible {
+            head: 4,
+            data: Box::new(WikidotCollapsibleShellData {
+                start_open: true,
+                show_text: Some(Cow::Borrowed("show")),
+                hide_text: Some(Cow::Borrowed("hide")),
+                show_top: true,
+                show_bottom: false,
+                reopen_heading: Some(HeadingReopen {
+                    level: HeadingLevel::One,
+                    id: Some(Cow::Borrowed("id")),
+                    label_empty: false,
+                    label_had_trailing_space: true,
+                }),
+            }),
+            outer_close_eof: true,
+        };
+        let shell_val = serde_json::to_value(&shell).unwrap();
+        assert_eq!(
+            shell_val,
+            serde_json::json!({
+                "Collapsible": {
+                    "head": 4,
+                    "start_open": true,
+                    "show_text": "show",
+                    "hide_text": "hide",
+                    "show_top": true,
+                    "show_bottom": false,
+                    "reopen_heading": {
+                        "level": 1,
+                        "id": "id",
+                        "label_empty": false,
+                        "label_had_trailing_space": true,
+                    },
+                    "outer_close_eof": true,
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<WikidotBlockShell<'static>>(shell_val).unwrap(),
+            shell
+        );
+
+        let close = WikidotBlockCloseKind::CollapsibleCrossedBottom {
+            head: 3,
+            hide_text: Some(Box::new(Cow::Borrowed("hide"))),
+        };
+        let close_val = serde_json::to_value(&close).unwrap();
+        assert_eq!(
+            close_val,
+            serde_json::json!({
+                "CollapsibleCrossedBottom": {
+                    "head": 3,
+                    "hide_text": "hide",
+                }
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<WikidotBlockCloseKind<'static>>(close_val).unwrap(),
+            close
+        );
+        assert_eq!(byte_index_u32(42), 42);
+        assert_eq!(byte_index_u32(usize::MAX), u32::MAX);
+    }
+
+    #[test]
     fn wikidot_block_shell_and_close_variants_copy_and_count_frames() {
         let attributes = AttributeMap::new();
         let shells = [
@@ -718,16 +845,18 @@ mod targeted_tests {
             },
             WikidotBlockShell::Collapsible {
                 head: 4,
-                start_open: true,
-                show_text: Some(Cow::Borrowed("show")),
-                hide_text: Some(Cow::Borrowed("hide")),
-                show_top: true,
-                show_bottom: false,
-                reopen_heading: Some(HeadingReopen {
-                    level: HeadingLevel::One,
-                    id: Some(Cow::Borrowed("id")),
-                    label_empty: false,
-                    label_had_trailing_space: true,
+                data: Box::new(WikidotCollapsibleShellData {
+                    start_open: true,
+                    show_text: Some(Cow::Borrowed("show")),
+                    hide_text: Some(Cow::Borrowed("hide")),
+                    show_top: true,
+                    show_bottom: false,
+                    reopen_heading: Some(HeadingReopen {
+                        level: HeadingLevel::One,
+                        id: Some(Cow::Borrowed("id")),
+                        label_empty: false,
+                        label_had_trailing_space: true,
+                    }),
                 }),
                 outer_close_eof: true,
             },
@@ -745,6 +874,7 @@ mod targeted_tests {
             let owned = shell.to_owned();
             assert_eq!(owned, shell);
             assert_eq!(owned.head_byte(), shell.head_byte());
+            assert_eq!(owned.head_index(), shell.head_index());
         }
         let closers = [
             (
@@ -762,7 +892,7 @@ mod targeted_tests {
             (
                 WikidotBlockCloseKind::CollapsibleCrossedBottom {
                     head: 3,
-                    hide_text: Some(Cow::Borrowed("hide")),
+                    hide_text: Some(Box::new(Cow::Borrowed("hide"))),
                 },
                 3,
             ),
@@ -784,6 +914,7 @@ mod targeted_tests {
             assert_eq!(closer.rendered_frames(), frames);
             assert_eq!(closer.to_owned(), closer);
             assert_eq!(closer.head(), closer.head_byte());
+            assert_eq!(closer.head_index(), closer.head() as u32);
         }
     }
 
@@ -797,10 +928,13 @@ mod targeted_tests {
                 outer_close_eof: false,
             }),
             PartialElement::WikidotBlockClose(WikidotBlockCloseKind::Note { head: 2 }),
-            PartialElement::WikidotFoster(vec![text!("foster")]),
-            PartialElement::WikidotCollapsibleTail(vec![text!("tail")]),
+            PartialElement::WikidotFoster(Box::new(vec![text!("foster")])),
+            PartialElement::WikidotCollapsibleTail(Box::new(vec![text!("tail")])),
             PartialElement::WikidotCollapsibleHeadingEnd,
-            PartialElement::WikidotEquationNumber(size, vec![text!("equation")]),
+            PartialElement::WikidotEquationNumber(
+                size,
+                Box::new(vec![text!("equation")]),
+            ),
         ];
         let names = [
             "WikidotEmptyInlineOwner",
@@ -831,7 +965,7 @@ mod targeted_tests {
                 "InlineFormatClose",
             ),
             (
-                PartialElement::InlineColorOpen(cow!("red"), true),
+                PartialElement::InlineColorOpen(Box::new(cow!("red")), true),
                 "InlineColorOpen",
             ),
             (PartialElement::InlineColorClose, "InlineColorClose"),

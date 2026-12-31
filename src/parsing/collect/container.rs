@@ -78,7 +78,7 @@ pub fn collect_container<'r, 't>(
     let (elements, errors, paragraph_safe) = collection.into();
 
     let container = Container::new(container_type, elements, AttributeMap::new());
-    let element = Element::Container(container);
+    let element = Element::Container(Box::new(container));
     let safe = paragraph_safe && container_type.paragraph_safe();
     let mut success = ParseSuccess::new(Elements::Single(element), errors, safe);
     success.split_close_leftover = split_close_leftover;
@@ -166,6 +166,6 @@ mod tests {
         assert_eq!(container.elements(), &[text!("alpha")]);
         assert!(container.attributes().get().is_empty());
 
-        assert_eq!(parser.current().slice, "tail");
+        assert_eq!(parser.current_slice(), "tail");
     }
 }

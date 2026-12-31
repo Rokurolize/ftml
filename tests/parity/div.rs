@@ -2059,3 +2059,104 @@ fn wikidot_div_extended_head_ignores_quotes_inside_module_body() {
         "<div class=\"article\"><p>y</p></div><br />\n[[/div]]",
     );
 }
+
+#[test]
+fn wikidot_div_keeps_trailing_break_before_indented_closer_or_comment() {
+    for source in [
+        "[[div]]\n[[div]]\nx\n[[/div]]\n [[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n [!-- c --]\n[[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n [!-- a\nb --]\n[[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n [!-- c --][[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n [!-- c --]\n[!-- d --]\n[[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n[!-- c --]\n [!-- d --]\n[[/div]]",
+        "[[div]]\n[[=]]\nx\n[[/=]]\n [[/div]]",
+        "[[div]]\n[[note]]\nx\n[[/note]]\n [[/div]]",
+    ] {
+        assert_eq!(
+            render_wikidot(source),
+            match source {
+                s if s.contains("[[=]]") => {
+                    "<div><div style=\"text-align: center;\"><p>x</p></div><br />\n</div>"
+                }
+                s if s.contains("[[note]]") => {
+                    "<div><div class=\"wiki-note\"><p>x</p></div><br />\n</div>"
+                }
+                _ => "<div><div><p>x</p></div><br />\n</div>",
+            },
+            "{source}",
+        );
+    }
+    assert!(
+        render_wikidot("[[div]]\n[[image a.png]]\n [[/div]]").ends_with("<br />\n</div>")
+    );
+    assert!(
+        render_wikidot("[[div]]\n[[code]]\nx\n[[/code]]\n [[/div]]")
+            .ends_with("<br />\n</div>")
+    );
+    assert!(
+        render_wikidot("[[div]]\n[[collapsible]]\nx\n[[/collapsible]]\n [[/div]]")
+            .ends_with("<br />\n</div>")
+    );
+    assert!(
+        render_wikidot(
+            "[[div]]\n[[tabview]]\n[[tab a]]\nx\n[[/tab]]\n[[/tabview]]\n [[/div]]"
+        )
+        .ends_with("<br />\n</div>")
+    );
+    assert_eq!(
+        render_wikidot(
+            "> [[div]]\n> [[div]]\n> x\n> [[/div]]\n>  [!-- c --]\n> [[/div]]"
+        ),
+        "<blockquote><div><div><p>x</p></div><br />\n</div></blockquote>",
+    );
+    assert_eq!(
+        render_wikidot("> [[div]]\n> [[div]]\n> x\n> [[/div]]\n> [[/div]]"),
+        "<blockquote><div><div><p>x</p></div></div></blockquote>",
+    );
+    for negative in [
+        "[[div]]\n[[div]]\nx\n[[/div]]\n\n [[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n[!-- c --] \n[[/div]]",
+        "[[div]]\n[[div]]\nx\n[[/div]]\n[[iftags +missing]]\nhidden\n[[/iftags]]\n [[/div]]",
+        "[[div]]\n[[iftags -missing]]\n[[div]]\nx\n[[/div]]\n[[/iftags]]\n [[/div]]",
+        "[[div_]]\n[[div]]\nx\n[[/div]]\n [[/div]]",
+    ] {
+        assert_eq!(
+            render_wikidot(negative),
+            "<div><div><p>x</p></div></div>",
+            "{negative}"
+        );
+    }
+    assert_eq!(render_wikidot("[[div]]\n[[ul]][[/ul]]\n [[/div]]"), "");
+}
+
+#[test]
+fn wikidot_div_keeps_space_padded_quote_line_break_before_close() {
+    for source in [
+        "[[div]]\n> text\n>  \n[[/div]]",
+        "[[div]]\n> text\n>  \n\n[[/div]]",
+        "[[div]]\n> text\n>\t\n[[/div]]",
+        "[[div]]\n> text\n> \t\n[[/div]]",
+    ] {
+        assert_eq!(
+            render_wikidot(source),
+            "<div><blockquote><p>text<br /></p></blockquote></div>",
+            "{source}",
+        );
+    }
+    assert_eq!(
+        render_wikidot("[[div]]\n>  \n>  \n[[/div]]"),
+        "<div><blockquote><br /></blockquote></div>",
+    );
+    for source in [
+        "[[div]]\n> text\n> [[/div]]",
+        "[[div]]\n> text\n> \n[[/div]]",
+    ] {
+        assert_eq!(
+            render_wikidot(source),
+            "<div><blockquote><p>text</p></blockquote></div>",
+            "{source}",
+        );
+    }
+    assert_eq!(render_wikidot("[[div]]\n>  \n[[/div]]"), "");
+    assert_eq!(render_wikidot("[[div]]\n>  [[/div]]"), "");
+}

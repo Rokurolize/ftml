@@ -547,14 +547,160 @@ pub(crate) fn restore_crossed_li_terminated_body_break(
     }
 }
 
+fn strip_wikidot_quote_prefix(line: &str) -> &str {
+    let quotes = line.bytes().take_while(|byte| *byte == b'>').count();
+    if quotes == 0 {
+        return line;
+    }
+    let rest = &line[quotes..];
+    rest.strip_prefix(' ').unwrap_or(rest)
+}
+
+fn ends_with_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
+    let Some(start) = haystack.len().checked_sub(needle.len()) else {
+        return false;
+    };
+    haystack.is_char_boundary(start) && haystack[start..].eq_ignore_ascii_case(needle)
+}
+
+fn wikidot_block_closer_start_byte(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    close_tag: &str,
+) -> Option<usize> {
+    if let Some(pair) = parser.wikidot_block_pair_at_head_byte(opener_start) {
+        return Some(pair.closer_byte);
+    }
+    let source = parser.full_text().inner();
+    let close_end = parser.current().span_start();
+    let close_start = close_end.checked_sub(close_tag.len())?;
+    let closer = source.get(close_start..close_end)?;
+    closer
+        .eq_ignore_ascii_case(close_tag)
+        .then_some(close_start)
+}
+
+pub(super) fn wikidot_closer_keeps_trailing_break(
+    source: &str,
+    body_start: usize,
+    closer_byte: usize,
+    elements: &[Element<'_>],
+) -> bool {
+    let last_non_break = elements
+        .iter()
+        .rev()
+        .find(|element| !matches!(element, Element::LineBreak));
+    match last_non_break {
+        None => return false,
+        Some(Element::Delayed(delayed)) if delayed.is_suppression_seam() => {
+            return false;
+        }
+        Some(_) => {}
+    }
+    let Some(body) = source.get(body_start..closer_byte) else {
+        return false;
+    };
+    let mut cursor = body.len();
+    let mut saw_indented = false;
+    let mut is_closer_line = true;
+    loop {
+        let mut pos = cursor;
+        loop {
+            pos = body[..pos].trim_end_matches([' ', '\t', '\r']).len();
+            if let Some(before_close) = body[..pos].strip_suffix("--]")
+                && let Some(open) = before_close.rfind("[!--")
+            {
+                pos = open;
+                continue;
+            }
+            break;
+        }
+        let line_start = body[..pos].rfind('\n').map_or(0, |index| index + 1);
+        let unconsumed = strip_wikidot_quote_prefix(&body[line_start..pos]);
+        if !unconsumed.is_empty() {
+            if is_closer_line {
+                return false;
+            }
+            let content_line = strip_wikidot_quote_prefix(&body[line_start..cursor])
+                .trim_matches([' ', '\t', '\r']);
+            return saw_indented
+                && !content_line.is_empty()
+                && !ends_with_ascii_ignore_case(content_line, "[[/ul]]")
+                && !ends_with_ascii_ignore_case(content_line, "[[/ol]]")
+                && !content_line.eq_ignore_ascii_case("[[/iftags]]");
+        }
+        let after_quote =
+            strip_wikidot_quote_prefix(&body[line_start..cursor]).trim_end_matches('\r');
+        if !is_closer_line && after_quote.is_empty() {
+            return false;
+        }
+        if after_quote.starts_with([' ', '\t']) {
+            saw_indented = true;
+        }
+        if line_start == 0 {
+            return false;
+        }
+        cursor = line_start - 1;
+        is_closer_line = false;
+    }
+}
+
+pub(super) fn wikidot_block_closer_keeps_trailing_break(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    body_start_byte: usize,
+    close_tag: &str,
+    elements: &[Element<'_>],
+) -> bool {
+    wikidot_block_closer_start_byte(parser, opener_start, close_tag).is_some_and(
+        |closer_byte| {
+            wikidot_closer_keeps_trailing_break(
+                parser.full_text().inner(),
+                body_start_byte,
+                closer_byte,
+                elements,
+            )
+        },
+    )
+}
+
+pub(super) fn drop_wikidot_trailing_vanish_breaks_for_block(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    body_start_byte: usize,
+    close_tag: &str,
+    elements: &mut Vec<Element<'_>>,
+) {
+    if !wikidot_block_closer_keeps_trailing_break(
+        parser,
+        opener_start,
+        body_start_byte,
+        close_tag,
+        elements,
+    ) {
+        drop_wikidot_trailing_vanish_breaks(elements);
+    }
+}
+
 pub(crate) fn drop_wikidot_trailing_vanish_breaks(elements: &mut Vec<Element<'_>>) {
     let mut popped = false;
     while matches!(elements.last(), Some(Element::LineBreak)) {
         if popped {
             let before = elements.get(elements.len().saturating_sub(2));
-            let stops = matches!(before, Some(element) if !element.paragraph_safe()
-                && !matches!(element, Element::Container(container)
-                    if container.ctype() == crate::tree::ContainerType::Paragraph));
+            let stops = matches!(
+                before,
+                Some(element)
+                    if (!element.paragraph_safe()
+                        && !matches!(
+                            element,
+                            Element::Container(container)
+                                if container.ctype() == crate::tree::ContainerType::Paragraph
+                        ))
+                        || matches!(
+                            element,
+                            Element::Image(image) if image.alignment.is_none()
+                        )
+            );
             if stops {
                 break;
             }
@@ -1587,5 +1733,169 @@ mod targeted_batch5_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         advance_probe_to_physical_line_end(&mut parser);
         assert_eq!(parser.current().token, Token::LineBreak);
+    }
+
+    #[test]
+    fn wikidot_closer_trailing_break_helpers_cover_all_guards() {
+        use crate::delayed::DelayedElement;
+        use crate::tree::{
+            AttributeMap, Container, ContainerType, Element, FloatAlignment,
+            ImageElement, ImageSource,
+        };
+        use std::borrow::Cow;
+
+        assert_eq!(strip_wikidot_quote_prefix("plain"), "plain");
+        assert_eq!(strip_wikidot_quote_prefix("> x"), "x");
+        assert_eq!(strip_wikidot_quote_prefix(">>x"), "x");
+
+        assert!(!ends_with_ascii_ignore_case("a", "[[/ul]]"));
+        assert!(!ends_with_ascii_ignore_case("あ[[/ul]]a", "[[/ul]]"));
+        assert!(ends_with_ascii_ignore_case("x[[/UL]]", "[[/ul]]"));
+        assert!(!ends_with_ascii_ignore_case("x[[/div]]", "[[/ul]]"));
+        assert!(!ends_with_ascii_ignore_case("あ", "ab"));
+        assert!(!ends_with_ascii_ignore_case("ああ", "[[/ul]]"));
+
+        let div = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            Vec::new(),
+            AttributeMap::new(),
+        )));
+        let with_break = [div.clone(), Element::LineBreak];
+
+        assert!(!wikidot_closer_keeps_trailing_break("x\n ", 0, 3, &[]));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "x\n ",
+            0,
+            3,
+            &[Element::LineBreak],
+        ));
+        let seam = DelayedElement::typography_boundary();
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "x\n ",
+            0,
+            3,
+            &[Element::Delayed(seam), Element::LineBreak],
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break("x", 5, 2, &with_break,));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "x\nfoo ",
+            0,
+            6,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "x\n\n ",
+            0,
+            4,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "[[/ul]]\n ",
+            0,
+            9,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "[[/ol]]\n ",
+            0,
+            9,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "[[/iftags]]\n ",
+            0,
+            13,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            "x\n --]\n",
+            0,
+            7,
+            &with_break,
+        ));
+        assert!(wikidot_closer_keeps_trailing_break(
+            "x\n [!-- a\nb --]\n",
+            0,
+            16,
+            &with_break,
+        ));
+        assert!(wikidot_closer_keeps_trailing_break(
+            "x\n [!-- a --] [!-- b --]\n",
+            0,
+            25,
+            &with_break,
+        ));
+        assert!(!wikidot_closer_keeps_trailing_break(
+            " [!-- only --]\n",
+            0,
+            15,
+            &with_break,
+        ));
+        assert!(wikidot_closer_keeps_trailing_break(
+            "> x\n>  ",
+            0,
+            7,
+            &with_break,
+        ));
+        assert!(wikidot_closer_keeps_trailing_break(
+            "x\n[!-- c --]\n [!-- d --]\n",
+            0,
+            25,
+            &with_break,
+        ));
+        assert!(wikidot_closer_keeps_trailing_break(
+            "x\n [!-- c --]\n[!-- d --]\n",
+            0,
+            25,
+            &with_break,
+        ));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "x\n [[/div]]";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::InputEnd {
+            parser.step().unwrap();
+        }
+        assert_eq!(
+            wikidot_block_closer_start_byte(&parser, 0, "[[/div]]"),
+            Some(3)
+        );
+        assert_eq!(
+            wikidot_block_closer_start_byte(&parser, 0, "[[/note]]"),
+            None
+        );
+        let short = crate::tokenize("x");
+        let mut short_parser = Parser::new(&short, &page_info, &settings);
+        short_parser.step().unwrap();
+        assert_eq!(
+            wikidot_block_closer_start_byte(&short_parser, 0, "[[/div]]"),
+            None
+        );
+
+        let make_image = |alignment| {
+            Element::Image(Box::new(ImageElement {
+                source: ImageSource::Flickr {
+                    photo_id: Cow::Borrowed("a"),
+                },
+                link: None,
+                alignment,
+                attributes: AttributeMap::new(),
+                target: None,
+            }))
+        };
+        let mut unaligned =
+            vec![make_image(None), Element::LineBreak, Element::LineBreak];
+        drop_wikidot_trailing_vanish_breaks(&mut unaligned);
+        assert_eq!(unaligned.len(), 2);
+
+        let mut aligned = vec![
+            make_image(FloatAlignment::parse("=")),
+            Element::LineBreak,
+            Element::LineBreak,
+        ];
+        drop_wikidot_trailing_vanish_breaks(&mut aligned);
+        assert_eq!(aligned.len(), 1);
     }
 }

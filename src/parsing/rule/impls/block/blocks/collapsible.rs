@@ -20,8 +20,8 @@
 
 use super::prelude::*;
 use super::{
-    consume_wikidot_flat_head_break, drop_wikidot_trailing_vanish_breaks,
-    restore_crossed_li_terminated_body_break, trim_wikidot_trailing_explicit_list_break,
+    consume_wikidot_flat_head_break, restore_crossed_li_terminated_body_break,
+    trim_wikidot_trailing_explicit_list_break,
     unwrap_wikidot_paragraph_after_explicit_list, wikidot_block_pair_for_block_head_byte,
     wikidot_flat_pair_for_head,
 };
@@ -296,19 +296,50 @@ fn wikidot_collapsible_label<'t>(
     }
 }
 
-fn is_line_marker_block(element: &Element<'_>) -> bool {
+fn suppresses_wikidot_trailing_space_break(element: &Element<'_>) -> bool {
     match element {
-        Element::HorizontalRule => true,
+        Element::HorizontalRule
+        | Element::Code(_)
+        | Element::Math(_)
+        | Element::ClearFloat(_)
+        | Element::TableOfContents { .. }
+        | Element::FootnoteBlock { .. }
+        | Element::BibliographyBlock { .. }
+        | Element::Gallery(_) => true,
         Element::List {
             wikidot_explicit_block,
             ..
         } => !wikidot_explicit_block,
+        Element::Image(image) => image.alignment.is_some(),
+        Element::Table(table) => table.table_type == crate::tree::TableType::Advanced,
         Element::Container(container) => matches!(
             container.ctype(),
-            ContainerType::Blockquote | ContainerType::Paragraph
+            ContainerType::Blockquote
+                | ContainerType::Paragraph
+                | ContainerType::Div
+                | ContainerType::Note
+                | ContainerType::Header(_)
         ),
         _ => false,
     }
+}
+
+fn wikidot_body_starts_with_blank_quote_line(
+    parser: &Parser<'_, '_>,
+    body_start_byte: usize,
+) -> bool {
+    if parser.native_blockquote_depth().is_none() {
+        return false;
+    }
+    let Some(rest) = parser.full_text().inner().get(body_start_byte..) else {
+        return false;
+    };
+    let line = rest
+        .split_once('\n')
+        .map_or(rest, |(head, _)| head)
+        .trim_end_matches('\r');
+    let quotes = line.bytes().take_while(|byte| *byte == b'>').count();
+    quotes > 0 && &line[quotes..] == " "
 }
 
 fn quoted_list_item_holds_only_this_collapsible(
@@ -743,6 +774,12 @@ fn parse_fn<'r, 't>(
     }
     let in_quote_rows = parser.in_native_blockquote_line();
     let body_start_byte = parser.current().span_start();
+    if wikidot_trailing_space_break
+        && body_start == BlockBodyStart::NextPhysicalLine
+        && wikidot_body_starts_with_blank_quote_line(parser, body_start_byte)
+    {
+        wikidot_trailing_space_break = false;
+    }
     let borrowed_quote_rows = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()
         && parser.quote_body_cursor().is_none()
@@ -823,7 +860,10 @@ fn parse_fn<'r, 't>(
             && !container.attributes().get().contains_key("style")
         {
             container.elements_mut().insert(0, Element::LineBreak);
-        } else if !elements.first().is_some_and(is_line_marker_block) {
+        } else if !elements
+            .first()
+            .is_some_and(suppresses_wikidot_trailing_space_break)
+        {
             elements.insert(0, Element::LineBreak);
         }
     }
@@ -874,7 +914,13 @@ fn parse_fn<'r, 't>(
         }
         restore_crossed_li_terminated_body_break(parser, opener_start, &mut elements);
         trim_wikidot_trailing_explicit_list_break(&mut elements);
-        drop_wikidot_trailing_vanish_breaks(&mut elements);
+        super::drop_wikidot_trailing_vanish_breaks_for_block(
+            parser,
+            opener_start,
+            body_start_byte,
+            "[[/collapsible]]",
+            &mut elements,
+        );
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
     }
     if parser.settings().layout.legacy()
@@ -1396,5 +1442,155 @@ mod targeted_batch6_tests {
         let tokenization = crate::tokenize(source);
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let _ = HtmlRender.render(&tree, &page_info, &settings);
+    }
+
+    #[test]
+    fn trailing_space_suppression_and_blank_quote_line_helpers() {
+        use crate::tree::{
+            Alignment, ClearFloat, CodeBlock, FloatAlignment, Heading, HeadingLevel,
+            ImageElement, ImageSource, ListType, MathElement, SourceSha256, Table,
+            TableType,
+        };
+        use std::borrow::Cow;
+
+        let make_container = |ctype| {
+            Element::Container(Box::new(Container::new(
+                ctype,
+                Vec::new(),
+                AttributeMap::new(),
+            )))
+        };
+        let make_list = |wikidot_explicit_block| Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(Vec::new()),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let make_image = |alignment| {
+            Element::Image(Box::new(ImageElement {
+                source: ImageSource::Flickr {
+                    photo_id: Cow::Borrowed("a"),
+                },
+                link: None,
+                alignment,
+                attributes: AttributeMap::new(),
+                target: None,
+            }))
+        };
+        let make_table = |table_type| {
+            Element::Table(Box::new(Table {
+                table_type,
+                attributes: AttributeMap::new(),
+                rows: Vec::new(),
+            }))
+        };
+
+        assert!(suppresses_wikidot_trailing_space_break(
+            &Element::HorizontalRule
+        ));
+        assert!(suppresses_wikidot_trailing_space_break(&Element::Code(
+            Box::new(CodeBlock {
+                contents: Cow::Borrowed("x"),
+                ..CodeBlock::default()
+            })
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&Element::Math(
+            Box::new(MathElement {
+                name: None,
+                latex_source: Cow::Borrowed("x"),
+                environment: None,
+                wikidot_closer_line_br_prefix: false,
+                wikidot_block_open_elements: Vec::new(),
+                wikidot_label_spans: Vec::new(),
+                wikidot_capture_eq: false,
+            })
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(
+            &Element::ClearFloat(ClearFloat::Both)
+        ));
+        assert!(suppresses_wikidot_trailing_space_break(
+            &Element::TableOfContents {
+                attributes: AttributeMap::new(),
+                align: None,
+                wikidot_label_spans: Box::new(Vec::new()),
+            }
+        ));
+        assert!(suppresses_wikidot_trailing_space_break(
+            &Element::FootnoteBlock {
+                title: None,
+                hide: false,
+                wikidot_wrappers: Box::new(Vec::new()),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+            }
+        ));
+        assert!(suppresses_wikidot_trailing_space_break(
+            &Element::BibliographyBlock {
+                index: 0,
+                title: None,
+                hide: false,
+            }
+        ));
+        let gallery = Element::Gallery(
+            serde_json::from_value(serde_json::json!({
+                "source": "[[gallery]]",
+                "arguments": [],
+                "selection": {"type": "current-page-files"},
+                "source-sha256": SourceSha256::digest("[[gallery]]").to_hex(),
+            }))
+            .unwrap(),
+        );
+        assert!(suppresses_wikidot_trailing_space_break(&gallery));
+        assert!(suppresses_wikidot_trailing_space_break(&make_list(false)));
+        assert!(!suppresses_wikidot_trailing_space_break(&make_list(true)));
+        assert!(suppresses_wikidot_trailing_space_break(&make_image(
+            FloatAlignment::parse("<")
+        )));
+        assert!(!suppresses_wikidot_trailing_space_break(&make_image(None)));
+        assert!(suppresses_wikidot_trailing_space_break(&make_table(
+            TableType::Advanced
+        )));
+        assert!(!suppresses_wikidot_trailing_space_break(&make_table(
+            TableType::Simple
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Blockquote
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Paragraph
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Div
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Note
+        )));
+        assert!(suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Header(Heading {
+                level: HeadingLevel::One,
+                has_toc: false,
+            })
+        )));
+        assert!(!suppresses_wikidot_trailing_space_break(&make_container(
+            ContainerType::Align(Alignment::Center)
+        )));
+        assert!(!suppresses_wikidot_trailing_space_break(&text!("x")));
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("> \n>> \r\n>  \n>\n> x\nx");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 0));
+        parser.set_native_blockquote_depth(Some(1));
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 999));
+        assert!(wikidot_body_starts_with_blank_quote_line(&parser, 0));
+        assert!(wikidot_body_starts_with_blank_quote_line(&parser, 3));
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 8));
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 12));
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 14));
+        assert!(!wikidot_body_starts_with_blank_quote_line(&parser, 18));
     }
 }

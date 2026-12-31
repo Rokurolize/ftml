@@ -25,6 +25,7 @@ const TAGS: &[&str] = &[
 
 const ATTRS: &[&str] = &[
     "accent",
+    "class",
     "columnalign",
     "display",
     "displaystyle",

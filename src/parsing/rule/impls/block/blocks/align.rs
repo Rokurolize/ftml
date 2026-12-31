@@ -20,8 +20,7 @@
 
 use super::prelude::*;
 use super::{
-    consume_wikidot_flat_head_break, drop_wikidot_trailing_vanish_breaks,
-    trim_wikidot_trailing_explicit_list_break,
+    consume_wikidot_flat_head_break, trim_wikidot_trailing_explicit_list_break,
     unwrap_wikidot_paragraph_after_explicit_list, wikidot_flat_pair_for_head,
 };
 use crate::delayed::DelayedElement;
@@ -232,11 +231,18 @@ pub fn parse_alignment_block<'r, 't>(
         return parse_escaped_align_owner(parser, block_rule, source, opener_start);
     }
 
+    let (align_name, align_closer) = match alignment {
+        Alignment::Center => ("=", "[[/=]]"),
+        Alignment::Right => (">", "[[/>]]"),
+        Alignment::Left => ("<", "[[/<]]"),
+        Alignment::Justify => ("==", "[[/==]]"),
+    };
     let wikidot_center =
         parser.settings().layout.legacy() && alignment == Alignment::Center;
     if wikidot_center {
         parser.enter_wikidot_center_body();
     }
+    let body_start_byte = parser.current().span_start();
     let body = parser.get_body_elements_with_context(block_rule, true, body_start, None);
     if wikidot_center {
         parser.leave_wikidot_center_body();
@@ -244,7 +250,13 @@ pub fn parse_alignment_block<'r, 't>(
     let (mut elements, mut errors, _) = body?.into();
     if parser.settings().layout.legacy() {
         trim_wikidot_trailing_explicit_list_break(&mut elements);
-        drop_wikidot_trailing_vanish_breaks(&mut elements);
+        super::drop_wikidot_trailing_vanish_breaks_for_block(
+            parser,
+            opener_start,
+            body_start_byte,
+            align_closer,
+            &mut elements,
+        );
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
     }
     if span_keeps_head_breaks {
@@ -257,12 +269,6 @@ pub fn parse_alignment_block<'r, 't>(
     };
 
     let crossed_li_tail = if parser.settings().layout.legacy() && row_suffix.is_empty() {
-        let (align_name, align_closer) = match alignment {
-            Alignment::Center => ("=", "[[/=]]"),
-            Alignment::Right => (">", "[[/>]]"),
-            Alignment::Left => ("<", "[[/<]]"),
-            Alignment::Justify => ("==", "[[/==]]"),
-        };
         super::note::try_consume_wikidot_crossed_li_body_tail(
             parser,
             align_name,

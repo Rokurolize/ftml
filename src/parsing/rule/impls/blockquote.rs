@@ -2507,7 +2507,10 @@ fn consume_quote_run_row<'r, 't>(
     }
 
     let stopped_at_div_close = wikidot_div_close_ahead(parser);
-    if stopped_at_div_close && elements.is_empty() {
+    if stopped_at_div_close
+        && elements.is_empty()
+        && !(spaced_after_marker && !single_space_after_marker)
+    {
         state.consumed_pruned_row = true;
         return Ok(true);
     }
@@ -4413,24 +4416,16 @@ fn merge_adjacent_native_list_rows(
     for item in list {
         match item {
             DepthItem::Item(mut row) => {
+                if row.kind.is_empty_space_padded()
+                    && let Some(DepthItem::Item(previous)) = merged.last_mut()
+                    && native_list_element(previous).is_some()
+                {
+                    continue;
+                }
                 if let Some(DepthItem::Item(previous)) = merged.last_mut()
                     && (merge_native_list_rows(previous, &mut row)
                         || merge_native_definition_list_rows(previous, &mut row))
                 {
-                    continue;
-                }
-                if !row.kind.is_empty_space_padded()
-                    && let Some(prev_index) = merged.iter().rposition(|item| {
-                        !matches!(
-                            item,
-                            DepthItem::Item(r) if r.kind.is_empty_space_padded()
-                        )
-                    })
-                    && prev_index + 1 < merged.len()
-                    && let Some(DepthItem::Item(previous)) = merged.get_mut(prev_index)
-                    && merge_native_list_rows(previous, &mut row)
-                {
-                    merged.truncate(prev_index + 1);
                     continue;
                 }
                 merged.push(DepthItem::Item(row));

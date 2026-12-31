@@ -1452,6 +1452,7 @@ fn normalize_wikidot_div_elements(
     flag_score: bool,
     trailing_raw: crate::tree::WikidotTrailingRawShape,
     in_deflist_value: bool,
+    keep_trailing_break: bool,
 ) {
     if flag_score {
         let mut coalesced: Vec<Element<'_>> = Vec::with_capacity(elements.len());
@@ -1606,7 +1607,7 @@ fn normalize_wikidot_div_elements(
     }
 
     wrap_wikidot_bare_inner_div_literal_paragraph(elements);
-    if matches!(elements.last(), Some(Element::LineBreak)) {
+    if !keep_trailing_break && matches!(elements.last(), Some(Element::LineBreak)) {
         elements.pop();
     }
     for index in 1..elements.len() {
@@ -2702,6 +2703,7 @@ fn parse_fn<'r, 't>(
                 if flag_score {
                     skip_wikidot_scored_div_leading_comments(parser);
                 }
+                let body_start_byte = parser.current().span_start();
                 let (mut elements, errors) = if let Some(target_close) = flat_closer_byte
                 {
                     let mut elems = Vec::new();
@@ -2744,11 +2746,20 @@ fn parse_fn<'r, 't>(
                     parser.full_text().inner(),
                     opener_start,
                 );
+                let keep_trailing_break = !flag_score
+                    && super::wikidot_block_closer_keeps_trailing_break(
+                        parser,
+                        opener_start,
+                        body_start_byte,
+                        "[[/div]]",
+                        &elements,
+                    );
                 normalize_wikidot_div_elements(
                     &mut elements,
                     flag_score,
                     trailing_raw,
                     in_deflist_value,
+                    keep_trailing_break,
                 );
                 let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
                 arguments.insert_explicit_empty_marker(&mut attributes);
@@ -3050,6 +3061,7 @@ fn parse_fn<'r, 't>(
         if flag_score {
             skip_wikidot_scored_div_leading_comments(parser);
         }
+        let body_start_byte = parser.current().span_start();
         let body = parser.get_body_elements_with_context(
             &BLOCK_DIV,
             true,
@@ -3065,11 +3077,20 @@ fn parse_fn<'r, 't>(
         );
         let in_deflist_value =
             wikidot_div_opened_in_deflist_value(parser.full_text().inner(), opener_start);
+        let keep_trailing_break = !flag_score
+            && super::wikidot_block_closer_keeps_trailing_break(
+                parser,
+                opener_start,
+                body_start_byte,
+                "[[/div]]",
+                &elements,
+            );
         normalize_wikidot_div_elements(
             &mut elements,
             flag_score,
             trailing_raw,
             in_deflist_value,
+            keep_trailing_break,
         );
         let mut attributes = wikidot_div_head_attributes(parser, &mut arguments);
         arguments.insert_explicit_empty_marker(&mut attributes);
@@ -3313,11 +3334,20 @@ fn parse_fn<'r, 't>(
         );
         let in_deflist_value =
             wikidot_div_opened_in_deflist_value(parser.full_text().inner(), opener_start);
+        let keep_trailing_break = !flag_score
+            && super::wikidot_block_closer_keeps_trailing_break(
+                parser,
+                opener_start,
+                body_start_byte,
+                "[[/div]]",
+                &elements,
+            );
         normalize_wikidot_div_elements(
             &mut elements,
             flag_score,
             trailing_raw,
             in_deflist_value,
+            keep_trailing_break,
         );
         if parser.wikidot_div_yielded_to_tab() {
             strip_yielded_div_break(&mut elements);
@@ -4042,7 +4072,7 @@ fn try_parse_self_contained_wikidot_scored_flat_div<'r, 't>(
     }
     let trailing_raw =
         crate::parsing::consume::wikidot_trailing_raw_shape(source, closer_byte);
-    normalize_wikidot_div_elements(&mut elements, true, trailing_raw, false);
+    normalize_wikidot_div_elements(&mut elements, true, trailing_raw, false, false);
     if let Some(block) = only_footnote_block(&elements) {
         parser.update(&sub);
         return Ok(Some(ParseSuccess::new(block.into(), errors, false)));
@@ -4114,6 +4144,7 @@ fn try_parse_self_contained_wikidot_unscored_flat_div<'r, 't>(
     {
         return Ok(None);
     }
+    let body_start_byte = parser.current().span_start();
     let state = parser.get_mutable_state();
     let mut sub = parser.clone();
     sub.enter_wikidot_div_body();
@@ -4165,7 +4196,19 @@ fn try_parse_self_contained_wikidot_unscored_flat_div<'r, 't>(
     }
     let trailing_raw =
         crate::parsing::consume::wikidot_trailing_raw_shape(source, closer_byte);
-    normalize_wikidot_div_elements(&mut elements, false, trailing_raw, false);
+    let keep_trailing_break = super::wikidot_closer_keeps_trailing_break(
+        source,
+        body_start_byte,
+        closer_byte,
+        &elements,
+    );
+    normalize_wikidot_div_elements(
+        &mut elements,
+        false,
+        trailing_raw,
+        false,
+        keep_trailing_break,
+    );
     let mut attributes = wikidot_div_head_attributes(&sub, arguments);
     arguments.insert_explicit_empty_marker(&mut attributes);
     let element = Element::Container(Box::new(Container::new(
@@ -4689,6 +4732,7 @@ mod targeted_div_tests {
             true,
             crate::tree::WikidotTrailingRawShape::Other,
             false,
+            false,
         );
         assert!(elements.len() >= 3);
 
@@ -4702,8 +4746,20 @@ mod targeted_div_tests {
             false,
             crate::tree::WikidotTrailingRawShape::Other,
             false,
+            false,
         );
         assert!(matches!(elements[1], Element::Text(ref text) if text == "\n"));
+
+        let mut elements =
+            vec![container(ContainerType::Div, vec![]), Element::LineBreak];
+        normalize_wikidot_div_elements(
+            &mut elements,
+            false,
+            crate::tree::WikidotTrailingRawShape::Other,
+            false,
+            true,
+        );
+        assert_eq!(elements.len(), 2);
     }
 
     #[test]

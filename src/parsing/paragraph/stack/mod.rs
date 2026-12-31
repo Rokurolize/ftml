@@ -3838,7 +3838,9 @@ impl<'t> ParagraphStack<'t> {
                 self.current.push(Element::LineBreak);
             }
             self.current_run.trim_unwrapped_trailing_line_break = false;
-        } else if matches!(self.finished.last(), Some(Element::Text(_))) {
+        } else if !self.paragraph_break_since_element
+            && matches!(self.finished.last(), Some(Element::Text(_)))
+        {
             self.finished.push(Element::LineBreak);
         }
     }
@@ -5080,6 +5082,10 @@ mod tests {
         stack.finished = vec![text!("a")];
         stack.ensure_wikidot_trailing_line_break();
         assert_eq!(stack.finished.last(), Some(&Element::LineBreak));
+        stack.finished = vec![text!("a")];
+        stack.mark_paragraph_break();
+        stack.ensure_wikidot_trailing_line_break();
+        assert_eq!(stack.finished, vec![text!("a")]);
     }
 
     #[test]

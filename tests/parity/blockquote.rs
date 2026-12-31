@@ -1728,3 +1728,63 @@ fn wikidot_blockquote_indented_list_marker_after_prose_stays_literal() {
         assert!(html.contains(&expected), "{html}");
     }
 }
+
+#[test]
+fn wikidot_blockquote_align_and_list_space_padded_br_seams() {
+    use ftml::render::Render;
+    use ftml::render::html::HtmlRender;
+
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(
+        ftml::settings::WikitextMode::Page,
+        ftml::layout::Layout::Wikidot,
+    );
+    let render = |input: &str| {
+        let mut source = input.to_string();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    assert_eq!(
+        render("> [[=]]\n> a\n> [[/=]]\n> Body text.\n> \n> [[<]]\n> b\n> [[/<]]"),
+        "<blockquote><div style=\"text-align: center;\"><p>a</p></div><br />\nBody text.<div style=\"text-align: left;\"><p>b</p></div></blockquote>",
+    );
+    assert_eq!(
+        render("> [[=]]\n> a\n> [[/=]]\n> Body text.\n> [[<]]\n> b\n> [[/<]]"),
+        "<blockquote><div style=\"text-align: center;\"><p>a</p></div><br />\nBody text.<br />\n<div style=\"text-align: left;\"><p>b</p></div></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n>  \n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><p>b</p></blockquote>",
+    );
+    assert_eq!(
+        render("> # a\n>  \n> b"),
+        "<blockquote><ol>\n<li>a</li>\n</ol><p>b</p></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n> \t\n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><p>b</p></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n>  \n>  \n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><p>b</p></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n>  \n> [[=]]\n> x\n> [[/=]]"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><div style=\"text-align: center;\"><p>x</p></div></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n> \n>  \n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><p><br />\nb</p></blockquote>",
+    );
+    assert_eq!(
+        render("> * a\n>> nested\n>  \n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><blockquote><p>nested</p></blockquote><p><br />\nb</p></blockquote>",
+    );
+    assert_eq!(
+        render("> [[ul]]\n> [[li]]a[[/li]]\n> [[/ul]]\n>  \n> b"),
+        "<blockquote><ul>\n<li>a</li>\n</ul><br />\nb</blockquote>",
+    );
+}

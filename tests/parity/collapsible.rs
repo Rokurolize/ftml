@@ -1174,3 +1174,99 @@ fn wikidot_email_placeholder_counter_tabview() {
         assert_eq!(counter(source), expected, "case {id}");
     }
 }
+
+#[test]
+fn wikidot_collapsible_keeps_trailing_break_before_indented_comment_or_empty_list() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render_prepped = |input: &str| {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    for source in [
+        "[[collapsible]]\n[[image a.png]]\n [!-- c --]\n[[/collapsible]]",
+        "[[collapsible]]\n[[image a.png]]\n[[ul]][[/ul]]\n[[/collapsible]]",
+    ] {
+        let html = render_prepped(source);
+        assert!(html.contains("class=\"image\"><br />"), "{source}: {html}");
+    }
+    let after_div = render_prepped(
+        "[[collapsible]]\n[[div]]\nx\n[[/div]]\n [!-- c --]\n[[/collapsible]]",
+    );
+    assert!(
+        after_div.contains("<div><p>x</p></div><br />\n</div>"),
+        "{after_div}"
+    );
+    let quoted = render_prepped(
+        "> [[collapsible]]\n> [[div]]\n> x\n> [[/div]]\n>  [!-- c --]\n> [[/collapsible]]",
+    );
+    assert!(
+        quoted.contains("<div><p>x</p></div><br />\n</div>"),
+        "{quoted}"
+    );
+    let align_html = render_prepped("[[=]]\n[[div]]\nx\n[[/div]]\n [[/=]]");
+    assert_eq!(
+        align_html,
+        "<div style=\"text-align: center;\"><div><p>x</p></div><br /></div>"
+    );
+    let note_html = render_prepped("[[note]]\n[[div]]\nx\n[[/div]]\n [[/note]]");
+    assert_eq!(
+        note_html,
+        "<div class=\"wiki-note\"><div><p>x</p></div><br /></div>"
+    );
+}
+
+#[test]
+fn wikidot_collapsible_trailing_space_break_matrix() {
+    let page_info = dummy_page_info();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let render_prepped = |input: &str| {
+        let mut source = input.to_owned();
+        ftml::preprocess_for_layout(&mut source, settings.layout);
+        let tokenization = ftml::tokenize(&source);
+        let (tree, _) = ftml::parse(&tokenization, &page_info, &settings).into();
+        HtmlRender.render(&tree, &page_info, &settings).body
+    };
+
+    for suppressed in [
+        "[[collapsible]] \n[[div]]\nx\n[[/div]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[note]]\nx\n[[/note]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[code]]\nx\n[[/code]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[=image a.png]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[table]][[row]][[cell]]a[[/cell]][[/row]][[/table]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[math]]\nx\n[[/math]]\n[[/collapsible]]",
+        "[[collapsible]] \n~~~~\n[[/collapsible]]",
+        "[[collapsible]] \n[[toc]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[footnoteblock]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[bibliography]]\n: a : b\n[[/bibliography]]\n[[/collapsible]]",
+        "[[collapsible]] \n[[gallery]]\n[[/gallery]]\n[[/collapsible]]",
+        "> [[collapsible]] \n> \n> hello\n> [[/collapsible]]",
+        ">> [[collapsible]] \n>> \n>> hello\n>> [[/collapsible]]",
+    ] {
+        let html = render_prepped(suppressed);
+        assert!(
+            !html.contains("<div class=\"collapsible-block-content\"><br />")
+                && !html.contains("<div class=\"collapsible-block-content\"><p><br />"),
+            "{suppressed}: {html}"
+        );
+    }
+
+    for kept in [
+        "[[collapsible]] \n[[image a.png]]\n[[/collapsible]]",
+        "[[collapsible]] \n|| a || b ||\n[[/collapsible]]",
+        "[[collapsible]] \n: a : b\n[[/collapsible]]",
+        "[[collapsible]] \n[[tabview]]\n[[tab a]]\nx\n[[/tab]]\n[[/tabview]]\n[[/collapsible]]",
+        "> [[collapsible]] \n>  \n> hello\n> [[/collapsible]]",
+    ] {
+        let html = render_prepped(kept);
+        assert!(
+            html.contains("<div class=\"collapsible-block-content\"><br />")
+                || html.contains("<div class=\"collapsible-block-content\"><p><br />"),
+            "{kept}: {html}"
+        );
+    }
+}

@@ -20,8 +20,8 @@
 
 use super::prelude::*;
 use super::{
-    consume_wikidot_flat_head_break, drop_wikidot_trailing_vanish_breaks,
-    restore_crossed_li_terminated_body_break, trim_wikidot_trailing_explicit_list_break,
+    consume_wikidot_flat_head_break, restore_crossed_li_terminated_body_break,
+    trim_wikidot_trailing_explicit_list_break,
     unwrap_wikidot_paragraph_after_explicit_list,
     wikidot_eject_after_lost_owner_collapsible, wikidot_flat_pair_for_head,
 };
@@ -279,7 +279,13 @@ fn parse_note_block<'r, 't>(
     if legacy {
         restore_crossed_li_terminated_body_break(parser, body_start_byte, &mut elements);
         trim_wikidot_trailing_explicit_list_break(&mut elements);
-        drop_wikidot_trailing_vanish_breaks(&mut elements);
+        super::drop_wikidot_trailing_vanish_breaks_for_block(
+            parser,
+            opener_start,
+            body_start_byte,
+            "[[/note]]",
+            &mut elements,
+        );
         unwrap_wikidot_paragraph_after_explicit_list(&mut elements);
         if arguments.is_empty()
             && let Some(after) = wikidot_eject_after_lost_owner_collapsible(

@@ -66,6 +66,27 @@ fn wikidot_math_bodies_are_exempt_from_line_continuation() {
 }
 
 #[test]
+fn wikijump_math_bodies_keep_latex_row_breaks_at_line_ends() {
+    use ftml::layout::Layout;
+
+    let mut text = concat!(
+        "a \\\\\nb\n",
+        "[[math]]\nw \\\\\nx \\\\\\\ny \\\nz\n[[/math]]\n",
+        "[[code]]\n[[math]]\nc \\\\\nd\n[[/math]]\n[[/code]]",
+    )
+    .to_owned();
+    ftml::preprocess_for_layout(&mut text, Layout::Wikijump);
+    assert_eq!(
+        text,
+        concat!(
+            "a \\b\n",
+            "[[math]]\nw \\\\\nx \\\\y z\n[[/math]]\n",
+            "[[code]]\n[[math]]\nc \\d\n[[/math]]\n[[/code]]",
+        ),
+    );
+}
+
+#[test]
 fn wikidot_doubles_lone_tab_after_line_math_closer_before_tab_replacement() {
     use ftml::layout::Layout;
 

@@ -22,6 +22,8 @@ use cfg_if::cfg_if;
 
 cfg_if! {
     if #[cfg(feature = "mathml")] {
+        use std::borrow::Cow;
+
         pub use latex2mathml::{DisplayStyle, latex_to_mathml};
     } else {
         #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -40,6 +42,74 @@ pub fn render_latex_to_mathml(
 ) -> Result<String, String> {
     let mathml = latex_to_mathml(latex_source, display).map_err(|err| err.to_string())?;
     Ok(sanitize_mathml(&mathml, escape))
+}
+
+#[cfg(feature = "mathml")]
+pub fn render_math_environment_to_mathml(
+    environment: &str,
+    body: &str,
+    display: DisplayStyle,
+    escape: fn(&mut String, &str),
+) -> Result<String, String> {
+    let latex_source = converter_source(environment, body);
+    render_latex_to_mathml(&latex_source, display, escape)
+}
+
+/// Spells one math environment with the only environments `latex2mathml`
+/// accepts: `align`, `matrix`, `pmatrix`, `bmatrix`, and `vmatrix`.
+#[cfg(feature = "mathml")]
+fn converter_source<'a>(environment: &str, body: &'a str) -> Cow<'a, str> {
+    let body = match environment {
+        "array" | "subarray" | "alignat" | "alignedat" => strip_brace_argument(body),
+        _ => body,
+    };
+    let (open, converter_environment, close) = match environment {
+        "matrix" | "smallmatrix" | "array" | "subarray" => ("", "matrix", ""),
+        "pmatrix" | "bmatrix" | "vmatrix" => ("", environment, ""),
+        "Bmatrix" => (r"\left\{", "matrix", r"\right\}"),
+        "Vmatrix" => (r"\left\|", "matrix", r"\right\|"),
+        "cases" => (r"\left\{", "align", r"\right."),
+        _ if !has_top_level_alignment(body) => return Cow::Borrowed(body),
+        "gather" | "gathered" | "multline" => ("", "matrix", ""),
+        _ => ("", "align", ""),
+    };
+    Cow::Owned(format!(
+        "{open}\\begin{{{converter_environment}}} {body} \\end{{{converter_environment}}}{close}"
+    ))
+}
+
+#[cfg(feature = "mathml")]
+fn strip_brace_argument(body: &str) -> &str {
+    body.trim_start()
+        .strip_prefix('{')
+        .and_then(|rest| rest.split_once('}'))
+        .map_or(body, |(_, rest)| rest)
+}
+
+#[cfg(feature = "mathml")]
+fn has_top_level_alignment(body: &str) -> bool {
+    let mut depth = 0_usize;
+    let mut rest = body;
+    while let Some(offset) = rest.find(['&', '\\']) {
+        rest = &rest[offset..];
+        if depth == 0 && (rest.starts_with('&') || rest.starts_with(r"\\")) {
+            return true;
+        }
+        if rest.starts_with(r"\begin{") {
+            depth += 1;
+        } else if rest.starts_with(r"\end{") {
+            let Some(outer) = depth.checked_sub(1) else {
+                return true;
+            };
+            depth = outer;
+        }
+        let mut chars = rest.chars();
+        if chars.next() == Some('\\') {
+            chars.next();
+        }
+        rest = chars.as_str();
+    }
+    false
 }
 
 #[cfg(feature = "mathml")]
@@ -310,6 +380,110 @@ mod tests {
             "&lt;math display=&quot;inline&quot; onclick=&quot;alert(1)&quot;&gt;"
         ));
         assert!(sanitized.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+
+    fn environment_mathml(environment: &str, body: &str) -> String {
+        super::render_math_environment_to_mathml(
+            environment,
+            body,
+            super::DisplayStyle::Block,
+            escape_html,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn math_environments_lay_out_rows_and_cells() {
+        let cases = [
+            ("equation", ""),
+            ("eqnarray", ""),
+            ("align", ""),
+            ("aligned", ""),
+            ("split", ""),
+            ("gather", ""),
+            ("gathered", ""),
+            ("multline", ""),
+            ("matrix", ""),
+            ("smallmatrix", ""),
+            ("pmatrix", "()"),
+            ("bmatrix", "[]"),
+            ("vmatrix", "||"),
+            ("Bmatrix", "{}"),
+            ("Vmatrix", "\u{2225}\u{2225}"),
+            ("cases", "{"),
+        ];
+        for (environment, fences) in cases {
+            let mathml = environment_mathml(environment, r"a &= b \\ c &= d");
+            assert!(!mathml.contains("PARSE ERROR"), "{environment}: {mathml}");
+            assert_eq!(
+                mathml.matches("<mtr>").count(),
+                2,
+                "{environment}: {mathml}"
+            );
+            assert_eq!(
+                mathml.matches("<mtd>").count(),
+                4,
+                "{environment}: {mathml}"
+            );
+            let mut expected = fences.chars();
+            for form in ["prefix", "postfix"] {
+                let fence = format!(r#"<mo stretchy="true" form="{form}">"#);
+                let written = mathml.split_once(&fence).map(|(_, rest)| {
+                    rest.split_once("</mo>").expect("fence closes").0.to_owned()
+                });
+                match expected.next() {
+                    Some(fence) => assert_eq!(written, Some(fence.to_string())),
+                    None => assert_eq!(written.unwrap_or_default(), "", "{environment}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn math_environment_arguments_are_not_rendered() {
+        for (environment, body) in [
+            ("alignat", r"{2} a &= b \\ c &= d"),
+            ("alignedat", r"{2} a &= b \\ c &= d"),
+            ("array", r"{l|c} a &= b \\ c &= d"),
+            ("subarray", r"{l} a &= b \\ c &= d"),
+        ] {
+            assert_eq!(
+                environment_mathml(environment, body),
+                environment_mathml(
+                    if environment.starts_with("align") {
+                        "align"
+                    } else {
+                        "matrix"
+                    },
+                    r"a &= b \\ c &= d",
+                ),
+            );
+        }
+        assert_eq!(
+            environment_mathml("array", "a"),
+            environment_mathml("matrix", "a")
+        );
+    }
+
+    #[test]
+    fn math_environment_without_top_level_rows_keeps_the_bare_formula() {
+        for body in [
+            "x",
+            r"\alpha + \beta",
+            r"a \& b",
+            r"x = \begin{pmatrix} a & b \\ c & d \end{pmatrix}",
+        ] {
+            for environment in ["align", "gather", "equation"] {
+                assert_eq!(super::converter_source(environment, body), body);
+            }
+        }
+    }
+
+    #[test]
+    fn math_environment_closed_and_reopened_in_the_body_converts() {
+        let mathml = environment_mathml("align", r"a \end{align} + \begin{align} b");
+        assert!(!mathml.contains("PARSE ERROR"), "{mathml}");
+        assert_eq!(mathml.matches("<mtable").count(), 2, "{mathml}");
     }
 
     include!("../../../verification/render/emission/mathml.rs");

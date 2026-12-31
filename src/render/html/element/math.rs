@@ -27,7 +27,7 @@ use std::num::NonZeroUsize;
 cfg_if! {
     if #[cfg(feature = "mathml")] {
         use crate::render::html::escape::escape;
-        use ftml_render::math::render_latex_to_mathml;
+        use ftml_render::math::{render_latex_to_mathml, render_math_environment_to_mathml};
     }
 }
 
@@ -80,7 +80,14 @@ pub fn render_math_block(ctx: &mut HtmlContext, block: MathBlockRender<'_, '_>) 
         return;
     }
 
-    render_latex(ctx, name, Some(index), latex_source, DisplayStyle::Block);
+    render_latex(
+        ctx,
+        name,
+        Some(index),
+        environment,
+        latex_source,
+        DisplayStyle::Block,
+    );
 }
 
 /// Math environments Wikidot accepts in `[[math type="..."]]` and in a
@@ -469,13 +476,14 @@ pub fn render_math_inline(ctx: &mut HtmlContext, latex_source: &str) {
             });
         return;
     }
-    render_latex(ctx, None, None, latex_source, DisplayStyle::Inline);
+    render_latex(ctx, None, None, None, latex_source, DisplayStyle::Inline);
 }
 
 fn render_latex(
     ctx: &mut HtmlContext,
     name: Option<&str>,
     index: Option<NonZeroUsize>,
+    _environment: Option<&str>,
     latex_source: &str,
     display: DisplayStyle,
 ) {
@@ -522,7 +530,7 @@ fn render_latex(
 
             cfg_if! {
                 if #[cfg(feature = "mathml")] {
-                    match render_latex_to_mathml(latex_source, display, escape) {
+                    match render_wikijump_mathml(_environment, latex_source, display) {
                         Ok(mathml) => {
                             debug!("Processed LaTeX -> MathML");
 
@@ -543,6 +551,28 @@ fn render_latex(
                 }
             }
         });
+}
+
+#[cfg(feature = "mathml")]
+fn render_wikijump_mathml(
+    environment: Option<&str>,
+    latex_source: &str,
+    display: DisplayStyle,
+) -> Result<String, String> {
+    if display == DisplayStyle::Block {
+        let joined = join_wikidot_math_source(latex_source);
+        let resolved = resolve_wikidot_math_environment(environment, &joined)
+            .or_else(|_| resolve_wikidot_math_environment(None, &joined));
+        if let Ok((environment, body)) = resolved {
+            return render_math_environment_to_mathml(
+                &environment,
+                &body,
+                display,
+                escape,
+            );
+        }
+    }
+    render_latex_to_mathml(latex_source, display, escape)
 }
 
 pub fn render_equation_reference(ctx: &mut HtmlContext, name: &str) {

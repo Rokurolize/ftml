@@ -2317,9 +2317,9 @@
       "lowered.find(CLOSER) guarantees after_adjacent <= lowered.len() on ASCII \"[[/math]]\"."
     ],
     [
-      251,
+      264,
       "get_math_head",
-      "db654eeed45c6bd8",
+      "6be0e2a1ae69363b",
       "Preceding guard returned when !in_head, so get_head_value_resolved_multiline passes Some."
     ]
   ],

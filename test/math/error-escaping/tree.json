@@ -3,29 +3,33 @@
         {
             "element": "math",
             "data": {
-                "name": "type=\"a&b\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "a&b"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"a<b\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "a<b"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "type=\"a>b\"",
-                "latex-source": "x"
+                "name": null,
+                "latex-source": "x",
+                "environment": "a>b"
             }
         },
         {
             "element": "math",
             "data": {
-                "name": "a type=\"foo\"",
-                "latex-source": "x"
+                "name": "a",
+                "latex-source": "x",
+                "environment": "foo"
             }
         },
         {

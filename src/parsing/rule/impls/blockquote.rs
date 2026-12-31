@@ -30,6 +30,7 @@ use crate::parsing::paragraph::{
     ParagraphStack, collapsible_has_direct_literal_nested_opener,
 };
 use crate::parsing::parser::{QuoteBodyLineStatus, QuoteEscapedUnit};
+use crate::parsing::rule::impls::wikidot_run_before_list_is_paragraph;
 use crate::parsing::{
     DepthItem, DepthList, ParagraphSplitEntry, ParagraphSplitKind, process_depths,
 };
@@ -92,6 +93,10 @@ struct QuoteRowBoundary {
     residual_block: bool,
     quoted_close_paragraph_follower: bool,
     scored_explicit_list: bool,
+    /// Whether Wikidot wraps the run before the list that starts this row.
+    list_lead_is_paragraph: Option<bool>,
+    /// Trailing spaces keep the break after the closer that ends this row.
+    spaced_list_closer: bool,
     colon_line_vanished: bool,
 }
 
@@ -1947,7 +1952,8 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
         keep_line_break = false;
     }
     let quote_end_list_row = parser.settings().layout.legacy()
-        && parser.current().token != Token::Quote
+        && (parser.current().token != Token::Quote
+            || only_bare_quote_rows_follow(parser))
         && matches!(
             elements.iter().rev().find(|element| {
                 !matches!(element, Element::LineBreak | Element::LineBreaks(_))
@@ -2801,6 +2807,35 @@ where
         state.quote_run_active = false;
         skip_break_before_quote(parser);
     }
+    let starts_with_list = parser.settings().layout.legacy()
+        && matches!(
+            elements.first(),
+            Some(Element::List {
+                wikidot_explicit_block: true,
+                ..
+            })
+        );
+    let follows_list = || {
+        ends_with_list_closer(
+            parser.full_text().inner()[..content_start]
+                .trim_end_matches([' ', '\t', '\r', '\n', '>']),
+        )
+    };
+    let list_lead_is_paragraph = if starts_with_list && !follows_list() {
+        wikidot_run_before_list_is_paragraph(parser, content_start, absolute_depth)
+    } else {
+        None
+    };
+    let spaced_list_closer = parser.settings().layout.legacy()
+        && row_ends_with_spaced_list_closer(
+            &elements,
+            &parser.full_text().inner()[content_start..parser.current().span.start],
+        );
+    if spaced_list_closer {
+        while elements.last().is_some_and(Element::is_whitespace) {
+            elements.pop();
+        }
+    }
     let mut row = NativeQuoteRow {
         elements,
         paragraph_safe,
@@ -2817,6 +2852,8 @@ where
             residual_block,
             quoted_close_paragraph_follower,
             scored_explicit_list: scored_explicit_list_row,
+            list_lead_is_paragraph,
+            spaced_list_closer,
             colon_line_vanished,
         },
         tail: QuoteRowTail {
@@ -3677,6 +3714,8 @@ fn build_blockquote_element(
     let mut prev_row_prose_break = false;
     let mut prev_row_div_break = false;
     let mut prev_row_scored_explicit_list = false;
+    let mut prev_row_spaced_list_closer = false;
+    let mut last_list_lead_is_paragraph = None;
     let skip_empty_spaced_before_scored_anchor: Vec<bool> = if wikidot {
         let mut flags = vec![false; list.len()];
         let mut next_is_scored_anchor = false;
@@ -3836,8 +3875,23 @@ fn build_blockquote_element(
                 let wrap_fused_leading =
                     wikidot && quote_row_fused_explicit_list(&row.elements);
                 let crossed_div_tail = wikidot && row_has_crossed_div_tail(&row.elements);
-                if !prev_row_scored_explicit_list {
-                    stack.begin_quoted_explicit_list_gap();
+                if !prev_row_scored_explicit_list
+                    && stack.begin_quoted_explicit_list_gap()
+                    && prev_row_spaced_list_closer
+                {
+                    stack.extend_quoted_explicit_list_gap(false);
+                }
+                prev_row_spaced_list_closer = row.boundary.spaced_list_closer;
+                if let Some(is_paragraph) = row.boundary.list_lead_is_paragraph
+                    && !stack.current_empty()
+                {
+                    last_list_lead_is_paragraph = Some(is_paragraph);
+                    if is_paragraph {
+                        stack.suppress_wikidot_explicit_pre_dissolve();
+                    } else {
+                        stack.clear_wikidot_explicit_pre_suppression();
+                        stack.mark_current_unwrapped();
+                    }
                 }
                 prev_row_scored_explicit_list = row_scored_explicit_list
                     || prev_row_scored_explicit_list && row.kind.is_empty();
@@ -3881,7 +3935,7 @@ fn build_blockquote_element(
         elements = wrap_wikidot_orphan_quote_list_items(elements);
         if tail_fused_list {
             elements = unwrap_all_quote_paragraphs(elements);
-        } else if tail_bare_explicit_list {
+        } else if tail_bare_explicit_list && last_list_lead_is_paragraph != Some(true) {
             elements = unwrap_lead_paragraph_before_tail_explicit_list(elements);
         }
         if residual_chunk {
@@ -5478,6 +5532,41 @@ fn strip_wikidot_scored_span_bridges(source: &str) -> String {
         out.push_str(&source[cursor..]);
     }
     out
+}
+
+/// Whether the quote ends with `>` rows that hold no space, which live drops.
+fn only_bare_quote_rows_follow(parser: &Parser<'_, '_>) -> bool {
+    parser.full_text().inner()[parser.current().span.start..]
+        .lines()
+        .take_while(|line| line.starts_with('>'))
+        .all(|line| line.trim_start_matches('>').is_empty())
+}
+
+fn ends_with_list_closer(source: &str) -> bool {
+    source
+        .get(source.len().saturating_sub("[[/ul]]".len())..)
+        .is_some_and(|tag| {
+            tag.eq_ignore_ascii_case("[[/ul]]") || tag.eq_ignore_ascii_case("[[/ol]]")
+        })
+}
+
+fn row_ends_with_spaced_list_closer(elements: &[Element<'_>], source: &str) -> bool {
+    let line = source.trim_end_matches(['\r', '\n']);
+    let closer = line.trim_end_matches([' ', '\t']);
+    closer.len() < line.len()
+        && ends_with_list_closer(closer)
+        && elements
+            .iter()
+            .rfind(|element| !element.is_whitespace())
+            .is_some_and(|element| {
+                matches!(
+                    element,
+                    Element::List {
+                        wikidot_explicit_block: true,
+                        ..
+                    }
+                )
+            })
 }
 
 fn wikidot_row_starts_with_scored_explicit_list(

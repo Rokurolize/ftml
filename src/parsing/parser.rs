@@ -2196,9 +2196,10 @@ impl<'r, 't> Parser<'r, 't> {
                 let gap = &text[*end..position];
                 let list_end = text[..*end].trim_end_matches('\n');
                 let line_start = list_end.rfind('\n').map_or(0, |index| index + 1);
-                matches!(gap, "\n" | "\r\n")
-                    || list_end[line_start..].starts_with('>')
-                        && quoted_line_break_only(gap.trim_start_matches('\n'))
+                !list_end.ends_with([' ', '\t'])
+                    && (matches!(gap, "\n" | "\r\n")
+                        || list_end[line_start..].starts_with('>')
+                            && quoted_line_break_only(gap.trim_start_matches('\n')))
             })
     }
 

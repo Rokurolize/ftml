@@ -80,6 +80,7 @@ fn run_is_paragraph(
     let mut position = Position::AfterClose;
     let mut newlines = 0usize;
     let mut spaced_close = false;
+    let mut blank_end = false;
     let mut next_line_start = 0usize;
     for (index, line) in remainder.split('\n').enumerate() {
         crate::work::record_work(1);
@@ -92,14 +93,21 @@ fn run_is_paragraph(
                 break;
             };
             rest = body;
+            // Live drops a `>` row without a space, so it ends no paragraph.
+            if body.is_empty() && quote_depth > 0 && !in_list {
+                newlines -= 1;
+                continue;
+            }
         }
         loop {
             let spaced = rest.starts_with([' ', '\t']);
             rest = rest.trim_start_matches([' ', '\t', '\r']);
             if rest.is_empty() {
+                blank_end |= !in_list && quote_depth > 0 && (newlines > 0 || spaced);
                 spaced_close |= spaced && newlines == 0 && depth == 0;
                 break;
             }
+            blank_end = false;
             let blank = newlines > 1;
             if spaced_close && blank {
                 return Some(true);
@@ -136,6 +144,9 @@ fn run_is_paragraph(
             match position {
                 Position::AfterClose if depth > 0 => return None,
                 Position::AfterClose => {
+                    if quote_depth > 0 && !in_list && rest.starts_with('>') {
+                        return Some(true);
+                    }
                     let offset = line_start + line.len() - rest.len();
                     return verdict_at(offset).unwrap_or_else(|| {
                         Some(!stays_bare_after_list(follower, blank))
@@ -168,7 +179,7 @@ fn run_is_paragraph(
             rest = &rest[next.0..];
         }
     }
-    (depth == 0).then_some(false)
+    (depth == 0).then_some(blank_end)
 }
 
 /// Whether Wikidot wraps the run before the list at `list_start` in a
@@ -176,9 +187,10 @@ fn run_is_paragraph(
 pub(crate) fn wikidot_run_before_list_is_paragraph(
     parser: &Parser<'_, '_>,
     list_start: usize,
+    quote_depth: usize,
 ) -> Option<bool> {
     let source = parser.full_text().inner();
-    run_is_paragraph(&source[list_start..], 0, 0, |offset| {
+    run_is_paragraph(&source[list_start..], quote_depth, 0, |offset| {
         let byte = list_start + offset;
         if let Some(pair) = parser.wikidot_block_pair_at_closer_byte(byte) {
             return pair.scored.then_some(Some(false));

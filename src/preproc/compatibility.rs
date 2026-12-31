@@ -592,19 +592,31 @@ pub(super) fn substitute_for_layout(
         .map(std::borrow::Cow::Borrowed)
         .collect();
     let literal_lines = literal_line_mask(&lines);
-    canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
+    let iftags_changed = canonicalize_quote_prefixed_iftags(&mut lines, &literal_lines);
 
-    resplit_lines_if_needed(&mut lines);
-    let literal_lines = literal_line_mask(&lines);
-    if !wikidot {
-        canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines);
-    }
-    canonicalize_unmatched_quoted_tab_closers(&mut lines, &literal_lines);
+    let resplit = resplit_lines_if_needed(&mut lines);
+    let literal_lines = if iftags_changed || resplit {
+        literal_line_mask(&lines)
+    } else {
+        literal_lines
+    };
+    let collapsible_closers_changed = if !wikidot {
+        canonicalize_unquoted_collapsible_closers(&mut lines, &literal_lines)
+    } else {
+        false
+    };
+    let tab_closers_changed =
+        canonicalize_unmatched_quoted_tab_closers(&mut lines, &literal_lines);
     if wikidot {
         let literal_lines = resplit_lines(&mut lines);
         split_merged_div_close_opener_lines(&mut lines, &literal_lines);
     }
-    let mut literal_lines = literal_line_mask(&lines);
+    let mut literal_lines =
+        if collapsible_closers_changed || tab_closers_changed || wikidot {
+            literal_line_mask(&lines)
+        } else {
+            literal_lines
+        };
     if wikidot {
         canonicalize_list_cross_div_heading_close(&mut lines, &literal_lines);
         split_wikidot_quoted_div_footnote_closers(&mut lines, &literal_lines);
@@ -1789,7 +1801,8 @@ fn close_unclosed_div_after_literal_iftags(
 fn canonicalize_quote_prefixed_iftags(
     lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
-) {
+) -> bool {
+    let mut changed = false;
     let mut openers = Vec::new();
     let mut pairs = Vec::new();
     let mut tight_unquoted_closers = Vec::new();
@@ -1826,6 +1839,7 @@ fn canonicalize_quote_prefixed_iftags(
         if shape.tight {
             hoist_tight_iftags_marker(&mut lines[open_index]);
             hoist_tight_iftags_marker(&mut lines[close_index]);
+            changed = true;
         } else if shape.spaced_inner {
             continue;
         } else {
@@ -1837,12 +1851,15 @@ fn canonicalize_quote_prefixed_iftags(
                     &mut lines[close_index],
                     &shape.native_prefix,
                 );
+                changed = true;
             }
         }
     }
     for close_index in tight_unquoted_closers {
         hoist_tight_iftags_marker(&mut lines[close_index]);
+        changed = true;
     }
+    changed
 }
 
 #[derive(Debug)]
@@ -2007,7 +2024,7 @@ fn line_opens_collapsible(line: &str) -> bool {
         && after.contains("]]")
 }
 
-fn resplit_lines_if_needed(lines: &mut Vec<std::borrow::Cow<'_, str>>) {
+fn resplit_lines_if_needed(lines: &mut Vec<std::borrow::Cow<'_, str>>) -> bool {
     let needs_resplit = lines.iter().enumerate().any(|(index, line)| {
         let body = line.strip_suffix('\n').unwrap_or(line);
         body.contains('\n') || (index + 1 < lines.len() && !line.ends_with('\n'))
@@ -2019,6 +2036,7 @@ fn resplit_lines_if_needed(lines: &mut Vec<std::borrow::Cow<'_, str>>) {
             .map(|piece| std::borrow::Cow::Owned(piece.to_owned()))
             .collect();
     }
+    needs_resplit
 }
 
 fn resplit_lines(lines: &mut Vec<std::borrow::Cow<'_, str>>) -> Vec<bool> {
@@ -2664,7 +2682,8 @@ struct QuotedCollapsible {
 fn canonicalize_unquoted_collapsible_closers(
     lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
-) {
+) -> bool {
+    let mut changed = false;
     let mut openers: Vec<QuotedCollapsible> = Vec::new();
 
     for (index, line) in lines.iter_mut().enumerate() {
@@ -2690,6 +2709,7 @@ fn canonicalize_unquoted_collapsible_closers(
         if marker == Some(("", Marker::CollapsibleClose)) {
             if let Some(opener) = openers.pop() {
                 *line = format!("{}[[/collapsible]]{ending}", opener.prefix).into();
+                changed = true;
             }
             continue;
         }
@@ -2727,6 +2747,7 @@ fn canonicalize_unquoted_collapsible_closers(
             _ => {}
         }
     }
+    changed
 }
 
 #[derive(Debug)]
@@ -3808,7 +3829,8 @@ fn canonicalize_crossed_center_collapsible_closers(
 fn canonicalize_unmatched_quoted_tab_closers(
     lines: &mut [std::borrow::Cow<'_, str>],
     literal_lines: &[bool],
-) {
+) -> bool {
+    let mut changed = false;
     let has_tab_open = lines.iter().zip(literal_lines).any(|(line, literal)| {
         if *literal {
             return false;
@@ -3841,8 +3863,10 @@ fn canonicalize_unmatched_quoted_tab_closers(
             || (marker.eq_ignore_ascii_case("[[/tabview]]") && !has_tabview_open);
         if unmatched {
             *line = format!("{prefix}{ending}").into();
+            changed = true;
         }
     }
+    changed
 }
 
 fn literal_line_mask(lines: &[std::borrow::Cow<'_, str>]) -> Vec<bool> {

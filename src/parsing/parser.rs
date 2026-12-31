@@ -1105,12 +1105,10 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
     legacy: bool,
 ) -> usize {
     let source = parser.full_text().inner();
-    // The scan is a deterministic walk over search positions, so the
-    // count from any position is a pure function of that position:
-    // memoize it per position and unwind the fresh tail of the walk.
-    // (This used to rescan to EOF for every anchor opener.)
     let mut path: Vec<(usize, usize)> = Vec::new();
     let mut pos = from_byte.min(source.len());
+    let close_open_finder = memchr::memmem::Finder::new(b"[[/");
+    let close_end_finder = memchr::memmem::Finder::new(b"]]");
     let base = loop {
         if let Some(&cached) = parser
             .shared
@@ -1123,7 +1121,7 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
         {
             break cached;
         }
-        let Some(rel) = source[pos..].find("[[/") else {
+        let Some(rel) = close_open_finder.find(&source.as_bytes()[pos..]) else {
             parser
                 .shared
                 .store
@@ -1142,7 +1140,7 @@ pub(crate) fn wikidot_remaining_anchor_closer_markers(
             pos = start;
             continue;
         }
-        let Some(close_rel) = rest.find("]]") else {
+        let Some(close_rel) = close_end_finder.find(rest.as_bytes()) else {
             parser
                 .shared
                 .store

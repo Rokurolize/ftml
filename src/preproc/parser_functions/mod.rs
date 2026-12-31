@@ -265,6 +265,29 @@ struct ConditionalParts {
     when_false_at_close: bool,
 }
 
+fn has_effective_parser_function_candidate(source: &str) -> bool {
+    let function_finder = memchr::memmem::Finder::new(b"[[#");
+    let mut search_start = 0usize;
+    while let Some(relative_start) =
+        function_finder.find(&source.as_bytes()[search_start..])
+    {
+        let function_start = search_start + relative_start;
+        search_start = function_start + "[[#".len();
+        if classify_candidate(source, function_start).is_some_and(|candidate| {
+            matches!(
+                candidate.kind,
+                ParserFunctionKind::If
+                    | ParserFunctionKind::IfExpr
+                    | ParserFunctionKind::Expr
+                    | ParserFunctionKind::WrongCase
+            )
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 fn resolve_function_pass(
     source: &str,
     options: WikidotParserFunctionOptions,
@@ -274,6 +297,9 @@ fn resolve_function_pass(
     budget: &mut CandidateBudget,
     scan_budget: &mut ConditionalScanBudget,
 ) -> String {
+    if !has_effective_parser_function_candidate(source) {
+        return source.to_owned();
+    }
     let literal_regions = if post_comment {
         LiteralRegionIndex::for_post_comment_parser_functions(source)
     } else {

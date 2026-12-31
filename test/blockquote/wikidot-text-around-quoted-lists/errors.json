@@ -1,0 +1,38 @@
+[
+    {
+        "token": "paragraph-break",
+        "rule": "color",
+        "span": [
+            1338,
+            1340
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "color",
+        "rule": "fallback",
+        "span": [
+            1283,
+            1285
+        ],
+        "kind": "no-rules-match"
+    },
+    {
+        "token": "paragraph-break",
+        "rule": "color",
+        "span": [
+            1332,
+            1334
+        ],
+        "kind": "rule-failed"
+    },
+    {
+        "token": "color",
+        "rule": "fallback",
+        "span": [
+            1330,
+            1332
+        ],
+        "kind": "no-rules-match"
+    }
+]

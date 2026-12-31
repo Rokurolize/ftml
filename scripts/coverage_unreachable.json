@@ -659,9 +659,9 @@
       "same_scope_wrapper returns true only for Container, Color, or Anchor."
     ],
     [
-      6001,
+      6083,
       "merge_frame_prelist_chunks",
-      "730e86d4489b6d15",
+      "9c5d9586651c7904",
       "sequence_has_inline_content(&children[..list_index]) requires list_index > 0, so chunk is non-empty."
     ],
     [

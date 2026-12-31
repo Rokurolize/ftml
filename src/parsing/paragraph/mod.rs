@@ -1464,8 +1464,9 @@ where
                             && stack.wikidot_current_run_is_plain_prose())
                         || (!parser.full_text().inner()[..rule_start].ends_with('\n')
                             && !stack.current_empty()
-                            && wikidot_run_before_list_is_paragraph(parser, rule_start)
-                                == Some(true))
+                            && wikidot_run_before_list_is_paragraph(
+                                parser, rule_start, 0,
+                            ) == Some(true))
                     {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     } else {
@@ -1536,7 +1537,7 @@ where
                         let lead_is_paragraph = if stack.current_empty() {
                             None
                         } else {
-                            wikidot_run_before_list_is_paragraph(parser, rule_start)
+                            wikidot_run_before_list_is_paragraph(parser, rule_start, 0)
                         };
                         if lead_is_paragraph == Some(false)
                             || explicit_list_elements_start_with_block(&elements)

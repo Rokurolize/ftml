@@ -6068,6 +6068,11 @@ fn merge_frame_prelist_chunks<'t>(children: &mut Vec<Element<'t>>) {
                     .contains_key(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER));
     if let Some(list_index) = children.iter().position(is_explicit_block_list)
         && list_index > 0
+        // A break after the format shows it closed before the list.
+        && !matches!(
+            children[list_index - 1],
+            Element::LineBreak | Element::LineBreaks(_)
+        )
         && children[..list_index].iter().all(prelist_inline_element)
         && sequence_contains_format_container(&children[..list_index])
         && sequence_has_inline_content(&children[..list_index])

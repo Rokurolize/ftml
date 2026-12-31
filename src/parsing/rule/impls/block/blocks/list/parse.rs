@@ -6183,6 +6183,26 @@ pub(super) fn parse_list_item<'r, 't>(
         // the item still forces the paragraph (probe -2-b).
         let plain_run_is_doc_final = !flat_pair_open
             && (chunk_is_doc_final || parser.wikidot_li_collect_inside_item());
+        let last_run_is_paragraph = (segments.len() > 1
+            && !terminated_at_cross_close
+            && !in_scored_list
+            && !parser.in_footnote()
+            && !parser.in_wikidot_span_body()
+            && !parser.in_wikidot_scored_span_body()
+            && !parser.in_wikidot_size_body()
+            && !parser.in_wikidot_anchor_body()
+            && !parser.in_wikidot_literal_alias_body()
+            && !parser.in_wikidot_bibliography_body()
+            && !parser.in_wikidot_advanced_table_cell_body()
+            && !wikidot_in_alignment_body(parser)
+            && !wikidot_current_explicit_list_is_upper(parser))
+        .then(|| {
+            wikidot_last_run_is_paragraph(
+                remainder,
+                parser.quote_body_required_depth().unwrap_or(0),
+            )
+        })
+        .flatten();
         let mut elements = assemble_wikidot_li_segments(
             segments,
             source,
@@ -6203,6 +6223,7 @@ pub(super) fn parse_list_item<'r, 't>(
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break,
                 in_scored_list,
+                last_run_is_paragraph,
                 in_footnote: parser.in_footnote(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
@@ -7505,6 +7526,8 @@ pub(super) struct LiSegmentFlags {
     pub(super) quoted_li_close_hoisted: bool,
     pub(super) leading_space_break: bool,
     pub(super) in_scored_list: bool,
+    /// Known only for plain items outside inline and cell bodies.
+    pub(super) last_run_is_paragraph: Option<bool>,
     pub(super) in_footnote: bool,
     pub(super) in_span: bool,
     pub(super) in_size: bool,
@@ -8314,6 +8337,25 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
                         )
                     })
     );
+    // Wikidot drops the newline after a nested list closer, so the text after
+    // it does not start a run of its own.
+    let last_run_is_paragraph = flags.last_run_is_paragraph.filter(|_| {
+        !kept.iter().any(|segment| segment_has_block_marker(segment))
+            && kept.last().is_some_and(|segment| {
+                crate::parsing::inline_format::segment_partials_balanced(segment)
+            })
+            && !matches!(
+                kept.iter().rev().nth(1).and_then(|segment| {
+                    segment
+                        .iter()
+                        .rfind(|element| **element != Element::LineBreak)
+                }),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
+    });
     let mut elements: Vec<Element<'t>> = Vec::new();
     let kept_last = kept.len().saturating_sub(1);
     for (index, mut segment) in kept.into_iter().enumerate() {
@@ -8322,9 +8364,18 @@ pub(super) fn assemble_wikidot_li_segments<'t>(
         let middle_inline =
             index > 0 && index < kept_last && segment_is_inline_content(&segment);
         let closing_paragraph = index == kept_last
-            && (last_plain_run_is_paragraph
-                || trailing_blank_post_list_run
-                || last_run_after_note_is_paragraph);
+            && match last_run_is_paragraph {
+                Some(is_paragraph) => {
+                    index > 0
+                        && segment_is_inline_content(&segment)
+                        && (is_paragraph || had_trailing_empty)
+                }
+                None => {
+                    last_plain_run_is_paragraph
+                        || trailing_blank_post_list_run
+                        || last_run_after_note_is_paragraph
+                }
+            };
         let paragraph = middle_inline || closing_paragraph;
         let split_at_images = paragraph && contains_image(&segment);
         let wrapped = paragraph && !split_at_images;
@@ -9056,6 +9107,7 @@ pub(crate) fn parse_wikidot_implicit_list_block<'r, 't>(
                     .peek_wikidot_quote_boundary_quoted_li_close(),
                 leading_space_break: false,
                 in_scored_list,
+                last_run_is_paragraph: None,
                 in_footnote: parser.in_footnote(),
                 in_span: parser.in_wikidot_span_body(),
                 in_size: parser.in_wikidot_size_body(),
@@ -9545,6 +9597,7 @@ mod crossed_pipe_follower_tests {
             quoted_li_close_hoisted: false,
             leading_space_break: false,
             in_scored_list: false,
+            last_run_is_paragraph: None,
             in_footnote: false,
             in_span: false,
             in_size: false,

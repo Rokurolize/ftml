@@ -557,66 +557,14 @@ pub(super) fn triple_run_close(
     if parser.current().token != token {
         return None;
     }
-    let source = parser.full_text().inner();
-    let bytes = source.as_bytes();
     let open_end = parser.current().span.end;
-    if token == Token::Subscript {
-        let mut index = open_end;
-        while index + 2 < bytes.len() {
-            if bytes[index] == delimiter
-                && index > 0
-                && matches!(bytes[index - 1], b' ' | b'\t')
-            {
-                let mut run_end = index;
-                while bytes.get(run_end) == Some(&delimiter) {
-                    run_end += 1;
-                }
-                if run_end - index >= 3 {
-                    return Some(TripleRunClose {
-                        open_end,
-                        run_start: index,
-                        run_end,
-                        close_byte: index + 1,
-                    });
-                }
-                index = run_end;
-            } else {
-                index += 1;
-            }
-        }
-        return None;
-    }
-    let remaining = parser.remaining();
-    for (index, closer) in remaining.iter().enumerate() {
-        if closer.token != token
-            || closer.span.end - closer.span.start != 2
-            || closer.span.start == 0
-            || !matches!(bytes[closer.span.start - 1], b' ' | b'\t')
-        {
-            continue;
-        }
-        let run_start = closer.span.start;
-        let mut run_end = run_start;
-        for following in &remaining[index..] {
-            if following.span.start != run_end
-                || following.slice.is_empty()
-                || !following.slice.bytes().all(|byte| byte == delimiter)
-            {
-                break;
-            }
-            run_end = following.span.end;
-        }
-        let run_len = run_end - run_start;
-        if run_len >= 3 {
-            return Some(TripleRunClose {
-                open_end,
-                run_start,
-                run_end,
-                close_byte: run_start + 1,
-            });
-        }
-    }
-    None
+    let (run_start, run_end) = parser.triple_run_close_after(token, delimiter)?;
+    Some(TripleRunClose {
+        open_end,
+        run_start,
+        run_end,
+        close_byte: run_start + 1,
+    })
 }
 
 pub(super) fn complete_triple_run_close<'r, 't>(

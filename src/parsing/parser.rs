@@ -187,6 +187,7 @@ pub(crate) enum LostOwnerKind {
 }
 
 type QuoteScanKey = (&'static str, usize, bool, usize);
+type TripleRunCloseEvents = Rc<Vec<(usize, usize)>>;
 type BlockEndScanKey = (&'static str, usize, bool);
 type LostOwnerScanKey = (&'static str, LostOwnerKind, usize, usize, bool);
 
@@ -663,6 +664,8 @@ pub(super) struct ScanMemoCache<'t> {
     wikidot_cell_closer_reaches_row: RefCell<FastUsizeMap<bool>>,
     wikidot_cell_row_scan: RefCell<FastMemoMap<WikidotCellRowScanKey, bool>>,
     wikidot_table_scan_index: Option<Rc<WikidotTableScanIndex>>,
+    triple_run_closes:
+        FastMemoMap<(std::mem::Discriminant<Token>, u8), TripleRunCloseEvents>,
     wikidot_table_region_end_memo: RefCell<FastMemoMap<WikidotTableRegionScanKey, usize>>,
     wikidot_div_stream_marks: BTreeMap<usize, wikidot_state::WikidotDivStreamMark>,
     wikidot_block_pairs: block_pairs::WikidotBlockPairs,
@@ -990,6 +993,7 @@ pub struct Parser<'r, 't> {
 
     current: &'r ExtractedToken<'t>,
     remaining: &'r [ExtractedToken<'t>],
+    tokens: &'r [ExtractedToken<'t>],
     full_text: FullText<'t>,
     delayed_markers: &'r BTreeMap<usize, DelayedMarker>,
 
@@ -1249,6 +1253,58 @@ fn build_wikidot_anchor_depth_table(parser: &Parser<'_, '_>) -> Vec<(usize, usiz
     table
 }
 
+fn triple_run_close_events(
+    tokens: &[ExtractedToken<'_>],
+    token: Token,
+    delimiter: u8,
+    bytes: &[u8],
+) -> Vec<(usize, usize)> {
+    let mut events = Vec::new();
+    if token == Token::Subscript {
+        for index in 0..bytes.len() {
+            if bytes[index] != delimiter
+                || index == 0
+                || !matches!(bytes[index - 1], b' ' | b'\t')
+            {
+                continue;
+            }
+            let mut run_end = index;
+            while bytes.get(run_end) == Some(&delimiter) {
+                run_end += 1;
+            }
+            if run_end - index >= 3 {
+                events.push((index, run_end));
+            }
+        }
+        return events;
+    }
+
+    for (index, closer) in tokens.iter().enumerate() {
+        if closer.token != token
+            || closer.span.end - closer.span.start != 2
+            || closer.span.start == 0
+            || !matches!(bytes[closer.span.start - 1], b' ' | b'\t')
+        {
+            continue;
+        }
+        let run_start = closer.span.start;
+        let mut run_end = run_start;
+        for following in &tokens[index..] {
+            if following.span.start != run_end
+                || following.slice.is_empty()
+                || !following.slice.bytes().all(|byte| byte == delimiter)
+            {
+                break;
+            }
+            run_end = following.span.end;
+        }
+        if run_end - run_start >= 3 {
+            events.push((index, run_end));
+        }
+    }
+    events
+}
+
 fn segment_has_tab_panel(elements: &[Element<'_>]) -> bool {
     let Some(Element::Container(container)) = elements.last() else {
         return false;
@@ -1359,6 +1415,7 @@ impl<'r, 't> Parser<'r, 't> {
             user_info: UserInfoResolverRef::new(user_info),
             current,
             remaining,
+            tokens: tokenization.tokens(),
             full_text,
             delayed_markers: tokenization.delayed_markers(),
             rule: RULE_PAGE,
@@ -6145,6 +6202,43 @@ impl<'r, 't> Parser<'r, 't> {
             .wikidot_collapsible_outer_div_memo
             .insert((collapsible_head_byte, collapsible_close_byte), outcome);
         outcome
+    }
+
+    pub(crate) fn triple_run_close_after(
+        &self,
+        token: Token,
+        delimiter: u8,
+    ) -> Option<(usize, usize)> {
+        let scan_start = if token == Token::Subscript {
+            self.current().span.end
+        } else {
+            self.tokens.len() - self.remaining.len()
+        };
+        let key = (mem::discriminant(&token), delimiter);
+        let events = {
+            let mut memos = self.shared.store.memos.borrow_mut();
+            if let Some(events) = memos.triple_run_closes.get(&key) {
+                Rc::clone(events)
+            } else {
+                let events = Rc::new(triple_run_close_events(
+                    self.tokens,
+                    token,
+                    delimiter,
+                    self.full_text().inner().as_bytes(),
+                ));
+                memos.triple_run_closes.insert(key, Rc::clone(&events));
+                events
+            }
+        };
+        let event_index =
+            events.partition_point(|(event_position, _)| *event_position < scan_start);
+        let (event_position, run_end) = events.get(event_index).copied()?;
+        let run_start = if token == Token::Subscript {
+            event_position
+        } else {
+            self.tokens[event_position].span.start
+        };
+        Some((run_start, run_end))
     }
 
     pub(crate) fn wikidot_anchor_shielded_region_contains(&self, offset: usize) -> bool {

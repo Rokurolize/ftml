@@ -1953,6 +1953,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
     }
     let quote_end_list_row = parser.settings().layout.legacy()
         && (parser.current().token != Token::Quote
+            || !state.quote_run_active
             || only_bare_quote_rows_follow(parser))
         && matches!(
             elements.iter().rev().find(|element| {

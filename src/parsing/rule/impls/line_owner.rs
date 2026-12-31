@@ -1366,6 +1366,32 @@ fn list_head_line_has_text(parser: &Parser<'_, '_>) -> bool {
         .is_some_and(|(_, text)| !text.trim().is_empty() && !text.contains("[["))
 }
 
+/// Whether the explicit list that opens `line` also closes on it.
+fn list_closes_on_line(line: &str) -> bool {
+    let mut depth = 0usize;
+    for (index, _) in line.match_indices("[[") {
+        let tag = &line[index + 2..];
+        let (closes, name) = match tag.strip_prefix('/') {
+            Some(name) => (true, name),
+            None => (false, tag),
+        };
+        let is_list = name.get(..2).is_some_and(|name| {
+            name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
+        }) && name[2..].starts_with([']', '_', ' ', '\t']);
+        if !is_list {
+            continue;
+        }
+        if !closes {
+            depth += 1;
+        } else if depth <= 1 {
+            return depth == 1;
+        } else {
+            depth -= 1;
+        }
+    }
+    false
+}
+
 fn lost_owner_list_body_is_unowned(
     parser: &Parser<'_, '_>,
     skip_blank_lines: bool,
@@ -1375,6 +1401,9 @@ fn lost_owner_list_body_is_unowned(
     let Some(offset) = source[start..].find('\n') else {
         return false;
     };
+    if list_closes_on_line(&source[start..start + offset]) {
+        return false;
+    }
     let body_start = start + offset + 1;
     let mut lines = source[body_start..].lines();
     let first = if skip_blank_lines {

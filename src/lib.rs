@@ -119,7 +119,8 @@ mod compat_scan_probe;
 mod macros;
 
 pub use ftml_core::{
-    id_prefix, next_index, non_empty_vec, utf16, wikidot_code, wikidot_raw_escape,
+    id_prefix, next_index, non_empty_vec, utf16, wikidot_code, wikidot_literal,
+    wikidot_raw_escape,
 };
 mod text;
 mod url;
@@ -151,11 +152,11 @@ pub use self::preproc::{
 };
 pub use self::tokenizer::{Tokenization, tokenize};
 pub use self::utf16::Utf16IndexMap;
-pub use ftml_includes::include;
+pub use ftml_includes::{ScannedInclude, include, scan_includes};
 
 pub mod prelude {
     pub use super::data::{PageInfo, ScoreValue};
-    pub use super::includes::{Includer, include};
+    pub use super::includes::{Includer, ScannedInclude, include, scan_includes};
     pub use super::layout::Layout;
     pub use super::parsing::{ParseError, ParseResult, parse, parse_owned};
     pub use super::render::Render;

@@ -42,10 +42,15 @@ mod parse;
 pub use self::include_ref::{IncludeArguments, IncludeRef};
 pub use self::includer::{DebugIncluder, FetchedPage, Includer, NullIncluder};
 
-use self::parse::parse_include_block;
+use self::parse::parse_include_block_with_settings;
 use ftml_core::data::PageRef;
+use ftml_core::layout::Layout;
 use ftml_core::settings::WikitextSettings;
+use ftml_core::wikidot_literal::{
+    LiteralRegion, LiteralRegionKind, scan_literal_regions,
+};
 use regex::{Regex, RegexBuilder};
+use std::ops::Range;
 use std::sync::LazyLock;
 
 static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -56,6 +61,80 @@ static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
         .build()
         .unwrap()
 });
+
+/// An include block found in source text, with the byte range it occupies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScannedInclude<'t> {
+    pub range: Range<usize>,
+    pub include: IncludeRef<'t>,
+}
+
+/// Scans source text for executable include blocks outside literal regions.
+pub fn scan_includes<'t>(
+    input: &'t str,
+    settings: &WikitextSettings,
+) -> Vec<ScannedInclude<'t>> {
+    ftml_core::work::observe_input(input.len());
+    if !settings.enable_page_syntax {
+        debug!("Includes are disabled for this input, skipping");
+        return Vec::new();
+    }
+    let literal_regions = scan_literal_regions(input);
+    let mut includes = Vec::new();
+    let mut search_start = 0;
+
+    loop {
+        ftml_core::work::record_work(1);
+        let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) else {
+            break;
+        };
+        let start = mtch.start();
+
+        let slice = mtch.as_str();
+        trace!("Found include regex match (start {start}, slice '{slice}')");
+
+        if settings.layout == Layout::Wikijump
+            && let Some(region) = hidden_literal_region(&literal_regions, start)
+        {
+            search_start = region.range.end.max(next_line_start(input, start));
+            continue;
+        }
+
+        if find_include_end(input, mtch.end(), input.len()).is_none() {
+            warn!("Unable to find include terminator, skipping remaining input");
+            search_start = input.len();
+            continue;
+        }
+
+        match parse_include_block_with_settings(input, start, settings) {
+            Ok((include, end)) => {
+                includes.push(ScannedInclude {
+                    range: start..end,
+                    include,
+                });
+                search_start = end;
+            }
+            Err(_) => {
+                search_start = next_line_start(input, start);
+                warn!("Unable to parse include regex match, resuming at {search_start}");
+            }
+        }
+    }
+
+    includes
+}
+
+fn hidden_literal_region(
+    regions: &[LiteralRegion],
+    offset: usize,
+) -> Option<&LiteralRegion> {
+    let index = regions.partition_point(|region| region.range.start <= offset);
+    let region = index
+        .checked_sub(1)
+        .and_then(|previous| regions.get(previous))?;
+    (offset < region.range.end && region.kind != LiteralRegionKind::Comment)
+        .then_some(region)
+}
 
 /// Replaces the include blocks in a string with the content of the pages referenced by those
 /// blocks.
@@ -82,40 +161,12 @@ where
     let input_len = input.len();
     debug!("Inserting text for all include blocks in text ({input_len} bytes)");
 
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut includes = Vec::new();
-
-    let mut search_start = 0;
-
-    loop {
-        ftml_core::work::record_work(1);
-        let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) else {
-            break;
-        };
-        let start = mtch.start();
-
-        let slice = mtch.as_str();
-        trace!("Found include regex match (start {start}, slice '{slice}')");
-
-        if find_include_end(input, mtch.end(), input.len()).is_none() {
-            warn!("Unable to find include terminator, skipping remaining input");
-            search_start = input.len();
-            continue;
-        }
-
-        let parsed = parse_include_block(input, start).ok();
-
-        match parsed {
-            Some((include, end)) => {
-                ranges.push(start..end);
-                includes.push(include);
-                search_start = end;
-            }
-            None => {
-                search_start = next_line_start(input, start);
-                warn!("Unable to parse include regex match, resuming at {search_start}");
-            }
-        }
+    let scanned = scan_includes(input, settings);
+    let mut ranges = Vec::with_capacity(scanned.len());
+    let mut includes = Vec::with_capacity(scanned.len());
+    for scanned in scanned {
+        ranges.push(scanned.range);
+        includes.push(scanned.include);
     }
 
     let fetched_pages = includer.include_pages(&includes)?;

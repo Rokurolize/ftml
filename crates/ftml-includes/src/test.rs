@@ -18,7 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::{DebugIncluder, FetchedPage, IncludeRef, Includer, PageRef, include};
+use super::{
+    DebugIncluder, FetchedPage, IncludeRef, Includer, PageRef, include, scan_includes,
+};
 use ftml_core::layout::Layout;
 use ftml_core::settings::{WikitextMode, WikitextSettings};
 use std::borrow::Cow;
@@ -538,6 +540,167 @@ fn includes() {
         "[[include component:multi-line | contents= \nSome content here \nMore stuff",
         vec![],
     );
+}
+
+#[test]
+fn include_inside_comment_respects_line_start_precedence() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[!--\n[[include leaf]]\n--]\n[[include live]]";
+    let scanned = scan_includes(source, &settings);
+    assert_eq!(
+        scanned
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["leaf", "live"],
+    );
+    assert_eq!(&source[scanned[0].range.clone()], "[[include leaf]]");
+    assert_eq!(&source[scanned[1].range.clone()], "[[include live]]");
+    assert_eq!(scanned[0].range.start, 5);
+
+    let inline = "[!-- [[include hidden]] --]\n[[include live]]";
+    let scanned = scan_includes(inline, &settings);
+    assert_eq!(
+        scanned
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["live"],
+    );
+    let output = include_with_fixed_content(inline, "INCLUDED");
+    assert_eq!(output, "[!-- [[include hidden]] --]\n\nINCLUDED");
+}
+
+#[test]
+fn comment_inside_include_arguments_stays_with_outer_include() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = concat!(
+        "[[include outer\n",
+        "| marker=[!--\n",
+        "[[include hidden]]\n",
+        "--]\n",
+        "]]\n",
+        "[[include live]]",
+    );
+    let scanned = scan_includes(source, &settings);
+    assert_eq!(
+        scanned
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["outer", "live"],
+    );
+    assert!(
+        scanned[0]
+            .include
+            .variables()
+            .get("marker")
+            .is_some_and(|value| value.contains("[[include hidden"))
+    );
+    let hidden_end =
+        source.find("[[include hidden]]").unwrap() + "[[include hidden]]".len();
+    assert_eq!(scanned[0].range, 0..hidden_end);
+}
+
+#[test]
+fn unterminated_comment_before_include_keeps_line_start_include() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[!-- open\n[[include leaf]]";
+    let scanned = scan_includes(source, &settings);
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(scanned[0].include.page_ref(), &PageRef::page_only("leaf"));
+
+    let inline = "[!-- open [[include hidden]]";
+    assert!(scan_includes(inline, &settings).is_empty());
+}
+
+#[test]
+fn literal_regions_hide_include_markers() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let source = concat!(
+        "[[code]]\n",
+        "[[include code-hidden]]\n",
+        "[[/code]]\n",
+        "[[html]]\n",
+        "[[include html-hidden]]\n",
+        "[[/html]]\n",
+        "[[raw]]\n",
+        "[[include raw-hidden]]\n",
+        "[[/raw]]\n",
+        "[[form]]\n",
+        "[[include form-hidden]]\n",
+        "[[/form]]\n",
+        "[[include live]]",
+    );
+    let scanned = scan_includes(source, &settings);
+    assert_eq!(
+        scanned
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["live"],
+    );
+    let (output, _) = include(
+        source,
+        &settings,
+        FixedContentIncluder("INCLUDED"),
+        || unreachable!(),
+    )
+    .expect("include failed");
+    assert_eq!(output.matches("INCLUDED").count(), 1);
+    assert!(output.contains("[[include code-hidden]]"));
+    assert!(output.contains("[[include html-hidden]]"));
+    assert!(output.contains("[[include raw-hidden]]"));
+    assert!(output.contains("[[include form-hidden]]"));
+
+    let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    assert_eq!(
+        scan_includes(source, &wikidot)
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        [
+            "code-hidden",
+            "html-hidden",
+            "raw-hidden",
+            "form-hidden",
+            "live"
+        ],
+    );
+
+    let comment = "[!--\n[[include leaf]]\n--]\n[[include live]]";
+    assert_eq!(
+        scan_includes(comment, &settings)
+            .iter()
+            .map(|scanned| scanned.include.page_ref().page())
+            .collect::<Vec<_>>(),
+        ["leaf", "live"],
+    );
+}
+
+#[test]
+fn scan_includes_returns_typed_selectors_and_respects_disabled_syntax() {
+    let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let source =
+        "[[include :site:cat:box@rev=10 |label=Example]]\n[[include box{License}]]";
+    let scanned = scan_includes(source, &wikijump);
+    assert_eq!(scanned.len(), 2);
+    assert_eq!(scanned[0].include.revision(), Some(10));
+    assert_eq!(scanned[0].include.section(), None);
+    assert_eq!(
+        scanned[0].include.variables().get("label").map(Cow::as_ref),
+        Some("Example")
+    );
+    assert_eq!(scanned[1].include.revision(), None);
+    assert_eq!(scanned[1].include.section(), Some("license"));
+    let second_start = source.find("[[include box{License}]]").unwrap();
+    assert_eq!(
+        scanned[1].range,
+        second_start..second_start + "[[include box{License}]]".len()
+    );
+
+    let disabled = WikitextSettings::from_mode(WikitextMode::ForumPost, Layout::Wikidot);
+    assert!(scan_includes(source, &disabled).is_empty());
 }
 
 #[derive(Debug)]

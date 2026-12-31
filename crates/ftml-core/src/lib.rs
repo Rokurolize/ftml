@@ -43,6 +43,7 @@ pub mod non_empty_vec;
 pub mod settings;
 pub mod utf16;
 pub mod wikidot_code;
+pub mod wikidot_literal;
 pub mod wikidot_raw_escape;
 
 #[doc(hidden)]

@@ -444,10 +444,8 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
 ) -> ParseResult<'r, 't, CollectedHeading<'t>> {
     let replacement_merge = {
         let rest = &parser.full_text().inner()[parser.current().span.start..];
-        match (rest.find('\u{0001}'), rest.find('\n')) {
-            (Some(sentinel), Some(newline)) => sentinel < newline,
-            _ => false,
-        }
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        rest[..line_end].contains('\u{0001}')
     };
     if parser.settings().layout.legacy()
         && !parser.discarding_hidden_body()

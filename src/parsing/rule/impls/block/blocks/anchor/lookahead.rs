@@ -1764,9 +1764,9 @@ pub(super) fn wikidot_skip_scored_anchor_blank_leading_ws<'r, 't>(
     }
     while probe.current().token == Token::LeftComment {
         saw_nl_or_comment = true;
-        let pos = probe.current().span.start;
+        let pos = probe.current().span_start();
         if crate::parsing::consume::consume(&mut probe).is_err()
-            || probe.current().span.start == pos
+            || probe.current().span_start() == pos
         {
             break;
         }
@@ -1776,7 +1776,7 @@ pub(super) fn wikidot_skip_scored_anchor_blank_leading_ws<'r, 't>(
             matches!(token.token, Token::LineBreak | Token::ParagraphBreak)
         })
     {
-        let after_ws = &probe.full_text().inner()[probe.current().span.end..];
+        let after_ws = &probe.full_text().inner()[probe.current().span_end()..];
         if let Some(close_rel) = after_ws.to_ascii_lowercase().find("[[/a]]") {
             let inner = &after_ws[..close_rel];
             let has_trailing_nl = inner.ends_with('\n');
@@ -1845,7 +1845,7 @@ pub(super) fn wikidot_next_line_is_scored_anchor_inline_cont(
     parser: &Parser<'_, '_>,
 ) -> bool {
     let source = parser.full_text().inner();
-    let after_nl_start = parser.current().span.end;
+    let after_nl_start = parser.current().span_end();
     let Some(rest) = source.get(after_nl_start..) else {
         unreachable!("token span end is within source");
     };
@@ -1892,7 +1892,7 @@ pub(super) fn wikidot_next_line_starts_pipe_table_or_deflist(
         return false;
     };
     let rest =
-        parser.full_text().inner()[next.span.start..].trim_start_matches([' ', '\t']);
+        parser.full_text().inner()[next.span_start()..].trim_start_matches([' ', '\t']);
     rest.starts_with("||")
         || (rest.starts_with(':')
             && rest
@@ -2165,12 +2165,12 @@ mod targeted_lookahead_tests {
         let source = "\n\n x\n[[/a]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 2 {
+        while parser.current().span_start() < 2 {
             parser.step().expect("advance to whitespace");
         }
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
-        assert!(parser.current().span.start >= before);
+        assert!(parser.current().span_start() >= before);
     }
 
     #[test]
@@ -2252,7 +2252,7 @@ mod targeted_lookahead_tests {
         let source = "\n\nx";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 2 {
+        while parser.current().span_start() < 2 {
             parser.step().expect("advance to text");
         }
         wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
@@ -2301,11 +2301,11 @@ mod targeted_lookahead_tests {
         for source in ["\n\n x", "\n\n x\n\u{5b}\u{5b}/a]]"] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 2 {
+            while parser.current().span_start() < 2 {
                 parser.step().expect("advance to whitespace");
             }
             wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 2);
-            assert!(parser.current().span.start >= 2);
+            assert!(parser.current().span_start() >= 2);
         }
     }
 
@@ -2355,8 +2355,8 @@ mod targeted_lookahead_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         wikidot_skip_scored_anchor_blank_leading_ws(&mut parser, 3);
-        assert_eq!(parser.current().span.start, before);
+        assert_eq!(parser.current().span_start(), before);
     }
 }

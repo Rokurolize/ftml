@@ -212,7 +212,7 @@ fn classify_block_with_head_ends(
     if name.eq_ignore_ascii_case("span") || name.eq_ignore_ascii_case("size") {
         return TokenClass::InlineScope(end);
     }
-    let byte = tokens[index].span.start;
+    let byte = tokens[index].span_start();
     let unpaired = if tokens[index].token == Token::LeftBlock {
         pairs.pair_at_head_byte(byte).is_none()
     } else {
@@ -366,8 +366,8 @@ fn mark_raw_opaque_ranges(
 ) {
     let code_ranges = crate::wikidot_code::active_ranges(source);
     for span in crate::wikidot_raw_escape::raw_spans(source, &code_ranges) {
-        let open = tokens.partition_point(|token| token.span.end <= span.start);
-        let after = tokens.partition_point(|token| token.span.start < span.end);
+        let open = tokens.partition_point(|token| token.span_end() <= span.start);
+        let after = tokens.partition_point(|token| token.span_start() < span.end);
         if open < after {
             mark_opaque_range(opaque_tokens, opaque_representatives, open, after - 1);
         }
@@ -382,7 +382,7 @@ fn is_adjacent_backtick_pair(tokens: &[ExtractedToken<'_>], index: usize) -> boo
         && tokens.get(index + 1).is_some_and(|next| {
             next.token == Token::Other
                 && next.slice == "`"
-                && next.span.start == tokens[index].span.end
+                && next.span_start() == tokens[index].span_end()
         })
 }
 
@@ -396,7 +396,7 @@ fn mark_rawold_opaque_ranges(
         let preceded_by_backtick = index > 0
             && tokens[index - 1].token == Token::Other
             && tokens[index - 1].slice == "`"
-            && tokens[index - 1].span.end == tokens[index].span.start;
+            && tokens[index - 1].span_end() == tokens[index].span_start();
         if opaque_tokens[index]
             || opaque_tokens[index + 1]
             || preceded_by_backtick
@@ -419,7 +419,7 @@ fn mark_rawold_opaque_ranges(
             {
                 let ends_with_backtick = tokens[close - 1].token == Token::Other
                     && tokens[close - 1].slice == "`"
-                    && tokens[close - 1].span.end == tokens[close].span.start;
+                    && tokens[close - 1].span_end() == tokens[close].span_start();
                 if close > index + 2 && !ends_with_backtick {
                     found = Some(close + 1);
                     break;
@@ -897,7 +897,7 @@ fn pair_hidden_color_closer(
     let mut index = 0;
     while index < tokens.len() {
         if tokens[index].token != Token::Color
-            || markers.role_at_byte(tokens[index].span.start).is_some()
+            || markers.role_at_byte(tokens[index].span_start()).is_some()
         {
             index += 1;
             continue;
@@ -915,7 +915,7 @@ fn pair_hidden_color_closer(
                 Token::ParagraphBreak | Token::InputEnd => break,
                 Token::Color if scan > pipe + 1 => {
                     if depth > 0
-                        && markers.role_at_byte(tokens[scan].span.start).is_none()
+                        && markers.role_at_byte(tokens[scan].span_start()).is_none()
                     {
                         close = Some(scan);
                     }
@@ -944,7 +944,7 @@ fn pair_hidden_color_closer(
         };
         let (body_start, body_prefix) = color_body_parts(&tokens[pipe]);
         markers.roles.insert(
-            tokens[index].span.start,
+            tokens[index].span_start(),
             InlineMarkerRole::ColorOpen {
                 color,
                 body_start,
@@ -953,7 +953,7 @@ fn pair_hidden_color_closer(
         );
         markers
             .roles
-            .insert(tokens[close].span.start, InlineMarkerRole::ColorClose);
+            .insert(tokens[close].span_start(), InlineMarkerRole::ColorClose);
         index = close + 1;
     }
 }
@@ -1011,7 +1011,7 @@ fn rescue_padded_opener_across_list(
         }
         if positions
             .iter()
-            .any(|&index| markers.roles.contains_key(&tokens[index].span.start))
+            .any(|&index| markers.roles.contains_key(&tokens[index].span_start()))
         {
             continue;
         }
@@ -1085,29 +1085,29 @@ fn rescue_padded_opener_across_list(
         let Some(close) = close else {
             continue;
         };
-        if markers.roles.contains_key(&tokens[close].span.start)
+        if markers.roles.contains_key(&tokens[close].span_start())
             || skipped
                 .iter()
-                .any(|&index| markers.roles.contains_key(&tokens[index].span.start))
+                .any(|&index| markers.roles.contains_key(&tokens[index].span_start()))
         {
             continue;
         }
         for &index in &positions[1..] {
             markers
                 .roles
-                .insert(tokens[index].span.start, InlineMarkerRole::Literal);
+                .insert(tokens[index].span_start(), InlineMarkerRole::Literal);
         }
         for &index in &skipped {
             markers
                 .roles
-                .insert(tokens[index].span.start, InlineMarkerRole::Literal);
+                .insert(tokens[index].span_start(), InlineMarkerRole::Literal);
         }
         markers
             .roles
-            .insert(tokens[first].span.start, InlineMarkerRole::Open(kind));
+            .insert(tokens[first].span_start(), InlineMarkerRole::Open(kind));
         markers
             .roles
-            .insert(tokens[close].span.start, InlineMarkerRole::Close(kind));
+            .insert(tokens[close].span_start(), InlineMarkerRole::Close(kind));
     }
 }
 
@@ -1245,7 +1245,7 @@ fn scan_chunk(
             if !partner_elsewhere {
                 markers
                     .roles
-                    .insert(tokens[lone].span.start, InlineMarkerRole::Literal);
+                    .insert(tokens[lone].span_start(), InlineMarkerRole::Literal);
                 return;
             }
         }
@@ -1257,7 +1257,7 @@ fn scan_chunk(
             for i in marker_positions {
                 markers
                     .roles
-                    .insert(tokens[i].span.start, InlineMarkerRole::Removed);
+                    .insert(tokens[i].span_start(), InlineMarkerRole::Removed);
             }
             return;
         }
@@ -1268,7 +1268,7 @@ fn scan_chunk(
         let index = range.start + offset;
         if (opaque_tokens[index] && !opaque_representatives[index])
             || (is_marker(token.token)
-                && (pairs.in_footnote_body_range(token.span.start)
+                && (pairs.in_footnote_body_range(token.span_start())
                     || opaque_tokens[index]))
         {
             removed[offset] = true;
@@ -1329,7 +1329,7 @@ fn scan_chunk(
                     && tokens.get(range.start + offset + 1).is_some_and(|next| {
                         next.token == Token::Other
                             && next.slice == "-"
-                            && next.span.start == token.span.end
+                            && next.span_start() == token.span_end()
                     })
             });
     if has_triple_dash {
@@ -1354,7 +1354,7 @@ fn scan_chunk(
             .any(|(offset, token)| {
                 !scan.delegated[offset]
                     && token.token == Token::Other
-                    && token.slice.len() >= 3
+                    && token.len() >= 3
                     && token.slice.bytes().all(|byte| byte == b',')
             });
     if has_comma_run || has_url_swallowed_closer(&scan, ",,") {
@@ -1405,7 +1405,7 @@ fn scan_chunk(
             } else {
                 InlineMarkerRole::Literal
             };
-            markers.roles.insert(token.span.start, role);
+            markers.roles.insert(token.span_start(), role);
         }
     }
     for pair in scan.pairs {
@@ -1425,8 +1425,8 @@ fn scan_chunk(
                 )
             }
         };
-        markers.roles.insert(tokens[pair.open].span.start, open);
-        markers.roles.insert(tokens[pair.close].span.start, close);
+        markers.roles.insert(tokens[pair.open].span_start(), open);
+        markers.roles.insert(tokens[pair.close].span_start(), close);
     }
 }
 
@@ -1598,13 +1598,13 @@ fn pair_color(scan: &mut ChunkScan<'_, '_>) {
             .get(pipe + 1)
             .is_some_and(|token| token.token == Token::Color)
             && scan.tokens.get(pipe + 2).is_some_and(|token| {
-                token.span.start == scan.tokens[pipe + 1].span.end
+                token.span_start() == scan.tokens[pipe + 1].span_end()
                     && token.slice.starts_with('#')
             })
         {
             let mut end = pipe + 2;
             while end < scan.range.end
-                && scan.tokens[end].span.start == scan.tokens[end - 1].span.end
+                && scan.tokens[end].span_start() == scan.tokens[end - 1].span_end()
                 && scan.tokens[end].slice.starts_with('#')
             {
                 end += 1;
@@ -1675,9 +1675,9 @@ fn color_separator_at(tokens: &[ExtractedToken<'_>], index: usize) -> bool {
 
 fn color_body_parts(token: &ExtractedToken<'_>) -> (usize, String) {
     if is_table_column_token(token.token) {
-        (token.span.start + 1, token.slice[1..].to_owned())
+        (token.span_start() + 1, token.slice[1..].to_owned())
     } else {
-        (token.span.end, String::new())
+        (token.span_end(), String::new())
     }
 }
 
@@ -1837,7 +1837,7 @@ mod tests {
             .tokens()
             .iter()
             .filter(|t| t.token == Token::Bold)
-            .map(|t| t.span.start)
+            .map(|t| t.span_start())
             .collect();
         assert_eq!(bold_bytes.len(), 2, "expected two ** tokens");
         for byte in bold_bytes {
@@ -1888,7 +1888,7 @@ mod tests {
             .tokens()
             .iter()
             .filter(|t| t.token == Token::Bold)
-            .map(|t| t.span.start)
+            .map(|t| t.span_start())
             .collect();
         assert_eq!(bold_bytes.len(), 1, "expected one ** token");
         assert!(

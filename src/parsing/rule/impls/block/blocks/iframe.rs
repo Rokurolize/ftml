@@ -128,7 +128,11 @@ where
     let in_head = !matches!(last.token, Token::RightBlock);
     while parser.current().token == Token::DiscardedControl
         && matches!(
-            parser.current().slice.as_bytes().first().copied(),
+            parser
+                .token_slice(parser.current())
+                .as_bytes()
+                .first()
+                .copied(),
             Some(0x0b | 0x0c)
         )
     {
@@ -163,12 +167,12 @@ fn consume_greedy_tail(
 ) -> Result<(), ParseError> {
     loop {
         let current = parser.current();
-        if current.token == Token::InputEnd || current.span.start >= match_end {
+        if current.token == Token::InputEnd || current.span_start() >= match_end {
             break;
         }
-        let position = current.span.start;
+        let position = current.span_start();
         parser.step()?;
-        if parser.current().span.start <= position {
+        if parser.current().span_start() <= position {
             break;
         }
     }
@@ -177,7 +181,7 @@ fn consume_greedy_tail(
 
 fn greedy_url_extension(parser: &Parser<'_, '_>, url: &str) -> Option<(String, usize)> {
     let source = parser.full_text().inner();
-    let after_head = parser.current().span.start;
+    let after_head = parser.current().span_start();
     let head_end = after_head.checked_sub("]]".len())?;
     let elisions = parser.wikidot_iftags_elisions();
     wikidot_greedy_tail(source, url, head_end, &elisions)

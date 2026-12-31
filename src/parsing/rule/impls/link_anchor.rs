@@ -59,7 +59,9 @@ pub(super) fn try_consume_wikidot_star_anchor<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::NumberedItem || parser.current().slice != "#" {
+    if parser.current().token != Token::NumberedItem
+        || parser.token_slice(parser.current()) != "#"
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -72,7 +74,9 @@ pub(super) fn try_consume_wikidot_bracket_anchor<'r, 't>(
 where
     'r: 't,
 {
-    if parser.current().token != Token::NumberedItem || parser.current().slice != "#" {
+    if parser.current().token != Token::NumberedItem
+        || parser.token_slice(parser.current()) != "#"
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     parser.step()?;
@@ -86,7 +90,7 @@ fn try_consume_anchor<'r, 't>(
 where
     'r: 't,
 {
-    let before_name = &parser.full_text().inner()[..parser.current().span.start];
+    let before_name = &parser.full_text().inner()[..parser.current().span_start()];
     let follows_text = before_name
         .rsplit_once('[')
         .is_some_and(|(before, _)| before.ends_with(|ch: char| !ch.is_whitespace()));
@@ -207,7 +211,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut copied_until = start;
     let mut without_segments = None::<String>;
 
@@ -226,8 +230,11 @@ where
     loop {
         match parser.current().token {
             Token::Whitespace => {
-                let end = parser.current().span.start;
-                let separator_width = parser.current().slice.replace('\t', "    ").len();
+                let end = parser.current().span_start();
+                let separator_width = parser
+                    .token_slice(parser.current())
+                    .replace('\t', "    ")
+                    .len();
                 parser.step()?;
                 return Ok((finish!(end), separator_width));
             }
@@ -265,7 +272,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
 
     if parser.anchor_label_reaches_input_end(start) {
         parser.jump_to_input_end();
@@ -282,8 +289,8 @@ where
     loop {
         match parser.current().token {
             Token::RightBracket | Token::RightBlock | Token::RightLink => {
-                let end = parser.current().span.start;
-                let residual_brackets = parser.current().slice.len() - 1;
+                let end = parser.current().span_start();
+                let residual_brackets = parser.token_slice(parser.current()).len() - 1;
                 if let Some(output) = without_comments.as_mut() {
                     output.push_str(&source[copied_until..end]);
                 }
@@ -298,7 +305,7 @@ where
                 });
             }
             Token::LeftComment => {
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let output = without_comments
                     .get_or_insert_with(|| String::with_capacity(comment_start - start));
                 output.push_str(&source[copied_until..comment_start]);
@@ -307,7 +314,7 @@ where
                 let comment = RULE_COMMENT.try_consume(&mut comment_parser)?;
                 delayed.extend(comment.item);
                 parser.update(&comment_parser);
-                copied_until = parser.current().span.start;
+                copied_until = parser.current().span_start();
             }
             Token::LeftBlock => match consume_iftags_segment_fused(parser)? {
                 Some(segment) => {

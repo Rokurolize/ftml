@@ -202,10 +202,12 @@ pub(crate) fn tokenize_delayed_segments<'t>(
                                     Token::InputStart | Token::InputEnd
                                 )
                             })
-                            .map(|mut token| {
-                                token.span.start += start;
-                                token.span.end += start;
-                                token
+                            .map(|token| {
+                                ExtractedToken::new(
+                                    token.token,
+                                    token.slice,
+                                    token.span_start() + start..token.span_end() + start,
+                                )
                             }),
                         );
                     }

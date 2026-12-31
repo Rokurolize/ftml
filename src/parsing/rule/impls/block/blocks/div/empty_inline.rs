@@ -37,7 +37,7 @@ where
     if !parser
         .wikidot_block_pair_at_head_byte(opener_start)
         .is_some_and(|pair| {
-            !pair.exhibited && pair.closer_byte == parser.current().span.start
+            !pair.exhibited && pair.closer_byte == parser.current().span_start()
         })
     {
         return None;

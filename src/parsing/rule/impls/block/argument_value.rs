@@ -94,7 +94,7 @@ where
             debug_assert!(!value.is_empty());
             return Ok(Cow::Borrowed(value));
         }
-        let range = start.span.start..self.current().span.start;
+        let range = start.span_start()..self.current().span_start();
         let value = CommentElidedText::new(self.full_text().inner(), range, elisions);
         Ok(value.into_cow())
     }
@@ -133,7 +133,7 @@ where
                     let value = self.full_text().slice(value_start, value_end);
                     return Ok(parse_string(value));
                 }
-                let range = value_start.span.end..value_end.span.start;
+                let range = value_start.span_end()..value_end.span_start();
                 let text =
                     CommentElidedText::new(self.full_text().inner(), range, elisions)
                         .into_cow();
@@ -151,7 +151,7 @@ where
                     let value = self.full_text().slice(value_start, self.current());
                     return Ok(Cow::Borrowed(value.strip_prefix('"').unwrap_or(value)));
                 }
-                let range = value_start.span.end..self.current().span.start;
+                let range = value_start.span_end()..self.current().span_start();
                 let text =
                     CommentElidedText::new(self.full_text().inner(), range, elisions)
                         .into_cow();
@@ -198,7 +198,7 @@ where
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
                         return false;
                     }
-                    _ if probe.current().slice.chars().all(|ch| {
+                    _ if probe.token_slice(probe.current()).chars().all(|ch| {
                         ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-')
                     }) =>
                     {

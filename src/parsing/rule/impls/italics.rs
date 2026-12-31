@@ -40,7 +40,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create italics (emphasis) container");
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
 
     if parser.current().token != Token::Italics {
@@ -90,7 +90,7 @@ fn try_consume_fn<'r, 't>(
     ];
     let ctype = ContainerType::Italics;
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let mut collected =
         collect_container(parser, RULE_ITALICS, ctype, &close, &invalid, None)?;
     let body_has_control =
@@ -128,7 +128,7 @@ fn try_consume_split_delimiter<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     };
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     validate_reachable_close(
         parser,
         Token::Italics,
@@ -136,7 +136,7 @@ fn try_consume_split_delimiter<'r, 't>(
         ReachableCloseMode::Standard,
         None,
     )?;
-    while parser.current().span.start < split_match.consume_end
+    while parser.current().span_start() < split_match.consume_end
         && parser.current().token != Token::InputEnd
     {
         parser.step()?;
@@ -517,7 +517,7 @@ mod tests {
         let mut parser =
             crate::parsing::Parser::new(&tokenization, &page_info, &settings);
         while parser.current().token != crate::parsing::Token::Other
-            || parser.current().slice != "/"
+            || parser.token_slice(parser.current()) != "/"
         {
             assert_ne!(parser.current().token, crate::parsing::Token::InputEnd);
             parser.step().expect("slash");

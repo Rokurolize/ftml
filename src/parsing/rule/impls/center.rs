@@ -69,7 +69,7 @@ fn wikidot_footnote_close_on_center_text_line(parser: &Parser<'_, '_>) -> bool {
     const CLOSE: &str = "[[/footnote]]";
 
     let source = parser.full_text().inner();
-    let Some(rest) = source.get(parser.current().span.start..) else {
+    let Some(rest) = source.get(parser.current().span_start()..) else {
         return false;
     };
     let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
@@ -96,7 +96,7 @@ fn wikidot_vertical_whitespace_before_unlabeled_footnote(
     parser: &Parser<'_, '_>,
 ) -> bool {
     let source = parser.full_text().inner();
-    let mut end = parser.current().span.start;
+    let mut end = parser.current().span_start();
     let mut saw_control = false;
     while matches!(source.as_bytes().get(end), Some(0x0b | 0x0c)) {
         end += 1;
@@ -239,7 +239,7 @@ fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> boo
         return false;
     }
     let source = parser.full_text().inner();
-    let Some(previous) = wikidot_previous_line(source, parser.current().span.start)
+    let Some(previous) = wikidot_previous_line(source, parser.current().span_start())
     else {
         return false;
     };
@@ -248,7 +248,7 @@ fn wikidot_center_line_suppressed_after_scaffold(parser: &Parser<'_, '_>) -> boo
         || (parser.wikidot_li_inside_item_body()
             && wikidot_list_item_scaffold_suppresses_center_line(
                 source,
-                parser.current().span.start,
+                parser.current().span_start(),
             ))
 }
 
@@ -284,7 +284,7 @@ fn wikidot_center_line_enclosing_div_close<'r, 't>(
 where
     'r: 't,
 {
-    let line_start = parser.current().span.start;
+    let line_start = parser.current().span_start();
     let source = parser.full_text().inner();
     let line_end = source[line_start..]
         .find(['\n', '\r'])
@@ -299,11 +299,11 @@ where
     {
         let _ = scan.step();
     }
-    while scan.current().span.start < line_end {
+    while scan.current().span_start() < line_end {
         match scan.current().token {
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => return None,
             Token::LeftBlockEnd => {
-                let closer_byte = scan.current().span.start;
+                let closer_byte = scan.current().span_start();
                 let mut end_probe = scan.clone();
                 if let Ok(raw_name) = end_probe.get_end_block() {
                     let bare = raw_name.strip_suffix('_').unwrap_or(raw_name.as_ref());
@@ -335,7 +335,7 @@ fn wikidot_center_line_paired_close(parser: &Parser<'_, '_>) -> Option<usize> {
     if !parser.settings().layout.legacy() {
         return None;
     }
-    let line_start = parser.current().span.start;
+    let line_start = parser.current().span_start();
     let line = parser.full_text().inner()[line_start..]
         .split(['\n', '\r'])
         .next()?;
@@ -489,7 +489,7 @@ fn wikidot_center_backtracked_div_head<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<(usize, AttributeMap<'t>)> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if !source
         .get(start..start + 5)
         .is_some_and(|head| head.eq_ignore_ascii_case("[[div"))
@@ -583,13 +583,13 @@ where
     };
     let mut probe = parser.clone();
     while probe.current().token != Token::InputEnd
-        && probe.current().span.start < body_byte
+        && probe.current().span_start() < body_byte
     {
         if probe.step().is_err() {
             return None;
         }
     }
-    if probe.current().span.start < body_byte {
+    if probe.current().span_start() < body_byte {
         return None;
     }
     probe.enter_wikidot_div_body();
@@ -603,8 +603,8 @@ where
     let collected = body.ok()?;
     let (mut elements, errors, _) = collected.into();
     let closer_end = closer_start + "[[/div]]".len();
-    if probe.current().span.start < closer_start
-        || probe.current().span.start > closer_end
+    if probe.current().span_start() < closer_start
+        || probe.current().span_start() > closer_end
     {
         return None;
     }
@@ -757,8 +757,8 @@ fn return_to_line_break<'r, 't>(
     parser: &mut Parser<'r, 't>,
     mut before_body: Parser<'r, 't>,
 ) {
-    let line_end = parser.current().span.start;
-    while before_body.current().span.end < line_end && before_body.step().is_ok() {}
+    let line_end = parser.current().span_start();
+    while before_body.current().span_end() < line_end && before_body.step().is_ok() {}
     if before_body.current().token == Token::LineBreak {
         parser.update(&before_body);
     }
@@ -773,12 +773,12 @@ fn try_consume_fn<'r, 't>(
         && ((parser.in_wikidot_advanced_table_cell_body()
             && wikidot_advanced_table_cell_suppresses_center_line(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             ))
-            || parser.wikidot_line_follows_explicit_list(parser.current().span.start)
+            || parser.wikidot_line_follows_explicit_list(parser.current().span_start())
             || line_joins_scored_closer(
                 parser.full_text().inner(),
-                parser.current().span.start,
+                parser.current().span_start(),
             ))
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -792,12 +792,12 @@ fn try_consume_fn<'r, 't>(
     }
     if wikidot_center_line_suppressed_after_scaffold(parser)
         || parser
-            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span.end)
+            .wikidot_scored_div_trailing_trims_marker_space(parser.current().span_end())
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let center_line_start = parser.current().span.start;
+    let center_line_start = parser.current().span_start();
     let legacy_inline_div_close = (parser.settings().layout.legacy()
         && (parser.in_wikidot_div_body()
             || parser.wikidot_in_scored_div_direct_body()
@@ -822,7 +822,7 @@ fn try_consume_fn<'r, 't>(
         ParseCondition::current(Token::InputEnd),
     ];
     if parser.settings().layout.legacy() {
-        let body_start = parser.current().span.start;
+        let body_start = parser.current().span_start();
         let empty_center_line = matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak

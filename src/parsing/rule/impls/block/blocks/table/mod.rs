@@ -1202,7 +1202,7 @@ fn explicit_closer_name<'r: 't, 't>(
         if probe.current().token == Token::LeftBlockEnd {
             let mut close = probe.clone();
             if let Ok(name) = close.get_end_block() {
-                let close_end = close.current().span.start;
+                let close_end = close.current().span_start();
                 let gap_is_blank = close_end <= end
                     && probe.full_text().inner()[close_end..end]
                         .bytes()
@@ -1666,7 +1666,7 @@ where
         .to_attribute_map_without_bare_where(parser.settings(), |key, value| {
             AdvancedTableElement::Table.accepts_attribute(key, value)
         });
-    let body_start = fallback.current().span.start;
+    let body_start = fallback.current().span_start();
     let closer_len = "[[/table]]".len();
     let outer_close_start = source_end.checked_sub(closer_len)?;
     if outer_close_start <= body_start {
@@ -1690,10 +1690,10 @@ where
     let _guard = FlatTableSuppressGuard::push(parser, body_start, first_close_start);
     let mut elements = Vec::new();
     let mut errors = Vec::new();
-    while fallback.current().span.start < first_close_start
+    while fallback.current().span_start() < first_close_start
         && fallback.current().token != Token::InputEnd
     {
-        let before = fallback.current().span.start;
+        let before = fallback.current().span_start();
         if fallback.current().token == Token::LeftBlock {
             let mut candidate = fallback.clone();
             let step = {
@@ -1702,7 +1702,7 @@ where
                 RULE_BLOCK.try_consume(&mut wrapped)
             };
             if let Ok(step) = step
-                && candidate.current().span.start <= first_close_start
+                && candidate.current().span_start() <= first_close_start
             {
                 let (step_elements, step_errors, _) = step.into();
                 match step_elements {
@@ -1721,22 +1721,24 @@ where
                 elements.push(Element::LineBreak);
                 elements.push(Element::LineBreak);
             }
-            _ => elements.push(Element::Text(Cow::Borrowed(fallback.current().slice))),
+            _ => elements.push(Element::Text(Cow::Borrowed(
+                fallback.token_slice(fallback.current()),
+            ))),
         }
         fallback.step().expect("non-InputEnd token");
-        if fallback.current().span.start <= before {
+        if fallback.current().span_start() <= before {
             unreachable!("token span advances in flat table recovery");
         }
     }
     let row_spans = row_spans_guard.finish();
-    if fallback.current().span.start != first_close_start {
+    if fallback.current().span_start() != first_close_start {
         return None;
     }
     let close_name = fallback.get_end_block().ok()?;
     if !close_name.eq_ignore_ascii_case("table") {
         unreachable!("first_close_start points to [[/table]]");
     }
-    let flat_source_end = fallback.current().span.start;
+    let flat_source_end = fallback.current().span_start();
     let Ok((mut rows, residuals, foster)) = extract_table_rows(
         &fallback,
         elements,
@@ -1856,7 +1858,7 @@ fn parse_table<'r, 't>(
             parse_table_inner(parser, name, opener_start, flag_star, flag_score, in_head);
         parser.set_in_wikidot_single_line_content(true);
         let result = result?;
-        let source_end = parser.current().span.start;
+        let source_end = parser.current().span_start();
         if parser.full_text().inner()[opener_start..source_end].contains(['\n', '\r']) {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
@@ -1874,15 +1876,15 @@ where
 {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
-    while parser.current().span.start < target_close_byte
+    while parser.current().span_start() < target_close_byte
         && parser.current().token != Token::InputEnd
     {
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         let mut candidate = parser.clone();
         let consume_result = crate::parsing::consume::consume(&mut candidate);
         if let Ok(step) = consume_result
-            && candidate.current().span.start <= target_close_byte
-            && candidate.current().span.start > before
+            && candidate.current().span_start() <= target_close_byte
+            && candidate.current().span_start() > before
         {
             let (step_elements, step_errors, _) = step.into();
             match step_elements {
@@ -1900,10 +1902,12 @@ where
                 elements.push(Element::LineBreak);
                 elements.push(Element::LineBreak);
             }
-            _ => elements.push(Element::Text(Cow::Borrowed(parser.current().slice))),
+            _ => elements.push(Element::Text(Cow::Borrowed(
+                parser.token_slice(parser.current()),
+            ))),
         }
         parser.step()?;
-        if parser.current().span.start <= before {
+        if parser.current().span_start() <= before {
             unreachable!("token span advances in paired table body");
         }
     }
@@ -1930,7 +1934,7 @@ where
         let folded_head = &full[head_start..body_start_byte - 2];
         let attrs =
             parse_wikidot_backtracked_head_attributes(folded_head, parser.settings());
-        while parser.current().span.start < body_start_byte
+        while parser.current().span_start() < body_start_byte
             && parser.current().token != Token::InputEnd
         {
             parser.step()?;
@@ -1947,7 +1951,7 @@ where
         (attrs, has_args)
     };
     let (elements, errors) = consume_legacy_paired_elements_until(parser, closer_byte)?;
-    if parser.current().span.start != closer_byte {
+    if parser.current().span_start() != closer_byte {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let close_name = parser.get_end_block()?;
@@ -2111,7 +2115,7 @@ fn parse_table_inner<'r, 't>(
             }
         }
     };
-    let mut source_end = parser.current().span.start;
+    let mut source_end = parser.current().span_start();
     if legacy && !has_explicit_closer(&probe, source_end, &["table"]) {
         cache_underclosed_table_failure(parser, BLOCK_TABLE.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -2176,12 +2180,12 @@ fn parse_table_inner<'r, 't>(
                 cell_depth,
             )
         {
-            while parser.current().span.start < outer_close_end
+            while parser.current().span_start() < outer_close_end
                 && parser.current().token != Token::InputEnd
             {
                 let _ = parser.step();
             }
-            source_end = parser.current().span.start;
+            source_end = parser.current().span_start();
         }
     }
     let mut placement = TableRowPlacement::default();
@@ -2477,12 +2481,12 @@ where
     let mut scan = probe.clone();
     scan.get_head_map_with_body_start_wikidot(&BLOCK_TABLE, in_head)
         .ok()?;
-    let body_start_byte = scan.current().span.start;
+    let body_start_byte = scan.current().span_start();
 
     let mut nested_table_depth = 0usize;
     let mut saw_first_row = false;
 
-    while scan.current().span.start < table_source_end
+    while scan.current().span_start() < table_source_end
         && scan.current().token != Token::InputEnd
     {
         if scan.current().token == Token::LeftBlock {
@@ -2503,7 +2507,7 @@ where
                         nested_table_depth += 1;
                     }
                 } else if nested_table_depth == 0 && name.eq_ignore_ascii_case("row") {
-                    let row_start = scan.current().span.start;
+                    let row_start = scan.current().span_start();
                     let leading_is_empty =
                         full_source[body_start_byte..row_start].trim().is_empty();
                     if !saw_first_row && leading_is_empty {
@@ -2557,10 +2561,10 @@ where
                                 )
                             };
                             if let Ok(body) = body_result
-                                && candidate.current().span.start <= table_source_end
+                                && candidate.current().span_start() <= table_source_end
                                 && has_explicit_closer(
                                     &scan,
-                                    candidate.current().span.start,
+                                    candidate.current().span_start(),
                                     &["table"],
                                 )
                             {
@@ -2777,14 +2781,14 @@ where
                     Elements::Single(Element::Partial(PartialElement::TableRow(row))) => {
                         rows.push(row);
                         errors.extend(success.errors);
-                        last_row_end = Some(row_probe.current().span.start);
+                        last_row_end = Some(row_probe.current().span_start());
                         scan.update(&row_probe);
                     }
                     _ => return None,
                 }
             }
             Token::LeftBlockEnd => {
-                let close_start = scan.current().span.start;
+                let close_start = scan.current().span_start();
                 let row_end = last_row_end?;
                 if !scan.wikidot_byte_on_list_item_line(close_start) {
                     return None;
@@ -2901,7 +2905,7 @@ fn parse_row<'r, 't>(
             });
         let (elements, errors) =
             consume_legacy_paired_elements_until(parser, row_pair.closer_byte)?;
-        assert_eq!(parser.current().span.start, row_pair.closer_byte);
+        assert_eq!(parser.current().span_start(), row_pair.closer_byte);
         let close_name = parser.get_end_block()?;
         if !close_name.eq_ignore_ascii_case("row") {
             unreachable!("paired row closer is row");
@@ -2934,7 +2938,7 @@ fn parse_row<'r, 't>(
             }
         }
     };
-    let source_end = parser.current().span.start;
+    let source_end = parser.current().span_start();
     if legacy && !has_explicit_closer(&probe, source_end, &["row"]) {
         cache_underclosed_table_failure(parser, BLOCK_TABLE_ROW.name, owner_start);
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -3171,7 +3175,7 @@ fn parse_cell_regular<'r, 't>(
     } else {
         (&BLOCK_TABLE_CELL_REGULAR, "table cell (regular)")
     };
-    let source_start = parser.current().span.start;
+    let source_start = parser.current().span_start();
     let probe = parser.clone();
     prepare_legacy_cell_body(parser, &probe, legacy)?;
 
@@ -3201,7 +3205,7 @@ fn parse_cell_regular<'r, 't>(
             return Err(error);
         }
     };
-    let source_end = parser.current().span.start;
+    let source_end = parser.current().span_start();
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
         return recover_or_fail_unclosed_cell(
@@ -3296,7 +3300,7 @@ fn parse_cell_header<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let block = (&BLOCK_TABLE_CELL_BODY, "table cell (header)");
-    let source_start = parser.current().span.start;
+    let source_start = parser.current().span_start();
     let probe = parser.clone();
     prepare_legacy_cell_body(parser, &probe, legacy)?;
 
@@ -3326,7 +3330,7 @@ fn parse_cell_header<'r, 't>(
             return Err(error);
         }
     };
-    let source_end = parser.current().span.start;
+    let source_end = parser.current().span_start();
     let source = &parser.full_text().inner()[source_start..source_end];
     if legacy && !has_explicit_closer(&probe, source_end, &["cell", "hcell"]) {
         return recover_or_fail_unclosed_cell(
@@ -3415,7 +3419,7 @@ where
     let (arguments, _) = head_scan
         .get_head_map_with_body_start_wikidot(block_rule, in_head)
         .ok()?;
-    let body_byte_start = head_scan.current().span.start;
+    let body_byte_start = head_scan.current().span_start();
     let source = probe.full_text().inner();
     let index = probe.wikidot_table_scan_index();
     let (closer_byte, closer_len) =
@@ -3473,11 +3477,11 @@ where
 
     let mut end_scan = head_scan;
     while end_scan.current().token != Token::InputEnd
-        && end_scan.current().span.start < closer_end
+        && end_scan.current().span_start() < closer_end
     {
         end_scan.step().ok()?;
     }
-    if end_scan.current().span.start != closer_end {
+    if end_scan.current().span_start() != closer_end {
         return None;
     }
     parser.update(&end_scan);
@@ -4558,7 +4562,8 @@ mod coverage_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 2 && parser.current().token != Token::InputEnd
+        while parser.current().span_start() < 2
+            && parser.current().token != Token::InputEnd
         {
             parser.step().expect("advance to table head");
         }
@@ -4607,7 +4612,7 @@ mod coverage_tests {
             "* \u{5b}\u{5b}table]]\n\u{5b}\u{5b}row]]\u{5b}\u{5b}cell]]x\u{5b}\u{5b}/cell]]\u{5b}\u{5b}/row]]\n\u{5b}\u{5b}/table]]",
         ] {
             with_parser_mut(source, |parser| {
-                while parser.current().span.start < 2
+                while parser.current().span_start() < 2
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step().expect("advance to table head");
@@ -4756,7 +4761,7 @@ mod coverage_tests {
         with_parser_mut("* [[cell]]a[[/table]][[/cell]][[/row]]", |parser| {
             parser.step().expect("step past bullet");
             parser.step().expect("step past space");
-            let opener_start = parser.current().span.start;
+            let opener_start = parser.current().span_start();
             let _ = parser.get_block_name(false).expect("cell head");
             let probe = parser.clone();
             let result = try_recover_line_block_cell_close(
@@ -4894,7 +4899,7 @@ mod coverage_tests {
         with_parser_mut("* [[cell]]a[[/table]][[/cell]][[/row]]", |parser| {
             parser.step().expect("step past bullet");
             parser.step().expect("step past space");
-            let opener_start = parser.current().span.start;
+            let opener_start = parser.current().span_start();
             let _ = parser.get_block_name(false).expect("cell head");
             let probe = parser.clone();
             let ok = recover_or_fail_unclosed_cell(
@@ -5006,7 +5011,8 @@ mod coverage_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 2 && parser.current().token != Token::InputEnd
+        while parser.current().span_start() < 2
+            && parser.current().token != Token::InputEnd
         {
             parser.step().expect("advance to table opener");
         }
@@ -5054,7 +5060,7 @@ mod coverage_tests {
             ),
         ] {
             with_parser_mut(source, |parser| {
-                while parser.current().span.start < offset
+                while parser.current().span_start() < offset
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step().expect("advance to table opener");
@@ -5094,7 +5100,7 @@ mod coverage_tests {
             ),
         ] {
             with_parser_mut(source, |parser| {
-                while parser.current().span.start < offset
+                while parser.current().span_start() < offset
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step().expect("advance to table opener");

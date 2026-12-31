@@ -453,7 +453,7 @@ fn span_token_at_line_start(
     tokens: &[&ExtractedToken<'_>],
     index: usize,
 ) -> bool {
-    let start = tokens[index].span.start;
+    let start = tokens[index].span_start();
     start == 0 || matches!(source.as_bytes()[start - 1], b'\n' | b'\r')
 }
 
@@ -490,10 +490,10 @@ fn protected_span_end(
         Token::Raw => {
             if tokens.get(start + 1).is_some_and(|next| {
                 next.token == Token::Raw
-                    && tokens[start].span.end == next.span.start
-                    && source.as_bytes().get(next.span.end) == Some(&b'<')
+                    && tokens[start].span_end() == next.span_start()
+                    && source.as_bytes().get(next.span_end()) == Some(&b'<')
             }) {
-                let angle_start = tokens[start + 1].span.end - 1;
+                let angle_start = tokens[start + 1].span_end() - 1;
                 let bytes = source.as_bytes();
                 let body_start = angle_start + 2;
                 let line_end = bytes[body_start..]
@@ -506,7 +506,7 @@ fn protected_span_end(
                 {
                     let angle_end = body_start + rel_close + 2;
                     let mut next = start + 2;
-                    while next < tokens.len() && tokens[next].span.start < angle_end {
+                    while next < tokens.len() && tokens[next].span_start() < angle_end {
                         next += 1;
                     }
                     return Some(next);
@@ -538,7 +538,7 @@ fn protected_span_end(
                         if tokens[i].slice == ">"
                             && tokens.get(i + 1).is_some_and(|next| {
                                 next.token == Token::Raw
-                                    && tokens[i].span.end == next.span.start
+                                    && tokens[i].span_end() == next.span_start()
                             }) =>
                     {
                         return Some(i + 2);
@@ -622,9 +622,9 @@ fn raw_block_span_end(
     let name = ident.slice;
     if name.eq_ignore_ascii_case("form") {
         let owner_end =
-            crate::preproc::wikidot_form_block_end(source, tokens[start].span.start)?;
+            crate::preproc::wikidot_form_block_end(source, tokens[start].span_start())?;
         let mut next = start + 1;
-        while next < tokens.len() && tokens[next].span.start < owner_end {
+        while next < tokens.len() && tokens[next].span_start() < owner_end {
             next += 1;
         }
         return Some(next);
@@ -691,7 +691,7 @@ fn is_line_module_opener_at(
     {
         return false;
     }
-    let start = tokens[index].span.start;
+    let start = tokens[index].span_start();
     let Some(rest) = source.get(start..) else {
         return false;
     };
@@ -803,7 +803,7 @@ pub(crate) fn wikidot_has_later_line_start_module_closer(
     parser: &Parser<'_, '_>,
 ) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if (start == 0 || source.as_bytes()[start - 1] == b'\n')
         && source
             .get(start..start + "[[/module]]".len())
@@ -1111,7 +1111,7 @@ pub(crate) fn wikidot_head_at_user(parser: &Parser<'_, '_>) -> bool {
         Token::LeftBlockStar => 3,
         _ => return false,
     };
-    let rest = &parser.full_text().inner()[current.span.start..];
+    let rest = &parser.full_text().inner()[current.span_start()..];
     let Some(after_open) = rest.get(prefix_len..) else {
         return false;
     };
@@ -1187,18 +1187,18 @@ where
         return Ok(false);
     }
     let current = parser.current();
-    let start = current.span.start;
+    let start = current.span_start();
     let source = parser.full_text().inner();
     let rule = match current.token {
         Token::LeftBlock => {
-            let after_open = source.get(current.span.end..).unwrap_or("");
+            let after_open = source.get(current.span_end()..).unwrap_or("");
             if !wikidot_earlier_block_name(after_open, false, include_button) {
                 return Ok(false);
             }
             super::RULE_BLOCK
         }
         Token::LeftBlockStar => {
-            let after_open = source.get(current.span.end..).unwrap_or("");
+            let after_open = source.get(current.span_end()..).unwrap_or("");
             if !wikidot_earlier_block_name(after_open, true, include_button) {
                 return Ok(false);
             }
@@ -1209,7 +1209,7 @@ where
             let Ok(name) = probe.get_end_block() else {
                 return Ok(false);
             };
-            if probe.current().span.start <= start {
+            if probe.current().span_start() <= start {
                 return Ok(false);
             }
             let scored = name.ends_with('_');
@@ -1263,7 +1263,7 @@ where
 
     let state = parser.get_mutable_state();
     let mut probe = parser.clone();
-    if rule.try_consume(&mut probe).is_ok() && probe.current().span.start > start {
+    if rule.try_consume(&mut probe).is_ok() && probe.current().span_start() > start {
         if keep_mutable_state {
             parser.update(&probe);
         } else {
@@ -1405,11 +1405,11 @@ fn wikidot_module_head_terminator_ends_line(parser: &Parser<'_, '_>) -> bool {
 }
 
 fn wikidot_head_rejects_triple_close(parser: &Parser<'_, '_>, head_start: usize) -> bool {
-    if parser.current().slice != "]]]" {
+    if parser.token_slice(parser.current()) != "]]]" {
         return false;
     }
     let source = parser.full_text().inner();
-    let Some(head) = source.get(head_start..parser.current().span.start) else {
+    let Some(head) = source.get(head_start..parser.current().span_start()) else {
         return false;
     };
     head.rfind("[[[")
@@ -2201,7 +2201,7 @@ where
     }
 
     pub(crate) fn wikidot_block_close_marker_ahead(&self) -> bool {
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         self.shared
             .store
             .memos
@@ -2211,7 +2211,7 @@ where
     }
 
     fn block_end_head_ahead(&self, block_rule: &BlockRule) -> bool {
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let source = self.full_text().inner();
         let mut names: Vec<&'static str> =
             block_rule_end_names(block_rule, self.settings().layout.legacy()).to_vec();
@@ -2358,7 +2358,7 @@ where
         }
 
         let bytes = self.full_text().inner().as_bytes();
-        let mut position = self.current().span.start;
+        let mut position = self.current().span_start();
         if self.current().token == Token::DiscardedControl {
             while position > 0 && matches!(bytes[position - 1], b' ' | b'\t') {
                 position -= 1;
@@ -2374,7 +2374,7 @@ where
             saw_control = true;
         }
         if !saw_control {
-            return self.current().span.start;
+            return self.current().span_start();
         }
         while position > 0 && matches!(bytes[position - 1], b' ' | b'\t') {
             position -= 1;
@@ -2387,7 +2387,7 @@ where
             return false;
         }
         let bytes = self.full_text().inner().as_bytes();
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         (start >= 2 && bytes[start - 2] == b'[' && bytes[start - 1] == b'[')
             || (start >= 3
                 && bytes[start - 3] == b'['
@@ -2457,7 +2457,7 @@ where
         // keeps those in the collected word, so split the name there and
         // rewind the parser to the control token.
         let checkpoint = self.clone();
-        let start_offset = self.current().span.start;
+        let start_offset = self.current().span_start();
         let BlockHeadName {
             name,
             in_head,
@@ -2474,7 +2474,7 @@ where
                 .filter(|prefix| !prefix.is_empty());
             if let Some(prefix) = prefix {
                 self.update(&checkpoint);
-                while self.current().span.start < split {
+                while self.current().span_start() < split {
                     self.step()?;
                 }
                 return Ok(BlockHeadName {
@@ -2600,7 +2600,7 @@ where
         let rule = self.rule();
         let bare_anchor_fused = {
             let source = self.full_text().inner();
-            let start = self.current().span.start;
+            let start = self.current().span_start();
             legacy
                 && source[..start].ends_with("[[")
                 && source[start..].starts_with('a')
@@ -2773,7 +2773,7 @@ where
     }
 
     fn take_wikidot_fused_table_end(&mut self) -> Result<Option<&'t str>, ParseError> {
-        let name = self.current().slice;
+        let name = self.token_slice(self.current());
         if !name.eq_ignore_ascii_case("table")
             || self
                 .look_ahead(0)
@@ -2790,14 +2790,14 @@ where
     /// `[[/html]]` marker a real block close rather than body text.
     pub(crate) fn wikidot_html_closer_boundary_ahead(&self) -> bool {
         let text = self.full_text().inner();
-        match text.as_bytes().get(self.current().span.start) {
+        match text.as_bytes().get(self.current().span_start()) {
             None => true,
             Some(byte) => byte.is_ascii_whitespace(),
         }
     }
 
     pub(crate) fn wikidot_fused_end_block_ahead(&self, block_rule: &BlockRule) -> bool {
-        let source = &self.full_text().inner()[self.current().span.start..];
+        let source = &self.full_text().inner()[self.current().span_start()..];
         let Some(rest) = source.strip_prefix("[[/") else {
             return false;
         };
@@ -2820,7 +2820,7 @@ where
         &self,
         block_rule: &BlockRule,
     ) -> bool {
-        let source = &self.full_text().inner()[..self.current().span.start];
+        let source = &self.full_text().inner()[..self.current().span_start()];
         block_rule_end_names(block_rule, true).iter().any(|name| {
             [&format!("[[/{name}]]]"), &format!("[[/{name}_]]]")]
                 .iter()
@@ -2868,7 +2868,7 @@ where
 
     fn at_wikidot_vertical_control_remainder(&self) -> bool {
         self.current().token == Token::DiscardedControl
-            && matches!(self.current().slice, "\u{000b}" | "\u{000c}")
+            && matches!(self.token_slice(self.current()), "\u{000b}" | "\u{000c}")
     }
 
     fn at_wikidot_code_close_terminator(&self) -> bool {
@@ -2877,7 +2877,7 @@ where
         // is whitespace (the text after it is outer content) or the input
         // ends; a byte like a letter or `[` leaves the marker as body text.
         let source = self.full_text().inner();
-        match source[self.current().span.start..].bytes().next() {
+        match source[self.current().span_start()..].bytes().next() {
             None => true,
             Some(byte) => matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c),
         }
@@ -2898,7 +2898,7 @@ where
         self.full_text()
             .inner()
             .as_bytes()
-            .get(..self.current().span.start)
+            .get(..self.current().span_start())
             .is_some_and(|before| before.ends_with(b"\n"))
     }
 
@@ -2916,7 +2916,7 @@ where
         } else {
             return false;
         };
-        let start = closer.span.start;
+        let start = closer.span_start();
         let source = self.full_text().inner();
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
         source[line_start..start]
@@ -2928,7 +2928,7 @@ where
         if self.current().token != Token::Whitespace {
             return false;
         }
-        let source = &self.full_text().inner()[self.current().span.start..];
+        let source = &self.full_text().inner()[self.current().span_start()..];
         let line = match source.find(['\r', '\n']) {
             Some(index) => &source[..index],
             None => source,
@@ -2949,7 +2949,7 @@ where
             return;
         }
         let text = self.full_text().inner();
-        let tail = text.get(self.current().span.start..).unwrap_or("");
+        let tail = text.get(self.current().span_start()..).unwrap_or("");
         let rest_line = tail.split(['\n', '\r']).next().unwrap_or("");
         let wants_br = !rest_line.is_empty()
             && rest_line.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r'))
@@ -2971,7 +2971,7 @@ where
         }
         const CLOSER: &str = "[[/bibliography]]";
         let source = self.full_text().inner();
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         source
             .get(start..start + CLOSER.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(CLOSER))
@@ -3014,7 +3014,7 @@ where
     fn later_line_bibliography_closer(&self) -> bool {
         const CLOSER: &str = "[[/bibliography]]";
         let source = self.full_text().inner();
-        let mut rest = &source[self.current().span.start..];
+        let mut rest = &source[self.current().span_start()..];
         loop {
             let Some(index) = rest
                 .as_bytes()
@@ -3037,7 +3037,7 @@ where
             return None;
         }
         let source = self.full_text().inner();
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let line_start = source[..start].rfind('\n').map_or(0, |index| index + 1);
         if line_start != start {
             return None;
@@ -3096,10 +3096,10 @@ where
         &mut self,
         close_byte: usize,
     ) -> Result<bool, ParseError> {
-        while self.current().span.start < close_byte {
+        while self.current().span_start() < close_byte {
             self.step()?;
         }
-        if self.current().span.start != close_byte {
+        if self.current().span_start() != close_byte {
             return Ok(false);
         }
         let name = self.get_end_block()?;
@@ -3265,7 +3265,7 @@ where
                 return Ok(false);
             }
 
-            let end_start = parser.current().span.start;
+            let end_start = parser.current().span_start();
             if block_rule.is_list_container()
                 && parser.is_wikidot_literal_list_close_at(end_start)
             {
@@ -3363,7 +3363,7 @@ where
                 && block_rule.is_list_rule()
                 && matches!(name, Cow::Borrowed(_))
             {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 let source = &parser.full_text().inner()[end_start..end];
                 let expected = format!("[[/{name}]]");
                 if !source.eq_ignore_ascii_case(&expected) {
@@ -3397,7 +3397,7 @@ where
                 && !parser.discarding_hidden_body()
                 && block_rule.kind == BlockKind::Bibliography
                 && matches!(name, Cow::Borrowed(_))
-                && &parser.full_text().inner()[end_start..parser.current().span.start]
+                && &parser.full_text().inner()[end_start..parser.current().span_start()]
                     != "[[/bibliography]]"
             {
                 return Ok(false);
@@ -3480,7 +3480,7 @@ where
                         == BlockKind::Bibliography
                         && parser.in_footnote()
                         && !parser.wikidot_footnote_zone_blocks(end_start)
-                        && parser.full_text().inner()[parser.current().span.start..]
+                        && parser.full_text().inner()[parser.current().span_start()..]
                             .starts_with("[[/footnote]]");
                     if parser.settings().layout.legacy()
                         && !parser.discarding_hidden_body()
@@ -3494,7 +3494,7 @@ where
                             parser.current().token,
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                         ) && !(block_rule.kind == BlockKind::Code
-                            && parser.current().slice.starts_with('\\')))
+                            && parser.token_slice(parser.current()).starts_with('\\')))
                             || (!strict_line_end
                                 && (parser.at_blank_line_remainder()
                                     || (block_rule.kind == BlockKind::Code
@@ -3561,7 +3561,7 @@ where
                 Token::InputEnd => break,
                 Token::LeftBlock | Token::LeftBlockStar => {
                     let mut probe = scan.clone();
-                    if !scan.wikidot_byte_on_list_item_line(scan.current().span.start)
+                    if !scan.wikidot_byte_on_list_item_line(scan.current().span_start())
                         && let Ok(BlockHeadName { name, .. }) =
                             probe.get_block_name(false)
                     {
@@ -3579,7 +3579,7 @@ where
                     }
                 }
                 Token::LeftBlockEnd => {
-                    let start = scan.current().span.start;
+                    let start = scan.current().span_start();
                     let mut probe = scan.clone();
                     let Ok(raw_name) = probe.get_end_block() else {
                         break;
@@ -3646,7 +3646,7 @@ where
                 .cursor
                 .borrow()
                 .wikidot_yield_orphan_closes
-                .contains(&self.current().span.start)
+                .contains(&self.current().span_start())
     }
 
     pub(crate) fn at_wikidot_crossed_table_div_end(&self) -> bool {
@@ -3658,8 +3658,10 @@ where
         {
             return false;
         }
-        let (before, after) =
-            self.full_text().inner().split_at(self.current().span.start);
+        let (before, after) = self
+            .full_text()
+            .inner()
+            .split_at(self.current().span_start());
         let mut lines = before.rsplit('\n');
         after.trim_start().starts_with("[[/div]]")
             && ["[[/table]]", "[[/row]]", "[[/cell]]", "[[/ul]]"]
@@ -3709,11 +3711,11 @@ where
         if probe.current().token != Token::LeftBlockEnd {
             return false;
         }
-        let start = probe.current().span.start;
+        let start = probe.current().span_start();
         let Ok(raw_name) = probe.get_end_block() else {
             return false;
         };
-        let end = probe.current().span.start;
+        let end = probe.current().span_start();
         let source = &self.full_text().inner()[start..end];
         if !source.eq_ignore_ascii_case(&format!("[[/{raw_name}]]")) {
             return false;
@@ -3752,7 +3754,7 @@ where
         ) {
             self.record_wikidot_cross_list_terminated_body();
             if stepped_line_break && name.eq_ignore_ascii_case("li") {
-                let closer_byte = self.current().span.start;
+                let closer_byte = self.current().span_start();
                 self.record_wikidot_cross_li_terminated_at(closer_byte);
             }
         }
@@ -3856,7 +3858,7 @@ where
             }
             match scan.current().token {
                 Token::LeftBlock => {
-                    let start = scan.current().span.start;
+                    let start = scan.current().span_start();
                     let mut probe = scan.clone();
                     if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
                         let scored = name.ends_with('_');
@@ -3905,7 +3907,7 @@ where
                             } else if !name.ends_with('_')
                                 && name.eq_ignore_ascii_case("li")
                             {
-                                let close_pos = scan.current().span.start;
+                                let close_pos = scan.current().span_start();
                                 let paired_head = Self::take_wikidot_li_pair(
                                     &mut queue, &heads, &probe, depth,
                                 );
@@ -3936,7 +3938,7 @@ where
                                 let token = name_probe.current();
                                 Some(
                                     scan.full_text().inner()
-                                        [token.span.start..token.span.end]
+                                        [token.span_start()..token.span_end()]
                                         .to_owned(),
                                 )
                             } else {
@@ -4023,7 +4025,7 @@ where
         }
 
         let mut scan = self.clone();
-        let scan_start = scan.current().span.start;
+        let scan_start = scan.current().span_start();
         let mut stack: Vec<(CrossFrame, usize, bool)> =
             vec![(CrossFrame::List, scan_start, false)];
         let mut li_events: BTreeSet<usize> = BTreeSet::new();
@@ -4090,7 +4092,7 @@ where
             // structural scan, which would pair them with the literal tail
             // heads.
             if tail_breach.is_some() {
-                let pos = scan.current().span.start;
+                let pos = scan.current().span_start();
                 match scan.current().token {
                     Token::LeftBlock | Token::LeftBlockStar => {
                         let mut probe = scan.clone();
@@ -4116,7 +4118,7 @@ where
                                             if walk.current().token == Token::InputEnd {
                                                 return false;
                                             }
-                                            if walk.current().span.start
+                                            if walk.current().span_start()
                                                 == pair.closer_byte
                                             {
                                                 let mut end = walk.clone();
@@ -4268,7 +4270,7 @@ where
             }
             match scan.current().token {
                 Token::LeftBlock => {
-                    let start = scan.current().span.start;
+                    let start = scan.current().span_start();
                     let mut probe = scan.clone();
                     if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false) {
                         let scored_open = name.ends_with('_');
@@ -4382,7 +4384,7 @@ where
                     }
                 }
                 Token::LeftBlockEnd => {
-                    let close_pos = scan.current().span.start;
+                    let close_pos = scan.current().span_start();
                     let mut probe = scan.clone();
                     let recovered: Option<(std::borrow::Cow<'_, str>, bool)> =
                         match probe.get_end_block() {
@@ -4396,7 +4398,7 @@ where
                                     Some((
                                         std::borrow::Cow::Owned(
                                             scan.full_text().inner()
-                                                [token.span.start..token.span.end]
+                                                [token.span_start()..token.span_end()]
                                                 .to_owned(),
                                         ),
                                         false,
@@ -4634,7 +4636,7 @@ where
                 }
             }
         }
-        let mut region_end = scan.current().span.start;
+        let mut region_end = scan.current().span_start();
         if tail_breach.is_some() {
             // g10: mark the tail closers live consumes; the redundant-close
             // path drops them (and their following break) exactly like the
@@ -4974,7 +4976,7 @@ where
             return false;
         }
         let text = self.full_text().inner();
-        let run = text.get(token.span.start..token.span.end).unwrap_or("");
+        let run = text.get(token.span_start()..token.span_end()).unwrap_or("");
         let bytes = run.as_bytes();
         let mut index = 0;
         let mut breaks = 0;
@@ -5362,7 +5364,7 @@ where
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
-        let pos = self.current().span.start;
+        let pos = self.current().span_start();
         let Some((kind, _)) = self.wikidot_li_cross_pair_at(pos) else {
             return false;
         };
@@ -5422,12 +5424,12 @@ where
             if self.current().token != Token::LeftBlockEnd {
                 return false;
             }
-            let start = self.current().span.start;
+            let start = self.current().span_start();
             let mut probe = self.clone();
             let Ok(raw_name) = probe.get_end_block() else {
                 return false;
             };
-            let end = probe.current().span.start;
+            let end = probe.current().span_start();
             let source = &self.full_text().inner()[start..end];
             if !source.eq_ignore_ascii_case(&format!("[[/{raw_name}]]")) {
                 return false;
@@ -5457,7 +5459,7 @@ where
         if self.exact_wikidot_li_close_end().is_none() {
             return false;
         }
-        let pos = self.current().span.start;
+        let pos = self.current().span_start();
         if !self.wikidot_li_cross_redundant_at(pos) {
             return false;
         }
@@ -5544,7 +5546,7 @@ where
         if self.current().token != Token::LeftBlockEnd {
             return None;
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let mut probe = self.clone();
         let name = probe.get_end_block().ok()?;
         if !matches!(name, Cow::Borrowed(_)) {
@@ -5553,7 +5555,7 @@ where
         if !name.eq_ignore_ascii_case("li") {
             return None;
         }
-        let end = probe.current().span.start;
+        let end = probe.current().span_start();
         if !self.full_text().inner()[start..end].eq_ignore_ascii_case("[[/li]]") {
             return None;
         }
@@ -5588,7 +5590,7 @@ where
         if self.current().token != Token::LeftBlockEnd {
             return None;
         }
-        let close_pos = self.current().span.start;
+        let close_pos = self.current().span_start();
         self.exact_wikidot_li_close_end()?;
         let Some(Some(head)) = self.wikidot_li_collect_top() else {
             return None;
@@ -5613,7 +5615,7 @@ where
         if probe.current().token != Token::LeftBlockEnd {
             return false;
         }
-        let close_pos = probe.current().span.start;
+        let close_pos = probe.current().span_start();
         if probe.exact_wikidot_li_close_end().is_none() {
             return false;
         }
@@ -5683,7 +5685,7 @@ where
             return false;
         }
         let text = self.full_text().inner();
-        let mut pos = self.current().span.start.min(text.len());
+        let mut pos = self.current().span_start().min(text.len());
         if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
             pos -= 1;
         }
@@ -5713,7 +5715,7 @@ where
                 && self.current().token == Token::LeftBlock
                 && self
                     .wikidot_consumed_li_close()
-                    .is_some_and(|byte| byte <= self.current().span.start)
+                    .is_some_and(|byte| byte <= self.current().span_start())
             {
                 let mut probe = self.clone();
                 if let Ok(BlockHeadName { name, .. }) = probe.get_block_name(false)
@@ -5882,8 +5884,8 @@ where
                         && self.wikidot_li_opener_shares_list_line()))
             {
                 if self.in_wikidot_span_body() || self.in_wikidot_scored_span_body() {
-                    let start = self.current().span.start;
-                    let end = self.current().span.end;
+                    let start = self.current().span_start();
+                    let end = self.current().span_end();
                     let text = self.full_text().inner();
                     let run = text.get(start..end).unwrap_or("");
                     let bytes = run.as_bytes();
@@ -5939,8 +5941,8 @@ where
                     continue;
                 }
                 if self.in_wikidot_anchor_body() {
-                    let start = self.current().span.start;
-                    let end = self.current().span.end;
+                    let start = self.current().span_start();
+                    let end = self.current().span_end();
                     let text = self.full_text().inner();
                     let newlines = text[start..end]
                         .bytes()
@@ -6044,7 +6046,7 @@ where
                         continue;
                     }
                     WikidotLiCloseDisposition::Literal => {
-                        let start = self.current().span.start;
+                        let start = self.current().span_start();
                         let Some(end) = self.exact_wikidot_li_close_end() else {
                             unreachable!("exact_wikidot_li_close_end already succeeded");
                         };
@@ -6113,7 +6115,7 @@ where
 
             if block_rule.kind == BlockKind::IfTags
                 && let Some(designated) = self.wikidot_iftags_body_end()
-                && self.current().span.start > designated
+                && self.current().span_start() > designated
             {
                 return Ok(crate::parsing::ParseSuccess::new(
                     segments,
@@ -6181,10 +6183,10 @@ where
                     self.take_wikidot_mixed_paragraph_ownership();
                     let elements = consumed.chain(&mut all_errors, &mut paragraph_safe);
                     if let Some(tail) = row_tail
-                        && self.current().span.start == tail.row_end
+                        && self.current().span_start() == tail.row_end
                         && matches!(elements.as_ref().last(), Some(Element::Table(table)) if table.table_type == crate::tree::TableType::Simple)
                     {
-                        while self.current().span.start < tail.discard_until {
+                        while self.current().span_start() < tail.discard_until {
                             self.step()?;
                         }
                     }
@@ -6265,7 +6267,7 @@ where
         let designated_math_end = if wikidot_math {
             Self::wikidot_math_designated_end_with_blocked(
                 self.full_text().inner(),
-                start.span.start,
+                start.span_start(),
                 &earlier_literal_ranges,
             )
         } else {
@@ -6281,7 +6283,7 @@ where
                 .filter(|end| {
                     if crate::preproc::index_in_ranges(
                         &earlier_literal_ranges,
-                        end.span.start,
+                        end.span_start(),
                     ) {
                         self.update(&before_end);
                         false
@@ -6292,7 +6294,7 @@ where
 
             if let Some(end) = at_end_block {
                 if let Some(designated) = designated_math_end {
-                    if end.span.start == designated {
+                    if end.span_start() == designated {
                         self.wikidot_note_math_closer_line_suffix_for_br();
                         return Ok((start, end));
                     }
@@ -6301,7 +6303,7 @@ where
                 } else if nested_wikidot_math > 0 {
                     if Self::wikidot_math_closer_closes_nested_body(
                         self.full_text().inner(),
-                        end.span.start,
+                        end.span_start(),
                     ) {
                         self.wikidot_note_math_closer_line_suffix_for_br();
                         return Ok((start, end));
@@ -6312,13 +6314,13 @@ where
                 } else if wikidot_math
                     && Self::math_body_has_unclosed_opener(
                         self.full_text().inner(),
-                        start.span.start,
-                        end.span.start,
+                        start.span_start(),
+                        end.span_start(),
                         &earlier_literal_ranges,
                     )
                     && !Self::wikidot_math_closer_closes_nested_body(
                         self.full_text().inner(),
-                        end.span.start,
+                        end.span_start(),
                     )
                 {
                     // With an unclosed opener still in the body (including one
@@ -6341,7 +6343,7 @@ where
                 && self.at_wikidot_nested_math_opener()
                 && !crate::preproc::index_in_ranges(
                     &earlier_literal_ranges,
-                    self.current().span.end,
+                    self.current().span_end(),
                 )
                 && !self.at_wikidot_math_body_head_break(start)
             {
@@ -6350,7 +6352,7 @@ where
 
             if let Some(designated) = self.wikidot_iftags_body_end()
                 && self.current().token == Token::LeftBlockEnd
-                && self.current().span.start == designated
+                && self.current().span_start() == designated
             {
                 return Err(self.make_err(ParseErrorKind::BlockExpectedEnd));
             }
@@ -6442,7 +6444,7 @@ where
         ) {
             return false;
         }
-        let start = self.current().span.end;
+        let start = self.current().span_end();
         let source = &self.full_text().inner()[start..];
         let Some(end) = source.find("]]") else {
             return false;
@@ -6859,8 +6861,8 @@ where
     /// covers both body-start shapes (at the head's newline, or on the token
     /// right after the head).
     fn at_wikidot_math_body_head_break(&self, start: &ExtractedToken<'_>) -> bool {
-        self.current().span.start == start.span.start
-            || self.current().span.start == start.span.end
+        self.current().span_start() == start.span_start()
+            || self.current().span_start() == start.span_end()
     }
 
     fn wikidot_math_later_clean_closer(text: &str, closer_start: usize) -> bool {
@@ -6926,7 +6928,9 @@ where
             && block_rule.kind == BlockKind::Module
             && end.slice.starts_with('\\')
         {
-            let slice = self.full_text().slice_range(start.span.start, end.span.end);
+            let slice = self
+                .full_text()
+                .slice_range(start.span_start(), end.span_end());
             let slice = slice.strip_suffix('\n').unwrap_or(slice);
             slice.strip_suffix('\r').unwrap_or(slice)
         } else {
@@ -6988,7 +6992,7 @@ where
         subname: &str,
     ) -> bool {
         let source = self.full_text().inner();
-        let head_end = self.current().span.start;
+        let head_end = self.current().span_start();
         let Some(inner) = source
             .get(opener_start..head_end)
             .and_then(|head| head.strip_prefix("[["))
@@ -7070,12 +7074,12 @@ where
     ) -> Result<Cow<'t, str>, ParseError> {
         let (start, end) = self.get_body_generic(block_rule, |_| Ok(()))?;
         let end = if end.slice.starts_with('\\') {
-            end.span.end
+            end.span_end()
         } else {
-            end.span.start
+            end.span_start()
         };
         Ok(Cow::Borrowed(
-            self.full_text().slice_range(start.span.start, end),
+            self.full_text().slice_range(start.span_start(), end),
         ))
     }
 
@@ -7092,18 +7096,18 @@ where
             let slice = self.full_text().slice_partial(start, end);
             return Ok(Cow::Borrowed(slice));
         }
-        let body_start = start.span.start;
-        let body_end = end.span.start;
+        let body_start = start.span_start();
+        let body_end = end.span_start();
         let mut removals: Vec<(usize, usize)> = Vec::new();
         let mut gated: Vec<(usize, usize)> = Vec::new();
         let mut walk = walk_start;
         loop {
             let token = walk.current();
-            if token.token == Token::InputEnd || token.span.start >= body_end {
+            if token.token == Token::InputEnd || token.span_start() >= body_end {
                 break;
             }
             if token.token == Token::LeftBlock {
-                let head_start = token.span.start;
+                let head_start = token.span_start();
                 if self.in_wikidot_iftags_span_at(head_start)
                     || gated
                         .iter()
@@ -7116,7 +7120,7 @@ where
                 }
                 let mut probe = walk.clone();
                 if probe.skip_discarded_iftags_segment(false) {
-                    let segment_end = probe.current().span.start;
+                    let segment_end = probe.current().span_start();
                     if body_end >= head_start && body_end < segment_end {
                         return Err(self.make_err(ParseErrorKind::RuleFailed));
                     }
@@ -7137,7 +7141,7 @@ where
                             .step()
                             .expect("math closer RightBlock precedes InputEnd");
                         if current.token == Token::RightBlock {
-                            break past_head.current().span.start;
+                            break past_head.current().span_start();
                         }
                     };
                     let (pairing, _) = past_head.wikidot_iftags_pairing_end();
@@ -7145,18 +7149,18 @@ where
                         removals.push((head_start, head_end));
                         let end_span_end = if designated < body_end {
                             let mut end_probe = past_head.clone();
-                            while end_probe.current().span.start < designated {
+                            while end_probe.current().span_start() < designated {
                                 if end_probe.step().is_err() {
                                     unreachable!();
                                 }
                             }
-                            (end_probe.current().span.start == designated)
+                            (end_probe.current().span_start() == designated)
                                 .then(|| {
                                     let mut close = end_probe.clone();
                                     close
                                         .get_end_block()
                                         .ok()
-                                        .map(|_| close.current().span.start)
+                                        .map(|_| close.current().span_start())
                                 })
                                 .flatten()
                         } else {
@@ -7212,11 +7216,11 @@ where
             if let Some(end) = self.verify_end_block(first, block_rule, false, false) {
                 if end_blocks_to_skip == 0 {
                     let end = if end.slice.starts_with('\\') {
-                        end.span.end
+                        end.span_end()
                     } else {
-                        end.span.start
+                        end.span_start()
                     };
-                    let slice = self.full_text().slice_range(start.span.start, end);
+                    let slice = self.full_text().slice_range(start.span_start(), end);
                     return Ok(Cow::Borrowed(slice));
                 }
                 end_blocks_to_skip -= 1;
@@ -7234,7 +7238,7 @@ where
         let Ok((start, end)) = probe.get_body_generic(block_rule, |_| Ok(())) else {
             return false;
         };
-        let range = start.span.start..end.span.end;
+        let range = start.span_start()..end.span_end();
         probe.has_generated_in_range(range.clone())
             || probe.has_runtime_literal_in_range(range)
     }
@@ -7250,15 +7254,15 @@ where
         while parser.current().token == Token::Quote {
             let quote = parser.current();
             let depth_before = absolute_depth;
-            absolute_depth += quote.slice.len();
+            absolute_depth += quote.len();
             parser.step().ok()?;
             parser.get_optional_space().ok()?;
 
             if content_start.is_none() && absolute_depth >= required_depth {
                 content_start = Some(if absolute_depth == required_depth {
-                    parser.current().span.start
+                    parser.current().span_start()
                 } else {
-                    quote.span.start + (required_depth - depth_before)
+                    quote.span_start() + (required_depth - depth_before)
                 });
             }
         }
@@ -7299,7 +7303,7 @@ where
             scan.set_quote_body_cursor(outer_prepared.quote_body_cursor());
 
             while !token_is_body_boundary(scan.current().token) {
-                let marker_start = scan.current().span.start;
+                let marker_start = scan.current().span_start();
                 let mut end = scan.clone();
                 if absolute_depth == required_depth
                     && let Ok(name) = end.get_end_block()
@@ -7329,9 +7333,9 @@ where
                 unreachable!("has_native_blockquote_body_end_with_mode verified LineBreak");
             }
 
-            let content_end = scan.current().span.start;
+            let content_end = scan.current().span_start();
             body.push_str(&self.full_text().inner()[content_start..content_end]);
-            let line_break = scan.current().slice;
+            let line_break = scan.token_slice(scan.current());
             body.push_str(line_break);
             trailing_line_break_len = line_break.len();
             self.update(&scan);
@@ -7449,7 +7453,7 @@ where
         wikidot_body_opener_byte: Option<usize>,
     ) -> ParseResult<'r, 't, Vec<Element<'t>>> {
         let opener_for_line =
-            wikidot_body_opener_byte.unwrap_or_else(|| self.current().span.start);
+            wikidot_body_opener_byte.unwrap_or_else(|| self.current().span_start());
         if self.settings().layout.legacy()
             && !self.discarding_hidden_body()
             && body_start == BlockBodyStart::Inline
@@ -7469,7 +7473,7 @@ where
         let same_line_collapsible_close = self
             .full_text()
             .inner()
-            .get(self.current().span.start..)
+            .get(self.current().span_start()..)
             .and_then(|rest| rest.split('\n').next())
             .is_some_and(|line| line.to_ascii_lowercase().contains("[[/collapsible]]"));
         let inline_quoted_collapsible = body_start == BlockBodyStart::Inline
@@ -7848,7 +7852,7 @@ where
                         | BlockKind::AlignJustify
                 )
                 && parser.wikidot_ancestor_boundary_accepts_table_cell_end()
-                && parser.wikidot_flat_pair_open_at(parser.current().span.start)
+                && parser.wikidot_flat_pair_open_at(parser.current().span_start())
             {
                 if block_rule.kind == BlockKind::Div {
                     parser.set_wikidot_div_yielded_to_tab();
@@ -8163,7 +8167,7 @@ where
             }
 
             if let Some(designated) = self.wikidot_iftags_body_end()
-                && self.current().span.start > designated
+                && self.current().span_start() > designated
             {
                 break;
             }
@@ -8454,11 +8458,11 @@ where
                 continue;
             }
 
-            let position_before = self.current().span.start;
+            let position_before = self.current().span_start();
             let status = self.prepare_quote_body_line()?;
-            let moved = self.current().span.start != position_before;
+            let moved = self.current().span_start() != position_before;
             let scan_depth =
-                quote_line_depth(self.full_text().inner(), self.current().span.start);
+                quote_line_depth(self.full_text().inner(), self.current().span_start());
             let line_kind = match status {
                 QuoteBodyLineStatus::Boundary => {
                     if scan_depth == 0 {
@@ -8615,7 +8619,7 @@ where
             }
 
             if let Some(designated) = self.wikidot_iftags_body_end()
-                && self.current().span.start > designated
+                && self.current().span_start() > designated
             {
                 break;
             }
@@ -8832,7 +8836,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.current().slice.len();
+            depth += probe.token_slice(probe.current()).len();
             if probe.step().is_err() {
                 return false;
             }
@@ -8873,7 +8877,7 @@ where
         F: FnMut(crate::parsing::ParseSuccess<'r, 't, Elements<'t>>),
     {
         let mut first = true;
-        let body_start_byte = self.current().span.start;
+        let body_start_byte = self.current().span_start();
 
         loop {
             // BRIEF-NI91 arm: at the first body line, a headless region
@@ -9203,7 +9207,7 @@ where
 
             if block_rule.kind == BlockKind::IfTags
                 && let Some(designated) = self.wikidot_iftags_body_end()
-                && self.current().span.start > designated
+                && self.current().span_start() > designated
             {
                 return Ok(());
             }
@@ -9251,7 +9255,7 @@ where
                 && self.settings().layout.legacy()
                 && self.at_body_end_boundary()
                 && self.wikidot_ancestor_boundary_accepts_table_cell_end()
-                && self.wikidot_flat_pair_open_at(self.current().span.start)
+                && self.wikidot_flat_pair_open_at(self.current().span_start())
             {
                 return Ok(());
             }
@@ -9295,11 +9299,11 @@ where
             return false;
         }
         probe.current().token == Token::LeftBlockEnd
-            && probe.current().span.start == designated
+            && probe.current().span_start() == designated
     }
 
     pub(crate) fn wikidot_iftags_pairing_end(&self) -> (Option<usize>, bool) {
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         if let Some(outcome) = self.wikidot_iftags_pairing_end_memo(start) {
             return outcome;
         }
@@ -9332,23 +9336,23 @@ where
 
             if lazy_iftags_end_head_end(&mut window, index).is_some() {
                 trace.push(IftagsPairingStep {
-                    start: token.span.start,
+                    start: token.span_start(),
                     kind: IftagsPairingStepKind::End,
                     depth_before: depth,
                     heads_before: heads_seen,
                 });
                 if depth == 0 {
                     terminated = true;
-                    break (Some(token.span.start), nested);
+                    break (Some(token.span_start()), nested);
                 }
                 depth -= 1;
-                last_end_head = Some(token.span.start);
+                last_end_head = Some(token.span_start());
                 nested_at_last_end_head = nested;
             } else if let Some(head_end) =
                 lazy_named_block_head_end(&mut window, index, "iftags")
             {
                 trace.push(IftagsPairingStep {
-                    start: token.span.start,
+                    start: token.span_start(),
                     kind: IftagsPairingStepKind::Head,
                     depth_before: depth,
                     heads_before: heads_seen,
@@ -9359,7 +9363,7 @@ where
                 open_head_end = Some(head_end);
             } else {
                 trace.push(IftagsPairingStep {
-                    start: token.span.start,
+                    start: token.span_start(),
                     kind: IftagsPairingStepKind::Other,
                     depth_before: depth,
                     heads_before: heads_seen,
@@ -9487,7 +9491,7 @@ where
             }
             i = protected_span_end(source, &tokens, i).unwrap_or(i + 1);
         }
-        (Some(tokens[closer].span.start), nested)
+        (Some(tokens[closer].span_start()), nested)
     }
 
     pub(crate) fn skip_raw_segment(&mut self) -> bool {
@@ -9559,12 +9563,12 @@ where
     }
 
     fn skip_wikidot_bibliography_opaque_segment(&mut self) -> bool {
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let end = match self.current().token {
             Token::Raw => {
                 let mut raw = self.clone();
                 if raw.skip_raw_segment()
-                    && !self.full_text().inner()[start..raw.current().span.start]
+                    && !self.full_text().inner()[start..raw.current().span_start()]
                         .contains('\n')
                 {
                     self.update(&raw);
@@ -9610,7 +9614,7 @@ where
         let Some(end) = end else {
             return false;
         };
-        while self.current().span.start < end
+        while self.current().span_start() < end
             && self.current().token != Token::InputEnd
             && self.step().is_ok()
         {}
@@ -9619,7 +9623,7 @@ where
 
     pub fn has_body_end_block(&self, block_rule: &BlockRule) -> bool {
         {
-            let start = self.current().span.start;
+            let start = self.current().span_start();
             let mut cache = self.shared.store.memos.borrow_mut();
             let found = cache.wikidot_first_block_close_after(start);
             if found.is_none() {
@@ -9639,7 +9643,7 @@ where
         let mut traversed_token_states = Vec::new();
 
         loop {
-            let token_start = parser.current().span.start;
+            let token_start = parser.current().span_start();
             let cached = bucket_idx.and_then(|bucket| {
                 self.block_end_scan_outcome_in_bucket(
                     bucket,
@@ -9760,7 +9764,7 @@ where
             }
 
             if scan.current().token == Token::LeftComment {
-                if scan.comment_literal_region_contains(scan.current().span.start) {
+                if scan.comment_literal_region_contains(scan.current().span_start()) {
                     // A comment inside a literal region (for example a
                     // ListPages body) ends at its own closer; the opaque
                     // closer rule in consume_valid_comment would swallow
@@ -9793,19 +9797,19 @@ where
             }
 
             if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd)
-                && scan.module_body_literal_region_contains(scan.current().span.start)
+                && scan.module_body_literal_region_contains(scan.current().span_start())
             {
                 scan.step().expect("missing input end");
                 continue;
             }
 
             if scan.current().token == Token::LeftBlockEnd
-                && !scan.comment_literal_region_contains(scan.current().span.start)
+                && !scan.comment_literal_region_contains(scan.current().span_start())
             {
-                let close_start = scan.current().span.start;
+                let close_start = scan.current().span_start();
                 let mut close = scan.clone();
                 if let Ok(name) = close.get_end_block() {
-                    let close_end = close.current().span.start;
+                    let close_end = close.current().span_start();
                     if !matches!(name, Cow::Owned(_))
                         && !wikidot_alias_close_is_exact(
                             &scan.full_text().inner()[close_start..close_end],
@@ -9860,9 +9864,9 @@ where
             }
 
             if scan.current().token == Token::LeftBlock
-                && !scan.comment_literal_region_contains(scan.current().span.start)
+                && !scan.comment_literal_region_contains(scan.current().span_start())
             {
-                let opener_start = scan.current().span.start;
+                let opener_start = scan.current().span_start();
                 let mut opener = scan.clone();
                 let scored_span_residual_opener = block_rule.kind == BlockKind::Span
                     && scan
@@ -9947,7 +9951,7 @@ where
         let mut traversed_token_states = Vec::new();
 
         loop {
-            let token_start = parser.current().span.start;
+            let token_start = parser.current().span_start();
             let cached = self.two_block_end_scan_outcome_for_step(
                 block_rule.name,
                 token_start,
@@ -10005,7 +10009,7 @@ where
     pub fn has_body_end_block_on_line(&self, block_rule: &BlockRule) -> bool {
         {
             let source = self.full_text().inner();
-            let start = self.current().span.start;
+            let start = self.current().span_start();
             let mut cache = self.shared.store.memos.borrow_mut();
             let Some(close) = cache.wikidot_first_block_close_after(start) else {
                 return false;
@@ -10072,7 +10076,7 @@ where
         let mut probe = self.clone();
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.current().slice.len();
+            depth += probe.token_slice(probe.current()).len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -10111,7 +10115,9 @@ where
                     break;
                 }
             }
-            elements.push(Element::Text(Cow::Borrowed(self.current().slice)));
+            elements.push(Element::Text(Cow::Borrowed(
+                self.token_slice(self.current()),
+            )));
             self.step()?;
         }
         Ok(elements)
@@ -10159,7 +10165,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.current().slice.len();
+            depth += probe.token_slice(probe.current()).len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return;
             }
@@ -10238,7 +10244,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.current().slice.len();
+                depth += probe.token_slice(probe.current()).len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10289,7 +10295,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.current().slice.len();
+                depth += probe.token_slice(probe.current()).len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10403,7 +10409,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -10473,7 +10479,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -10538,7 +10544,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -10550,7 +10556,7 @@ where
                 if depth != 0 {
                     return None;
                 }
-                return Some((has_text, content.current().span.start));
+                return Some((has_text, content.current().span_start()));
             } else if depth > 0 || Self::row_has_block_marker(&content) {
                 // No separate `[[li]]` head check: an li head starts with
                 // a LeftBlock token, which `row_has_block_marker` already
@@ -10608,7 +10614,7 @@ where
         if probe.current().token == Token::Quote {
             return None;
         }
-        let close_span = probe.current().span.start;
+        let close_span = probe.current().span_start();
         let matching_close = probe.get_end_block().is_ok_and(|name| {
             let name = name.strip_suffix('_').unwrap_or(&name);
             list_kind.matches_tag(name)
@@ -10757,7 +10763,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.current().slice.len();
+                depth += probe.token_slice(probe.current()).len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return false;
                 }
@@ -10856,7 +10862,7 @@ where
             let mut depth = 0usize;
             let mut probe = parser.clone();
             if probe.current().token == Token::Quote {
-                depth = probe.current().slice.len();
+                depth = probe.token_slice(probe.current()).len();
                 if probe.step().is_err() {
                     return false;
                 }
@@ -10942,7 +10948,7 @@ where
         let mut probe = self.clone();
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.current().slice.len();
+            depth += probe.token_slice(probe.current()).len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -10998,7 +11004,7 @@ where
             let mut depth = 0usize;
             let mut content = scan.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -11201,7 +11207,7 @@ where
             let mut depth = 0usize;
             let mut row = probe.clone();
             while row.current().token == Token::Quote {
-                depth += row.current().slice.len();
+                depth += row.token_slice(row.current()).len();
                 if row.step().is_err() || row.get_optional_space().is_err() {
                     return (false, crossed_blank, saw_vanishing);
                 }
@@ -11292,7 +11298,7 @@ where
             let mut depth = 0usize;
             let mut content = probe.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return false;
                 }
@@ -11367,11 +11373,11 @@ where
             if scan.current().token == Token::InputEnd {
                 return None;
             }
-            let line_start = scan.current().span.start;
+            let line_start = scan.current().span_start();
             let mut depth = 0usize;
             let mut probe = scan.clone();
             while probe.current().token == Token::Quote {
-                depth += probe.current().slice.len();
+                depth += probe.token_slice(probe.current()).len();
                 if probe.step().is_err() || probe.get_optional_space().is_err() {
                     return None;
                 }
@@ -11481,13 +11487,13 @@ where
             loop {
                 match scan_line.current().token {
                     Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => {
-                        line_end = Some(scan_line.current().span.start);
+                        line_end = Some(scan_line.current().span_start());
                         break;
                     }
                     Token::LeftBlock | Token::LeftBlockStar | Token::LeftBlockEnd => {
                         if list_body
                             && scan_line.current().token == Token::LeftBlockEnd
-                            && scan_line.current().span.start > line_start
+                            && scan_line.current().span_start() > line_start
                         {
                             let list_close_kind = scan_line
                                 .clone()
@@ -11507,7 +11513,7 @@ where
                                     })
                                 });
                             if let Some(kind) = list_close_kind {
-                                let text_end = scan_line.current().span.start;
+                                let text_end = scan_line.current().span_start();
                                 let content =
                                     &scan.full_text().inner()[line_start..text_end];
                                 if !content.trim().is_empty()
@@ -11529,7 +11535,7 @@ where
                                 ));
                             }
                         }
-                        if scan_line.current().span.start == line_start
+                        if scan_line.current().span_start() == line_start
                             && scan_line.current().token == Token::LeftBlock
                         {
                             let mut head = scan_line.clone();
@@ -11547,7 +11553,7 @@ where
                                         | Token::ParagraphBreak
                                         | Token::InputEnd => {
                                             line_end =
-                                                Some(end_scan.current().span.start);
+                                                Some(end_scan.current().span_start());
                                             break;
                                         }
                                         _ => {
@@ -11697,7 +11703,7 @@ where
             // between collected shallow lines (non-contiguous). The simple
             // hoist cannot absorb that shape; bail out to keep the partial
             // hoist consistent rather than panicking on the gap.
-            if self.current().span.start != content_start {
+            if self.current().span_start() != content_start {
                 break;
             }
             pending.next();
@@ -11708,12 +11714,12 @@ where
             while !matches!(
                 self.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
-            ) && self.current().span.start < content_end
+            ) && self.current().span_start() < content_end
             {
                 self.step()?;
             }
             if self.current().token == Token::LeftBlockEnd
-                && self.current().span.start >= content_end
+                && self.current().span_start() >= content_end
             {
                 break;
             }
@@ -11931,7 +11937,7 @@ where
             let mut depth = 0usize;
             let mut content = parser.clone();
             while content.current().token == Token::Quote {
-                depth += content.current().slice.len();
+                depth += content.token_slice(content.current()).len();
                 if content.step().is_err() || content.get_optional_space().is_err() {
                     return None;
                 }
@@ -12022,7 +12028,7 @@ where
         }
         let mut depth = 0usize;
         while probe.current().token == Token::Quote {
-            depth += probe.current().slice.len();
+            depth += probe.token_slice(probe.current()).len();
             if probe.step().is_err() || probe.get_optional_space().is_err() {
                 return false;
             }
@@ -12156,7 +12162,7 @@ where
         let mut traversed_line_starts = Vec::new();
 
         loop {
-            let line_start = parser.current().span.start;
+            let line_start = parser.current().span_start();
             let key = (block_rule.name, required_depth, allow_inline_close, line_start);
             if let Some(outcome) = self.quote_scan_outcome(key) {
                 self.cache_native_quote_scan(block_rule, required_depth, allow_inline_close, &traversed_line_starts, outcome);
@@ -12171,7 +12177,7 @@ where
                 let mut shallow_prefix = parser.clone();
                 let mut shallow_depth = 0_usize;
                 while shallow_prefix.current().token == Token::Quote {
-                    shallow_depth += shallow_prefix.current().slice.len();
+                    shallow_depth += shallow_prefix.token_slice(shallow_prefix.current()).len();
                     if shallow_prefix.step().is_err() {
                         break;
                     }
@@ -12291,7 +12297,7 @@ where
         let mut parser = self.clone();
         let mut traversed_line_starts = Vec::new();
         loop {
-            let line_start = parser.current().span.start;
+            let line_start = parser.current().span_start();
             if let Some(outcome) =
                 self.quote_scan_outcome((block_rule.name, depth_key, false, line_start))
             {
@@ -12452,15 +12458,15 @@ where
                 } else {
                     let source = self.full_text().inner();
                     let mut resolved = String::new();
-                    let mut cursor = start.span.start;
+                    let mut cursor = start.span_start();
                     for elision in &key_elisions {
                         if cursor < elision.start {
                             resolved.push_str(&source[cursor..elision.start]);
                         }
                         cursor = cursor.max(elision.end);
                     }
-                    if cursor < end.span.start {
-                        resolved.push_str(&source[cursor..end.span.start]);
+                    if cursor < end.span_start() {
+                        resolved.push_str(&source[cursor..end.span_start()]);
                     }
                     Cow::Owned(resolved)
                 };
@@ -12557,26 +12563,26 @@ where
         let Some(dead_from) = self.wikidot_head_dead_tail(key) else {
             return Ok(None);
         };
-        if self.current().span.start < dead_from
+        if self.current().span_start() < dead_from
             || self.current().token == Token::InputEnd
         {
             return Ok(None);
         }
         let start = self.current();
         let control_start = self.wikidot_head_control_start();
-        let start = if control_start < start.span.start {
+        let start = if control_start < start.span_start() {
             let source = self.full_text().inner();
             crate::parsing::ExtractedToken {
                 token: start.token,
-                slice: &source[control_start..start.span.end],
-                span: control_start..start.span.end,
+                slice: &source[control_start..start.span_end()],
+                span: control_start..start.span_end(),
             }
         } else {
             start.clone()
         };
         let last = self.remaining().len() - 1;
         self.step_to_remaining(last);
-        let span = start.span.start..self.current().span.start;
+        let span = start.span_start()..self.current().span_start();
         if block_rule.kind != BlockKind::Div
             && block_rule.kind != BlockKind::Code
             && block_rule.kind != BlockKind::Date
@@ -12661,7 +12667,7 @@ where
                 let (head, last) =
                     collect_comment_elided_keep(self, closes, &[], None, None)?;
                 if last.token == Token::RightLink {
-                    self.note_fused_name_residual(last.span.end);
+                    self.note_fused_name_residual(last.span_end());
                 }
                 if same_line
                     && matches!(last.token, Token::LineBreak | Token::ParagraphBreak)
@@ -12674,15 +12680,15 @@ where
                 )
             } else {
                 let start = self.current();
-                let walk_entry_pos = start.span.start;
+                let walk_entry_pos = start.span_start();
                 let walk_dead_key = self.wikidot_head_dead_key(block_rule.kind, in_head);
                 let control_start = self.wikidot_head_control_start();
-                let start = if control_start < start.span.start {
+                let start = if control_start < start.span_start() {
                     let source = self.full_text().inner();
                     crate::parsing::ExtractedToken {
                         token: start.token,
-                        slice: &source[control_start..start.span.end],
-                        span: control_start..start.span.end,
+                        slice: &source[control_start..start.span_end()],
+                        span: control_start..start.span_end(),
                     }
                 } else {
                     start.clone()
@@ -12802,7 +12808,7 @@ where
                                                     == BlockKind::Table
                                                     && crate::parsing::wikidot_block_shapes::wikidot_row_head_follows(
                                                         self.full_text().inner(),
-                                                        self.current().span.end,
+                                                        self.current().span_end(),
                                                     ))) =>
                                     {
                                         self.step()?;
@@ -12863,7 +12869,7 @@ where
                                     if !in_quote
                                         || wikidot_head_rejects_triple_close(
                                             self,
-                                            start.span.start,
+                                            start.span_start(),
                                         ) =>
                                 {
                                     break;
@@ -12988,13 +12994,14 @@ where
                 {
                     self.record_wikidot_head_dead_tail(walk_dead_key, walk_entry_pos);
                 }
-                let span = start.span.start..self.current().span.start;
-                let begins_with_control = start.span.start < self.current().span.start
+                let span = start.span_start()..self.current().span_start();
+                let begins_with_control = start.span_start()
+                    < self.current().span_start()
                     && self
                         .full_text()
                         .inner()
                         .as_bytes()
-                        .get(start.span.start)
+                        .get(start.span_start())
                         .is_some_and(|byte| {
                             matches!(
                                 byte,
@@ -13052,7 +13059,7 @@ where
                 let raw_code_split_close = raw_head
                     && !head_terminated
                     && self.current().token == Token::RightBracket
-                    && self.full_text().inner()[self.current().span.start..]
+                    && self.full_text().inner()[self.current().span_start()..]
                         .starts_with("]]");
                 let fused_close = head_terminated
                     || self.current().token == Token::RightLink
@@ -13064,7 +13071,7 @@ where
                         self.step()?;
                     } else {
                         if !line_end_greedy_extra_close {
-                            self.note_fused_name_residual(self.current().span.end);
+                            self.note_fused_name_residual(self.current().span_end());
                         }
                         self.step()?;
                     }
@@ -13101,17 +13108,17 @@ where
             return Ok(None);
         }
         let mut probe = self.clone();
-        while probe.current().span.start < segment.range.end
+        while probe.current().span_start() < segment.range.end
             && probe.current().token != Token::InputEnd
         {
             probe.step()?;
         }
         if probe.current().token != Token::RightBracket
-            || probe.current().span.start != segment.range.end + 1
+            || probe.current().span_start() != segment.range.end + 1
         {
             return Ok(None);
         }
-        let close_end = probe.current().span.end;
+        let close_end = probe.current().span_end();
         let consumed = consume_iftags_segment_fused(self)?;
         debug_assert!(consumed.is_some());
         self.step()?;
@@ -13126,7 +13133,7 @@ where
         if self.current().token != Token::LeftBlock {
             return Ok(None);
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let mut probe = self.clone();
         probe.get_optional_space()?;
         let Ok(BlockHeadName { name, in_head, .. }) = probe.get_block_name(false) else {
@@ -13157,7 +13164,7 @@ where
         if head_closed {
             self.step()?;
         }
-        Ok(Some((start..self.current().span.start, head_closed)))
+        Ok(Some((start..self.current().span_start(), head_closed)))
     }
 
     fn try_consume_collapsible_head_size(
@@ -13166,7 +13173,7 @@ where
         if self.current().token != Token::LeftBlock {
             return Ok(None);
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let scan = self.wikidot_size_opener_scan(start);
         if !scan.valid() || scan.demoted() {
             return Ok(None);
@@ -13179,9 +13186,10 @@ where
             return Ok(None);
         }
         let mut probe = self.clone();
-        while probe.current().span.start < end && probe.current().token != Token::InputEnd
+        while probe.current().span_start() < end
+            && probe.current().token != Token::InputEnd
         {
-            if probe.current().span.end > end {
+            if probe.current().span_end() > end {
                 break;
             }
             probe.step()?;
@@ -13190,8 +13198,8 @@ where
             return Ok(None);
         }
         let mut head_closed = false;
-        if probe.current().span.start < end && probe.current().span.end > end {
-            let remaining = probe.current().span.end - end;
+        if probe.current().span_start() < end && probe.current().span_end() > end {
+            let remaining = probe.current().span_end() - end;
             if remaining == 1 && probe.current().token == Token::RightLink {
                 probe.step()?;
                 if probe.current().token == Token::RightBracket {
@@ -13258,7 +13266,7 @@ where
             self.skip_head_discarded_controls()?;
         }
         let checkpoint = self.clone();
-        let start_offset = self.current().span.start;
+        let start_offset = self.current().span_start();
         let (mut subname, mut in_head) = self.get_head_word(missing_name)?;
         let mut formfeed_separator = false;
         if let Some((split, separator)) = subname
@@ -13272,7 +13280,7 @@ where
                 .filter(|prefix| !prefix.is_empty() && *prefix == &subname[..split])
             {
                 self.update(&checkpoint);
-                while self.current().span.start < split_offset {
+                while self.current().span_start() < split_offset {
                     self.step()?;
                 }
                 subname = Cow::Borrowed(prefix);
@@ -13288,7 +13296,7 @@ where
             Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
         ) || (!formfeed_separator
             && self.current().token == Token::DiscardedControl
-            && matches!(self.current().slice, "\u{000b}" | "\u{000c}"))
+            && matches!(self.token_slice(self.current()), "\u{000b}" | "\u{000c}"))
         {
             self.step()?;
         }
@@ -13348,13 +13356,13 @@ where
             Some(ParseErrorKind::recoverable_local_failure()),
             None,
         )?;
-        let field_start = field_scan.current().span.start;
-        let field_end = self.current().span.start;
+        let field_start = field_scan.current().span_start();
+        let field_end = self.current().span_start();
         if block_rule.kind == BlockKind::Image
             && (self.full_text().inner()[field_start..field_end].contains("[[")
                 || self.full_text().inner()[field_start..field_end].contains("(("))
         {
-            while field_scan.current().span.start < field_end {
+            while field_scan.current().span_start() < field_end {
                 if field_scan.current().token == Token::LeftComment {
                     let mut candidate = field_scan.clone();
                     if consume_valid_comment(&mut candidate).is_ok() {
@@ -13540,7 +13548,7 @@ where
                 {
                     return Err(self.make_err(ParseErrorKind::BlockMalformedArguments));
                 }
-                self.note_fused_name_residual(last.span.end);
+                self.note_fused_name_residual(last.span_end());
             }
 
             Some(slice)
@@ -13638,7 +13646,7 @@ where
                     }
                     probe.update(&candidate);
                 }
-                Token::RightBlock => break probe.current().span.start,
+                Token::RightBlock => break probe.current().span_start(),
                 _ => return WikidotHeadSpaceRegion::Other,
             }
         };
@@ -13709,7 +13717,7 @@ where
                     }
                     probe.update(&candidate);
                 }
-                Token::RightBlock => break probe.current().span.start,
+                Token::RightBlock => break probe.current().span_start(),
                 Token::RightLink
                 | Token::LeftBlock
                 | Token::LeftBlockStar
@@ -14227,17 +14235,17 @@ mod tests {
 
         let mut suffix = Parser::new(&tokenization, &page_info, &settings);
         suffix.step_n(3).expect("suffix token should exist");
-        assert_eq!(suffix.current().slice, "suffix");
+        assert_eq!(suffix.token_slice(suffix.current()), "suffix");
         assert!(!suffix.has_body_end_block(&BLOCK_DIV));
 
         let mut prefix = Parser::new(&tokenization, &page_info, &settings);
         prefix.step().expect("prefix token should exist");
-        assert_eq!(prefix.current().slice, "prefix");
+        assert_eq!(prefix.token_slice(prefix.current()), "prefix");
         assert!(!prefix.has_body_end_block(&BLOCK_DIV));
         assert_eq!(
             prefix.block_end_scan_outcome((
                 BLOCK_DIV.name,
-                prefix.current().span.start,
+                prefix.current().span_start(),
                 true
             )),
             Some(false),
@@ -14335,7 +14343,7 @@ mod tests {
                 parser.scan_absolute_quote_prefix(2).unwrap();
             assert_eq!(depth, 2);
             assert_eq!(&input[content_start..], "body");
-            assert_eq!(after_prefix.current().slice, "body");
+            assert_eq!(after_prefix.token_slice(after_prefix.current()), "body");
         }
 
         let tokenization = crate::tokenize("> body");
@@ -14617,7 +14625,7 @@ mod tests {
                     scan,
                     reference,
                     "{source:?} at {:?}",
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 );
                 if parser.current().token == Token::InputEnd || parser.step().is_err() {
                     break;
@@ -14655,7 +14663,7 @@ mod tests {
                     parser.wikidot_iftags_pairing_end(),
                     parser.wikidot_iftags_pairing_end_reference(),
                     "{source:?} at {:?}",
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 );
                 if parser.current().token == Token::InputEnd || parser.step().is_err() {
                     break;
@@ -14740,10 +14748,10 @@ mod tests {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < offset {
+        while parser.current().span_start() < offset {
             parser.step().expect("body start must be inside the source");
         }
-        assert_eq!(parser.current().span.start, offset, "{source:?}");
+        assert_eq!(parser.current().span_start(), offset, "{source:?}");
         let result = parser.wikidot_iftags_pairing_end();
         assert_eq!(
             result,
@@ -14890,8 +14898,8 @@ mod targeted_parser_helpers_tests {
             let base = Parser::new(&tokenization, &page_info, &settings);
             let mut parser = base.clone();
             while parser.current().token != Token::InputEnd {
-                let pos = parser.current().span.start;
-                let end = parser.current().span.end;
+                let pos = parser.current().span_start();
+                let end = parser.current().span_end();
                 let line_start = parser.source_line_start_at(pos);
                 let block_rules = [
                     &BLOCK_DIV,
@@ -15290,29 +15298,29 @@ mod targeted_parser_helpers_tests {
                 parser.set_gate_items_allowed(true);
                 parser.set_in_wikidot_single_line_content(true);
                 parser.set_in_wikidot_definition_list_line(true);
-                let before = parser.current().span.start;
+                let before = parser.current().span_start();
                 let _ = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
-                assert!(parser.current().span.start <= source.len());
-                assert!(parser.current().span.start >= before.min(source.len()));
+                assert!(parser.current().span_start() <= source.len());
+                assert!(parser.current().span_start() >= before.min(source.len()));
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.install_quote_body_cursor(1);
                 let _ = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.set_discarding_hidden_body(true);
                 parser.push_hidden_body_boundary(&["iftags"], true);
                 parser.push_hidden_body_boundary(&["div"], true);
                 let _ = parser.get_body_element_segments_iftags(&BLOCK_IFTAGS);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 for depth in [1_usize, 2] {
                     let mut parser = base.clone();
                     parser.step_n(index).unwrap();
                     parser.install_quote_body_cursor_with_literal_residuals(depth);
                     let _ = parser
                         .get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, depth);
-                    assert!(parser.current().span.start <= source.len());
+                    assert!(parser.current().span_start() <= source.len());
                     let mut parser = base.clone();
                     parser.step_n(index).unwrap();
                     parser
@@ -15321,13 +15329,13 @@ mod targeted_parser_helpers_tests {
                         );
                     let _ = parser
                         .get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, depth);
-                    assert!(parser.current().span.start <= source.len());
+                    assert!(parser.current().span_start() <= source.len());
                     let mut parser = base.clone();
                     parser.step_n(index).unwrap();
                     parser.mark_wikidot_div_literal_recovered();
                     let _ = parser
                         .get_body_element_segments_iftags_in_quote(&BLOCK_IFTAGS, depth);
-                    assert!(parser.current().span.start <= source.len());
+                    assert!(parser.current().span_start() <= source.len());
                 }
             }
         }
@@ -15375,7 +15383,7 @@ mod targeted_parser_helpers_tests {
             for index in 1..tokenization.tokens().len() {
                 let mut scan = base.clone();
                 scan.step_n(index).unwrap();
-                let before = scan.current().span.start;
+                let before = scan.current().span_start();
                 scan.compute_wikidot_li_pairing();
                 scan.compute_wikidot_li_cross_scan();
                 let _ = scan.wikidot_li_cross_tail_terminator();
@@ -15386,27 +15394,27 @@ mod targeted_parser_helpers_tests {
                 let _ = scan.wikidot_li_cross_head_in_region(before);
                 let _ = scan.wikidot_li_cross_pair_crossed(before);
                 for skip in [false, true] {
-                    let before_merge = scan.current().span.start;
+                    let before_merge = scan.current().span_start();
                     let _ = Parser::<'_, '_>::unquoted_merge_follow_decision(&scan, skip);
-                    assert_eq!(scan.current().span.start, before_merge);
+                    assert_eq!(scan.current().span_start(), before_merge);
                 }
                 let mut parser = scan.clone();
                 parser.install_quote_body_cursor(1);
                 parser.set_gate_items_allowed(true);
                 let _ = parser.get_wikidot_li_body_segments(&BLOCK_LI, None);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.enter_wikidot_span_body(false);
                 parser.enter_wikidot_span_body(true);
                 let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.enter_wikidot_anchor_body();
                 parser.set_wikidot_consumed_li_close(before);
                 let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.set_discarding_hidden_body(true);
@@ -15414,7 +15422,7 @@ mod targeted_parser_helpers_tests {
                 parser.push_hidden_body_boundary(&["li"], true);
                 parser.set_wikidot_iftags_body_end(Some(before));
                 let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
             }
         }
     }
@@ -15466,12 +15474,12 @@ mod targeted_parser_helpers_tests {
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 let _ = parser.get_math_body_text(&BLOCK_MATH);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.set_wikidot_iftags_resolved(true);
                 let _ = parser.get_math_body_text(&BLOCK_MATH);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
             }
         }
         let tokenization = crate::tokenize("[[math]]x\n[[/math]]");
@@ -15507,7 +15515,7 @@ mod targeted_parser_helpers_tests {
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.skip_wikidot_module_body(&BLOCK_MODULE);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
             }
         }
         let head_sources = [
@@ -15547,7 +15555,7 @@ mod targeted_parser_helpers_tests {
                             parse_wikidot_attribute_field,
                             same_line,
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                         let mut parser = base.clone();
                         parser.step_n(index).unwrap();
                         let _ = parser.get_head_map_with_body_start_wikidot_custom(
@@ -15556,7 +15564,7 @@ mod targeted_parser_helpers_tests {
                             parse_wikidot_attribute_field,
                             same_line,
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                     }
                 }
             }
@@ -15617,12 +15625,12 @@ mod targeted_parser_helpers_tests {
                 let base_parser = base.clone();
                 let mut parser = base_parser;
                 parser.step_n(index).unwrap();
-                let before = parser.current().span.start;
+                let before = parser.current().span_start();
                 for list_body in [false, true] {
                     let _ = Parser::<'_, '_>::scan_unquoted_close_shallow_lines(
                         &parser, list_body,
                     );
-                    assert_eq!(parser.current().span.start, before);
+                    assert_eq!(parser.current().span_start(), before);
                 }
                 let _ = Parser::<'_, '_>::unquoted_list_close_ahead_after_head(&parser);
                 let _ = parser.boundary_is_unquoted_list_close();
@@ -15647,7 +15655,7 @@ mod targeted_parser_helpers_tests {
                 for rule in [&BLOCK_LI, &BLOCK_UL, &BLOCK_OL, &BLOCK_DIV] {
                     let mut hoist = parser.clone();
                     let _ = hoist.hoist_unquoted_close_shallow_text(rule);
-                    assert!(hoist.current().span.start <= source.len());
+                    assert!(hoist.current().span_start() <= source.len());
                     for literal in [false, true] {
                         let mut quoted = parser.clone();
                         if literal {
@@ -15664,7 +15672,7 @@ mod targeted_parser_helpers_tests {
                         let _ = quoted.has_shallower_quote_evaporation(rule, 1);
                         let _ = quoted.has_shallower_quote_li_close(1);
                         let _ = quoted.has_li_close_before_list_close(1);
-                        assert_eq!(quoted.current().span.start, before);
+                        assert_eq!(quoted.current().span_start(), before);
                     }
                 }
                 let mut quote_scan = parser.clone();
@@ -15981,7 +15989,7 @@ mod targeted_parser_helpers_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step_n(6).unwrap();
         parser.skip_wikidot_module_body(&BLOCK_MODULE);
-        assert!(parser.current().span.start > 0);
+        assert!(parser.current().span_start() > 0);
         let source = "\u{5b}\u{5b}module foo]]\n\u{5b}\u{5b}module inner]]\nx\n[[/module]]\n[[/module]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -15995,9 +16003,9 @@ mod targeted_parser_helpers_tests {
         );
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         parser.step_n(6).unwrap();
-        let before = parser.current().span.start;
+        let before = parser.current().span_start();
         parser.skip_wikidot_module_body(&BLOCK_MODULE);
-        assert_eq!(parser.current().span.start, before);
+        assert_eq!(parser.current().span_start(), before);
         let source = "[[math]]x\n[[/math]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -16067,7 +16075,7 @@ mod targeted_parser_helpers_tests {
                                     body_start,
                                     Some(0),
                                 );
-                                assert!(parser.current().span.start <= source.len());
+                                assert!(parser.current().span_start() <= source.len());
                                 let mut parser = base.clone();
                                 parser.step_n(index).unwrap();
                                 parser.set_native_blockquote_depth(Some(depth));
@@ -16079,7 +16087,7 @@ mod targeted_parser_helpers_tests {
                                         body_start,
                                         Some(0),
                                     );
-                                assert!(parser.current().span.start <= source.len());
+                                assert!(parser.current().span_start() <= source.len());
                                 let mut parser = base.clone();
                                 parser.step_n(index).unwrap();
                                 parser.set_native_blockquote_depth(Some(depth));
@@ -16087,7 +16095,7 @@ mod targeted_parser_helpers_tests {
                                     .discard_body_elements_with_literal_quote_context(
                                         rule, body_start,
                                     );
-                                assert!(parser.current().span.start <= source.len());
+                                assert!(parser.current().span_start() <= source.len());
                             }
                         }
                     }
@@ -16109,12 +16117,12 @@ mod targeted_parser_helpers_tests {
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 let _ = parser.get_body_element_segments(&BLOCK_DIV);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
                 let mut parser = base.clone();
                 parser.step_n(index).unwrap();
                 parser.install_quote_body_cursor(1);
                 let _ = parser.get_body_element_segments_internal(&BLOCK_DIV);
-                assert!(parser.current().span.start <= source.len());
+                assert!(parser.current().span_start() <= source.len());
             }
         }
     }
@@ -16323,7 +16331,7 @@ mod targeted_parser_helpers_tests {
                 for rule in rules {
                     let mut parser = base.clone();
                     parser.step_n(index).unwrap();
-                    let before = parser.current().span.start;
+                    let before = parser.current().span_start();
                     for depth in [0usize, 1, 2] {
                         let _ = parser.has_surplus_quote_list_close(rule, depth);
                         let _ = parser.has_shallower_quote_list_close(rule, depth);
@@ -16359,12 +16367,12 @@ mod targeted_parser_helpers_tests {
                     let _ = literal.evaporation_list_close_ahead_depth(rule);
                     let mut marks = parser.clone();
                     let _ = marks.take_quoted_closer_marks();
-                    assert!(marks.current().span.start <= source.len());
+                    assert!(marks.current().span_start() <= source.len());
                     let surplus = parser.clone();
                     let mut segment = Vec::new();
                     surplus.extend_noblank_ulc_surplus(&mut segment, false);
                     surplus.extend_noblank_ulc_surplus(&mut segment, true);
-                    assert!(surplus.current().span.start <= source.len());
+                    assert!(surplus.current().span_start() <= source.len());
                 }
             }
         }
@@ -16475,7 +16483,7 @@ mod targeted_parser_helpers_tests {
                     parser.record_wikidot_yield_orphan_closes(1, 1);
                     parser.record_wikidot_yield_orphan_closes(0, 1);
                     parser.record_wikidot_yield_orphan_closes(1, 0);
-                    let before = parser.current().span.start;
+                    let before = parser.current().span_start();
                     let _ = parser.wikidot_div_has_compatible_close(before);
                     let _ = parser.wikidot_span_has_compatible_close(before);
                     let mut partial = base.clone();
@@ -16580,7 +16588,7 @@ mod targeted_parser_helpers_tests {
                             inline,
                             |_| {},
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                         let mut parser = base.clone();
                         parser.step_n(index).unwrap();
                         parser.install_quote_body_cursor(1);
@@ -16603,7 +16611,7 @@ mod targeted_parser_helpers_tests {
                             inline,
                             |_| {},
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                         let mut parser = base.clone();
                         parser.step_n(index).unwrap();
                         parser.install_quote_body_cursor_with_literal_residuals(1);
@@ -16621,7 +16629,7 @@ mod targeted_parser_helpers_tests {
                             inline,
                             |_| {},
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                         let mut parser = base.clone();
                         parser.step_n(index).unwrap();
                         parser.install_quote_body_cursor_with_literal_residuals(1);
@@ -16629,7 +16637,7 @@ mod targeted_parser_helpers_tests {
                         parser.set_wikidot_pending_unquoted_evaporation_close(Some(
                             UnquotedCloseAftermath::HeadlessEmpty {
                                 list: UnquotedListKind::Ol,
-                                close_span: parser.current().span.start,
+                                close_span: parser.current().span_start(),
                             },
                         ));
                         parser.set_wikidot_quote_boundary_li_auto_close();
@@ -16641,7 +16649,7 @@ mod targeted_parser_helpers_tests {
                             inline,
                             |_| {},
                         );
-                        assert!(parser.current().span.start <= source.len());
+                        assert!(parser.current().span_start() <= source.len());
                     }
                 }
             }
@@ -16864,7 +16872,7 @@ mod residual_batch4_tests {
                 for index in 1..truncated.tokens().len() {
                     let mut parser = base.clone();
                     parser.step_n(index).expect("index exists");
-                    let before = parser.current().span.start;
+                    let before = parser.current().span_start();
                     let scan = parser.clone();
                     scan.record_wikidot_yield_orphan_closes(1, 1);
                     scan.compute_wikidot_li_pairing();
@@ -16920,7 +16928,7 @@ mod residual_batch4_tests {
                     surplus.extend_noblank_ulc_surplus(&mut segment, false);
                     surplus.extend_noblank_ulc_surplus(&mut segment, true);
                     let _ = parser.tab_structure_follows_blank();
-                    assert_eq!(parser.current().span.start, before);
+                    assert_eq!(parser.current().span_start(), before);
                 }
             }
         }
@@ -17034,7 +17042,7 @@ mod residual_batch4_tests {
                 WikidotLiHead { pos: 10, depth: 2 },
             ],
             vec![crate::parsing::parser::WikidotLiClose {
-                pos: parser.current().span.start,
+                pos: parser.current().span_start(),
                 depth: 2,
                 paired: Some(5),
                 prev_paired: None,
@@ -17042,7 +17050,8 @@ mod residual_batch4_tests {
         );
         parser.push_wikidot_li_collect(Some(10));
         assert_eq!(
-            parser.wikidot_li_close_disposition_for_item(10, parser.current().span.start),
+            parser
+                .wikidot_li_close_disposition_for_item(10, parser.current().span_start()),
             WikidotLiCloseDisposition::Silent,
         );
 
@@ -17058,7 +17067,7 @@ mod residual_batch4_tests {
                 WikidotLiHead { pos: 31, depth: 2 },
             ],
             vec![crate::parsing::parser::WikidotLiClose {
-                pos: parser.current().span.start,
+                pos: parser.current().span_start(),
                 depth: 2,
                 paired: Some(31),
                 prev_paired: None,
@@ -17066,7 +17075,8 @@ mod residual_batch4_tests {
         );
         parser.push_wikidot_li_collect(Some(10));
         assert_eq!(
-            parser.wikidot_li_close_disposition_for_item(10, parser.current().span.start),
+            parser
+                .wikidot_li_close_disposition_for_item(10, parser.current().span_start()),
             WikidotLiCloseDisposition::Literal,
         );
         parser.pop_wikidot_li_collect();
@@ -17183,7 +17193,8 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         parser.set_block(&BLOCK_MATH);
-        while parser.current().token != Token::Identifier || parser.current().slice != "a"
+        while parser.current().token != Token::Identifier
+            || parser.token_slice(parser.current()) != "a"
         {
             parser.step().expect("math body");
         }
@@ -17215,7 +17226,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         while parser.current().token != Token::Identifier
-            || parser.current().slice != "body"
+            || parser.token_slice(parser.current()) != "body"
         {
             parser.step().expect("module body");
         }
@@ -17235,7 +17246,8 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}code]]x\\\n\u{5b}\u{5b}/code]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        while parser.current().token != Token::Identifier
+            || parser.token_slice(parser.current()) != "x"
         {
             parser.step().expect("code body");
         }
@@ -17338,7 +17350,7 @@ mod residual_batch4_tests {
                     tok(
                         Token::RightBracket,
                         "]",
-                        token.span.start..token.span.start + 1,
+                        token.span_start()..token.span_start() + 1,
                     )
                 } else {
                     token.clone()
@@ -17451,7 +17463,7 @@ mod residual_batch4_tests {
         ));
         parser.install_quote_body_cursor_with_literal_residuals(1);
         let _ = parser.consume_body_no_paragraphs(&BLOCK_UL, false, false, |_| {});
-        assert!(parser.current().span.start <= source.len());
+        assert!(parser.current().span_start() <= source.len());
 
         let source = ">> \u{5b}\u{5b}/li]]";
         let base = crate::tokenize(source);
@@ -17583,7 +17595,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         while parser.current().token != Token::Identifier
-            || parser.current().slice != "plain"
+            || parser.token_slice(parser.current()) != "plain"
         {
             parser.step().expect("plain");
         }
@@ -17633,7 +17645,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let body_pos = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().span.start < body_pos {
+        while parser.current().span_start() < body_pos {
             parser.step().expect("body start");
         }
         let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
@@ -17707,7 +17719,8 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        while parser.current().token != Token::Identifier
+            || parser.token_slice(parser.current()) != "x"
         {
             parser.step().expect("module body");
         }
@@ -17795,7 +17808,7 @@ mod residual_batch4_tests {
         while parser.current().token != Token::LeftBlockEnd {
             parser.step().expect("li close");
         }
-        let close_pos = parser.current().span.start;
+        let close_pos = parser.current().span_start();
         let cross = crate::parsing::parser::block_pairs::WikidotLiCrossScan {
             divcoll_pairs: std::collections::BTreeMap::new(),
             redundant: std::iter::once(close_pos).collect(),
@@ -17822,7 +17835,7 @@ mod residual_batch4_tests {
         while parser.current().token != Token::LeftBlockEnd {
             parser.step().expect("end token");
         }
-        let pos = parser.current().span.start;
+        let pos = parser.current().span_start();
         parser
             .shared
             .store
@@ -17861,7 +17874,7 @@ mod residual_batch4_tests {
             let _ = parser.wikidot_alias_has_compatible_close(
                 &crate::parsing::rule::impls::block::blocks::BLOCK_SPAN,
                 "block-span-alias-pair",
-                parser.current().span.start,
+                parser.current().span_start(),
             );
         }
 
@@ -17961,7 +17974,7 @@ mod residual_batch4_tests {
                     tok(
                         Token::RightBracket,
                         "]",
-                        token.span.start..token.span.start + 1,
+                        token.span_start()..token.span_start() + 1,
                     )
                 } else {
                     token.clone()
@@ -18031,7 +18044,8 @@ mod residual_batch4_tests {
         let source = "\u{5b}\u{5b}module foo]]\nx\u{5b}\u{5b}/ ]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        while parser.current().token != Token::Identifier
+            || parser.token_slice(parser.current()) != "x"
         {
             parser.step().expect("module body");
         }
@@ -18090,7 +18104,7 @@ mod residual_batch4_tests {
             let base = crate::tokenize(source);
             let body_pos = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
             let mut parser = Parser::new(&base, &page_info, &settings);
-            while parser.current().span.start < body_pos {
+            while parser.current().span_start() < body_pos {
                 parser.step().expect("body start");
             }
             let _ = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
@@ -18472,14 +18486,14 @@ mod residual_batch4_tests {
         let _ = parser.wikidot_alias_has_compatible_close(
             &crate::parsing::rule::impls::block::blocks::BLOCK_SPAN,
             "block-span-alias-pair",
-            parser.current().span.start,
+            parser.current().span_start(),
         );
 
         let source = "\u{5b}\u{5b}div]]\n# h\n\u{5b}\u{5b}/cell]]\n\u{5b}\u{5b}/div]]";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
         let cell_close = source.find("\u{5b}\u{5b}/cell]]").expect("cell close");
-        while parser.current().span.start < cell_close {
+        while parser.current().span_start() < cell_close {
             parser.step().expect("cell close token");
         }
         parser.push_body_end_boundary(&["cell"], false);
@@ -18508,7 +18522,7 @@ mod residual_batch4_tests {
             let base = crate::tokenize(source);
             let opener = source.find('\u{5b}').expect("footnote opener");
             let mut parser = Parser::new(&base, &page_info, &settings);
-            while parser.current().span.start < opener {
+            while parser.current().span_start() < opener {
                 parser.step().expect("head token");
             }
             let _ = parser.get_head_map_with_body_start_wikidot_custom(
@@ -18526,7 +18540,7 @@ mod residual_batch4_tests {
             let base = crate::tokenize(source);
             let opener = source.find('\u{5b}').expect("iftags opener");
             let mut parser = Parser::new(&base, &page_info, &settings);
-            while parser.current().span.start < opener {
+            while parser.current().span_start() < opener {
                 parser.step().expect("head token");
             }
             let _ = parser.get_head_map_with_body_start_wikidot_custom(
@@ -18585,7 +18599,8 @@ mod residual_batch4_tests {
         let source = "x\n\u{5b}\u{5b}/ul]]\n";
         let base = crate::tokenize(source);
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().token != Token::Identifier || parser.current().slice != "x"
+        while parser.current().token != Token::Identifier
+            || parser.token_slice(parser.current()) != "x"
         {
             parser.step().expect("x");
         }
@@ -18881,7 +18896,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let nested = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().span.start < nested {
+        while parser.current().span_start() < nested {
             parser.step().expect("item body token");
         }
         assert!(
@@ -19009,7 +19024,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(nested_source);
         let nested = nested_source.find("\u{5b}\u{5b}ul]]").expect("nested list");
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().span.start < nested {
+        while parser.current().span_start() < nested {
             parser.step().expect("item body token");
         }
         let result = parser.consume_wikidot_li_body_segments(&BLOCK_LI, None);
@@ -19168,7 +19183,7 @@ mod residual_batch4_tests {
         let base = crate::tokenize(source);
         let nested = source.find("\u{5b}\u{5b}ul]]").expect("nested list");
         let mut parser = Parser::new(&base, &page_info, &settings);
-        while parser.current().span.start < nested {
+        while parser.current().span_start() < nested {
             parser.step().expect("item body token");
         }
         parser.set_rule(crate::parsing::rule::impls::block::RULE_BLOCK);
@@ -19331,7 +19346,7 @@ mod projcov2_tests {
 
         let tokenization = crate::tokenize("\u{1}abc");
         let mut parser = wikidot_parser(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 1 {
+        while parser.current().span_start() < 1 {
             parser.step().expect("control token");
         }
         let key = parser.wikidot_head_dead_key(BlockKind::Span, true);

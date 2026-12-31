@@ -69,7 +69,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create inline math equation");
-    let math_start = parser.current().span.start;
+    let math_start = parser.current().span_start();
     if wikidot_line_rule_ends_before_math_closer(parser, math_start) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -183,7 +183,7 @@ fn rewrite_math_iftags<'t>(
     if parser.wikidot_iftags_resolved() {
         return trim_wikidot_ascii_cow(formula);
     }
-    let math_end = parser.current().span.start;
+    let math_end = parser.current().span_start();
     let mut skip_nested_closes = 0_usize;
     let mut pending_outer = if parser.in_wikidot_iftags_span_at(math_start) {
         match parser.wikidot_iftags_body_end() {
@@ -278,7 +278,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut segment_start = start;
     let mut comment_elided = None::<String>;
     let mut suppress_formula = false;
@@ -301,7 +301,7 @@ where
         }
         match parser.current().token {
             Token::RightMath => {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 parser.step()?;
                 register_swallowed_wikidot_footnotes(source, swallowed_footnotes, end);
                 let open_scopes = super::inline_delimiter::OpenInlineScopes {
@@ -360,17 +360,17 @@ where
             }
 
             Token::DiscardedControl => {
-                let control_start = parser.current().span.start;
+                let control_start = parser.current().span_start();
                 comment_elided
                     .get_or_insert_with(String::new)
                     .push_str(&source[segment_start..control_start]);
                 parser.step()?;
-                segment_start = parser.current().span.start;
+                segment_start = parser.current().span_start();
             }
 
             Token::LeftComment => {
                 saw_jump = true;
-                let comment_start = parser.current().span.start;
+                let comment_start = parser.current().span_start();
                 let mut comment = parser.clone();
                 if consume_valid_comment(&mut comment).is_err() {
                     parser.step()?;
@@ -381,7 +381,7 @@ where
                     .get_or_insert_with(String::new)
                     .push_str(&source[segment_start..comment_start]);
                 parser.update(&comment);
-                segment_start = parser.current().span.start;
+                segment_start = parser.current().span_start();
 
                 let formula = comment_elided
                     .as_mut()
@@ -389,9 +389,10 @@ where
                 if let Some((visible_close_bytes, current_close_bytes)) =
                     comment_joined_math_close(parser, formula)
                 {
-                    let close_start = parser.current().span.start;
+                    let close_start = parser.current().span_start();
                     formula.truncate(formula.len() - visible_close_bytes);
-                    let residual_closer = &parser.current().slice[current_close_bytes..];
+                    let residual_closer =
+                        &parser.token_slice(parser.current())[current_close_bytes..];
                     parser.step()?;
                     register_swallowed_wikidot_footnotes(
                         source,
@@ -439,7 +440,7 @@ where
             }
 
             Token::LeftBlock => {
-                let construct_start = parser.current().span.start;
+                let construct_start = parser.current().span_start();
                 if let Some(kept) = wikidot_math_try_scored_div(parser) {
                     saw_jump = true;
                     match kept {
@@ -447,7 +448,7 @@ where
                             let buf = comment_elided.get_or_insert_with(String::new);
                             buf.push_str(&source[segment_start..construct_start]);
                             buf.push_str(&text);
-                            segment_start = parser.current().span.start;
+                            segment_start = parser.current().span_start();
                         }
                         None => suppress_formula = true,
                     }
@@ -522,11 +523,11 @@ where
 
             Token::RightBlock
                 if comment_elided.is_none()
-                    && parser.current().slice == "]]"
-                    && parser.current().span.start > start
-                    && source.as_bytes()[parser.current().span.start - 1] == b'$' =>
+                    && parser.token_slice(parser.current()) == "]]"
+                    && parser.current().span_start() > start
+                    && source.as_bytes()[parser.current().span_start() - 1] == b'$' =>
             {
-                let end = parser.current().span.start;
+                let end = parser.current().span_start();
                 parser.step()?;
                 register_swallowed_wikidot_footnotes(
                     source,
@@ -548,14 +549,14 @@ where
             }
 
             Token::LeftBlockAnchor => {
-                let construct_start = parser.current().span.start;
+                let construct_start = parser.current().span_start();
                 let mut anchor = parser.clone();
                 if RULE_ANCHOR.try_consume(&mut anchor).is_ok() {
                     comment_elided
                         .get_or_insert_with(String::new)
                         .push_str(&source[segment_start..construct_start]);
                     parser.update(&anchor);
-                    segment_start = parser.current().span.start;
+                    segment_start = parser.current().span_start();
                     suppress_formula = true;
                     saw_jump = true;
                 } else {
@@ -564,14 +565,14 @@ where
             }
 
             Token::LeftParentheses => {
-                let construct_start = parser.current().span.start;
+                let construct_start = parser.current().span_start();
                 let mut bibcite = parser.clone();
                 if RULE_BIBCITE.try_consume(&mut bibcite).is_ok() {
                     comment_elided
                         .get_or_insert_with(String::new)
                         .push_str(&source[segment_start..construct_start]);
                     parser.update(&bibcite);
-                    segment_start = parser.current().span.start;
+                    segment_start = parser.current().span_start();
                     suppress_formula = true;
                     saw_jump = true;
                 } else {
@@ -587,9 +588,9 @@ where
                     continue;
                 }
 
-                let raw_end = raw.current().span.start;
+                let raw_end = raw.current().span_start();
                 let mut owner = parser.clone();
-                while owner.current().span.start < raw_end {
+                while owner.current().span_start() < raw_end {
                     if owner.current().token == Token::RightMath {
                         return Err(parser.make_err(ParseErrorKind::RuleFailed));
                     }
@@ -610,7 +611,7 @@ where
                 parser.update(&raw);
             }
 
-            Token::Other if parser.current().slice == "`" => {
+            Token::Other if parser.token_slice(parser.current()) == "`" => {
                 let mut rawold = parser.clone();
                 if super::rawold::RULE_RAWOLD.try_consume(&mut rawold).is_err() {
                     parser.step()?;
@@ -618,9 +619,9 @@ where
                 }
 
                 saw_jump = true;
-                let rawold_end = rawold.current().span.start;
+                let rawold_end = rawold.current().span_start();
                 let mut owner = parser.clone();
-                while owner.current().span.start < rawold_end {
+                while owner.current().span_start() < rawold_end {
                     if owner.current().token == Token::RightMath {
                         return Err(parser.make_err(ParseErrorKind::RuleFailed));
                     }
@@ -666,7 +667,7 @@ where
             if probe.current().token != Token::Quote {
                 return Ok(true);
             }
-            let line_depth = probe.current().slice.len();
+            let line_depth = probe.token_slice(probe.current()).len();
             if line_depth != bq_depth {
                 return Ok(true);
             }
@@ -699,11 +700,11 @@ where
             && let Some(name) = probe.block_head_name_here()
             && is_wikidot_math_line_start_breaking_block(&name)
         {
-            let start = probe.current().span.start;
+            let start = probe.current().span_start();
             let footnote_count = probe.footnote_count();
             let mut attempt = probe.clone();
             if RULE_BLOCK.try_consume(&mut attempt).is_ok() {
-                let end = attempt.current().span.start;
+                let end = attempt.current().span_start();
                 if is_wikidot_math_single_line_breaking_block(&name)
                     || probe
                         .full_text()
@@ -789,7 +790,7 @@ where
         return None;
     }
     let start_idx = parser.current_token_index();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let source = parser.full_text().inner();
     let snapshot = parser.snapshot_shared_registries();
     let mut attempt = parser.clone();
@@ -797,7 +798,7 @@ where
     parser.restore_shared_registries(snapshot);
     if !consumed
         || !source
-            .get(start..attempt.current().span.start)?
+            .get(start..attempt.current().span_start())?
             .contains('\n')
     {
         return None;
@@ -935,12 +936,12 @@ where
     ) {
         return false;
     }
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let snapshot = parser.snapshot_shared_registries();
     let result = parser.evaluate_fn(|probe| {
         let mut attempt = probe.clone();
         if RULE_BLOCK.try_consume(&mut attempt).is_ok() {
-            let end = attempt.current().span.start;
+            let end = attempt.current().span_start();
             return Ok(probe
                 .full_text()
                 .inner()
@@ -977,7 +978,7 @@ fn register_swallowed_wikidot_footnotes<'r, 't>(
 {
     let mut last_end = 0;
     for mut footnote_parser in swallowed_footnotes {
-        let fn_start = footnote_parser.current().span.start;
+        let fn_start = footnote_parser.current().span_start();
         if fn_start < last_end || fn_start >= close_start {
             continue;
         }
@@ -988,7 +989,7 @@ fn register_swallowed_wikidot_footnotes<'r, 't>(
             continue;
         }
         if RULE_BLOCK.try_consume(&mut footnote_parser).is_ok() {
-            last_end = footnote_parser.current().span.start;
+            last_end = footnote_parser.current().span_start();
         }
     }
 }
@@ -1017,7 +1018,7 @@ where
                     let _ = opener.step();
                     break;
                 }
-                Token::RightLink if opener.current().slice == "]]]" => {
+                Token::RightLink if opener.token_slice(opener.current()) == "]]]" => {
                     let _ = opener.step();
                     break;
                 }
@@ -1038,7 +1039,8 @@ where
 
 pub(super) fn wikidot_date_block_opens(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let Some(rest) = source[parser.current().span.start..].strip_prefix("[[date") else {
+    let Some(rest) = source[parser.current().span_start()..].strip_prefix("[[date")
+    else {
         return false;
     };
     let line = rest.split('\n').next().unwrap_or(rest);
@@ -1129,7 +1131,7 @@ where
         return None;
     }
 
-    let current = parser.current().slice.as_bytes();
+    let current = parser.token_slice(parser.current()).as_bytes();
     if visible.ends_with("$]") && current.starts_with(b"]") {
         Some((2, 1))
     } else if visible.ends_with('$') && current.starts_with(b"]]") {

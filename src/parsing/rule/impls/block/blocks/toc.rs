@@ -71,7 +71,7 @@ fn wikidot_toc_opener_line_start(source: &str, opener_start: usize) -> bool {
 
 fn wikidot_toc_greedy_head_end(parser: &Parser<'_, '_>) -> Option<usize> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let line = &source[start..];
     let line_end = line.find(['\r', '\n']).unwrap_or(line.len());
     let slice = &line[..line_end];
@@ -146,7 +146,7 @@ fn wikidot_toc_tail_begins_bare_footnote<'r: 't, 't>(parser: &Parser<'r, 't>) ->
     };
     name == "footnote"
         && probe.get_head_none(&BLOCK_FOOTNOTE, in_head).is_ok()
-        && parser.full_text().inner()[probe.current().span.start..]
+        && parser.full_text().inner()[probe.current().span_start()..]
             .contains("[[/footnote]]")
 }
 
@@ -165,7 +165,7 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy() {
         let source = parser.full_text().inner();
-        if source[opener_start..parser.current().span.start]
+        if source[opener_start..parser.current().span_start()]
             .bytes()
             .any(|byte| matches!(byte, b'\n' | b'\r'))
         {
@@ -195,7 +195,7 @@ fn parse_fn<'r, 't>(
         && body_start == BlockBodyStart::Inline
         && let Some(end) = wikidot_toc_greedy_head_end(parser)
     {
-        while parser.current().span.start < end
+        while parser.current().span_start() < end
             && !matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -219,7 +219,7 @@ fn parse_fn<'r, 't>(
     }
     if parser.settings().layout.legacy()
         && crate::parsing::collect::is_table_column_token(parser.current().token)
-        && parser.full_text().inner()[..parser.current().span.start].ends_with("]]")
+        && parser.full_text().inner()[..parser.current().span_start()].ends_with("]]")
     {
         let mut table_probe = parser.clone();
         if let Ok(table) = (crate::parsing::rule::impls::table::RULE_TABLE.try_consume_fn)(
@@ -247,13 +247,13 @@ fn legacy_toc_suffix_clear_float<'t>(parser: &mut Parser<'_, 't>) -> Option<Elem
         _ => return None,
     };
     let source = parser.full_text().inner();
-    if !source[..token.span.start].ends_with("]]") {
+    if !source[..token.span_start()].ends_with("]]") {
         return None;
     }
-    let line_end = source[token.span.end..]
+    let line_end = source[token.span_end()..]
         .find(['\r', '\n'])
-        .map_or(source.len(), |offset| token.span.end + offset);
-    if token.span.end != line_end {
+        .map_or(source.len(), |offset| token.span_end() + offset);
+    if token.span_end() != line_end {
         return None;
     }
     parser.step().ok()?;
@@ -456,7 +456,7 @@ mod targeted_batch4_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 7 {
+            while parser.current().span_start() < 7 {
                 parser.step().unwrap();
             }
             let result = (crate::parsing::rule::impls::table::RULE_TABLE.try_consume_fn)(
@@ -476,7 +476,7 @@ mod targeted_batch4_tests {
             .collect();
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &page_info, &settings);
-        while parser.current().span.start < 5 {
+        while parser.current().span_start() < 5 {
             parser.step().unwrap();
         }
         let _ = parse_fn(&mut parser, "toc", 0, false, false, false);
@@ -499,7 +499,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}li]]||";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 4 {
+        while parser.current().span_start() < 4 {
             parser.step().unwrap();
         }
         parser.set_accepts_partial(AcceptsPartial::ListItem);

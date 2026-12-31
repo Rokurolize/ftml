@@ -160,7 +160,7 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
         for range in self.earlier_token_ranges {
             if range.start > cursor {
                 if self.saw_seam {
-                    while self.head_probe.current().span.start < cursor
+                    while self.head_probe.current().span_start() < cursor
                         && self.head_probe.current().token != Token::InputEnd
                     {
                         let _ = self.head_probe.step();
@@ -181,7 +181,7 @@ impl<'r: 't, 't> ScannedButtonHead<'r, 't> {
         }
         if cursor < self.head_range.end {
             if self.saw_seam {
-                while self.head_probe.current().span.start < cursor
+                while self.head_probe.current().span_start() < cursor
                     && self.head_probe.current().token != Token::InputEnd
                 {
                     let _ = self.head_probe.step();
@@ -205,7 +205,7 @@ fn scan_button_head<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     legacy: bool,
 ) -> Result<ScannedButtonHead<'r, 't>, ParseError> {
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let head_probe = parser.clone();
     let mut saw_seam = false;
     let mut fused_bracket_close = false;
@@ -219,7 +219,7 @@ fn scan_button_head<'r: 't, 't>(
             if let Ok(range) = crate::parsing::collect::consume_valid_comment(&mut probe)
             {
                 saw_seam = true;
-                while parser.current().span.start < range.end
+                while parser.current().span_start() < range.end
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step()?;
@@ -231,7 +231,7 @@ fn scan_button_head<'r: 't, 't>(
             && let Some(segment) = crate::parsing::collect::iftags_segment_fused(parser)
         {
             saw_seam = true;
-            while parser.current().span.end <= segment.range.end
+            while parser.current().span_end() <= segment.range.end
                 && parser.current().token != Token::InputEnd
             {
                 if matches!(
@@ -247,13 +247,13 @@ fn scan_button_head<'r: 't, 't>(
             if segment.fused_closer {
                 let completes = {
                     let current = parser.current();
-                    current.span.start < segment.range.end
-                        && current.span.end > segment.range.end
+                    current.span_start() < segment.range.end
+                        && current.span_end() > segment.range.end
                         && matches!(
                             parser.remaining().first(),
                             Some(next)
                                 if next.token == Token::RightBracket
-                                    && next.span.start == segment.range.end + 1
+                                    && next.span_start() == segment.range.end + 1
                         )
                 };
                 if completes {
@@ -264,9 +264,9 @@ fn scan_button_head<'r: 't, 't>(
             continue;
         }
         if legacy {
-            let construct_start = current.span.start;
+            let construct_start = current.span_start();
             if try_consume_wikidot_earlier_construct(parser, false, true)? {
-                earlier_token_ranges.push(construct_start..parser.current().span.start);
+                earlier_token_ranges.push(construct_start..parser.current().span_start());
                 continue;
             }
         }
@@ -303,7 +303,7 @@ fn scan_button_head<'r: 't, 't>(
         };
 
         return Ok(ScannedButtonHead {
-            head_range: start..current.span.start,
+            head_range: start..current.span_start(),
             trailing_bracket,
             has_generated_input,
             saw_seam,
@@ -1566,7 +1566,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}button]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().unwrap();
         }
         let error = parse_fn(&mut parser, "button", 0, false, false, true)

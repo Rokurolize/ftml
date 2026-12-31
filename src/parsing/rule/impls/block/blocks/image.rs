@@ -118,7 +118,7 @@ fn parse_fn<'r, 't>(
     if parser.settings().layout.legacy() {
         // A complete raw inline construct anywhere in the opener head makes
         // live reject the image block, leaving the whole opener literal.
-        let head_end = parser.current().span.start;
+        let head_end = parser.current().span_start();
         let head_text = &parser.full_text().inner()[opener_start..head_end];
         if image_head_is_cut_by_lines(parser.full_text().inner(), opener_start, head_end)
         {
@@ -325,7 +325,7 @@ where
     'r: 't,
 {
     let text = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let close = text[start..].find("]]")? + start;
     let raw_head = &text[start..close];
     if !raw_head.contains('\n') {
@@ -334,7 +334,7 @@ where
     if raw_head.trim().is_empty() {
         return None;
     }
-    while parser.current().span.start < close {
+    while parser.current().span_start() < close {
         let current = parser.current();
         if matches!(current.token, Token::LeftComment | Token::InputEnd)
             || crate::parsing::rule::impls::block::parser::wikidot_head_at_user(parser)
@@ -347,18 +347,19 @@ where
         }
         if (current.token == Token::LeftBlock
             && parser
-                .wikidot_block_pair_at_head_byte(current.span.start)
+                .wikidot_block_pair_at_head_byte(current.span_start())
                 .is_some())
             || (current.token == Token::LeftBlockEnd
                 && parser
-                    .wikidot_block_pair_at_closer_byte(current.span.start)
+                    .wikidot_block_pair_at_closer_byte(current.span_start())
                     .is_some())
         {
             return None;
         }
         parser.step().ok()?;
     }
-    if parser.current().token != Token::RightBlock || parser.current().span.start != close
+    if parser.current().token != Token::RightBlock
+        || parser.current().span_start() != close
     {
         return None;
     }

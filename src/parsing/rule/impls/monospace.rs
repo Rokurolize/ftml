@@ -45,7 +45,7 @@ fn try_consume_fn<'r, 't>(
         ReachableCloseMode::BlockBarrier,
         None,
     )?;
-    let opening_start = parser.current().span.start;
+    let opening_start = parser.current().span_start();
     assert_step(parser, Token::LeftMonospace)?;
 
     let mut leading_padding = false;
@@ -184,13 +184,15 @@ fn try_consume_fn<'r, 't>(
         }
         assert_step(parser, Token::RightMonospace)?;
         false
-    } else if parser.current().token == Token::Other && parser.current().slice == "}" {
+    } else if parser.current().token == Token::Other
+        && parser.token_slice(parser.current()) == "}"
+    {
         elements.push(text!("}"));
         parser.step()?;
         false
     } else {
         let bytes = parser.full_text().inner().as_bytes();
-        let mut cursor = terminator.span.start;
+        let mut cursor = terminator.span_start();
         if parser.settings().layout.legacy() {
             while cursor > opening_start
                 && bytes
@@ -214,7 +216,7 @@ fn try_consume_fn<'r, 't>(
 
     if terminator.token == Token::RightMonospace
         && parser.current().token == Token::Other
-        && parser.current().slice == "}"
+        && parser.token_slice(parser.current()) == "}"
     {
         elements.push(text!("}"));
         parser.step()?;
@@ -316,7 +318,7 @@ fn try_consume_fn<'r, 't>(
 }
 
 fn wikidot_padding_only_space_drops(parser: &Parser<'_, '_>) -> bool {
-    parser.full_text().inner()[parser.current().span.start..].starts_with("[[/")
+    parser.full_text().inner()[parser.current().span_start()..].starts_with("[[/")
 }
 
 fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
@@ -435,7 +437,7 @@ fn is_wikidot_discarded_c0(byte: u8) -> bool {
 
 fn is_wikidot_edge_padding(token: &ExtractedToken<'_>) -> bool {
     token.token == Token::Whitespace
-        && !token.slice.is_empty()
+        && !token.is_empty()
         && token.slice.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
 }
 

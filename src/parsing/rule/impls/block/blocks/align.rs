@@ -304,7 +304,7 @@ where
     'r: 't,
 {
     let _ = parser.get_body_text(block_rule)?;
-    let owner_end = parser.current().span.start;
+    let owner_end = parser.current().span_start();
     let generated = parser.generated_in_range(opener_start..owner_end);
     if generated.is_empty() {
         ok!(true; literal_elements(&source[opener_start..owner_end]))
@@ -1185,7 +1185,7 @@ mod targeted_align_batch5_tests {
         let plain = "\u{5b}\u{5b}=]]\nA\n\u{5b}\u{5b}/=]]";
         let tokenization = crate::tokenize(plain);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to body");
         }
         let result = parse_escaped_align_owner(&mut parser, block_rule, plain, 0)
@@ -1207,7 +1207,7 @@ mod targeted_align_batch5_tests {
             ],
         );
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 6 {
+        while parser.current().span_start() < 6 {
             parser.step().expect("advance to delayed body");
         }
         let result = parse_escaped_align_owner(&mut parser, block_rule, delayed, 0)
@@ -1223,7 +1223,7 @@ mod targeted_align_batch5_tests {
         let opener_start = 1;
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < opener_start {
+        while parser.current().span_start() < opener_start {
             parser.step().expect("advance to opener");
         }
         while parser.current().token != Token::RightBlock {

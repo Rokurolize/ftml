@@ -445,7 +445,7 @@ fn parse_fn<'r, 't>(
         && parser.in_footnote()
         && parser.wikidot_footnote_zone_blocks(opener_start)
     {
-        let body_start = parser.current().span.start;
+        let body_start = parser.current().span_start();
         let body = parser.get_body_elements(&BLOCK_BIBLIOGRAPHY, true)?;
         let (mut elements, errors, _) = body.into();
         if let Some(Element::Container(container)) = elements.first()
@@ -466,7 +466,7 @@ fn parse_fn<'r, 't>(
         let closer = find_bibliography_closer(source, body_start).map(|start| {
             let end = start + BIBLIOGRAPHY_CLOSER.len();
             let mut probe = parser.clone();
-            while probe.current().span.start < end && probe.step().is_ok() {}
+            while probe.current().span_start() < end && probe.step().is_ok() {}
             parser.update(&probe);
             (start, end)
         });
@@ -535,7 +535,7 @@ fn parse_fn<'r, 't>(
             elements.push(text!(" "));
         }
         elements.push(Element::Text(cow!(opener)));
-        let separator = &source[opener_end..parser.current().span.start];
+        let separator = &source[opener_end..parser.current().span_start()];
         if separator == "\n"
             || (!separator.is_empty()
                 && separator.chars().all(|ch| matches!(ch, ' ' | '\t')))
@@ -568,7 +568,7 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_end_of_input_err());
     }
 
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     if wikidot_candidate {
         parser.enter_wikidot_bibliography_body();
     }
@@ -579,7 +579,7 @@ fn parse_fn<'r, 't>(
         parser.leave_wikidot_bibliography_body();
     }
     let body = body?;
-    let body_end = parser.current().span.start;
+    let body_end = parser.current().span_start();
     let footnote_tail = if !parser.discarding_hidden_body() {
         wikidot_skip_orphan_closers_after_bibliography_body(parser);
         wikidot_consume_collapsible_opened_in_body(parser, body_start);
@@ -599,7 +599,7 @@ fn parse_fn<'r, 't>(
             wikidot_crossed_bibliography_residual(
                 source,
                 body_start,
-                parser.current().span.start,
+                parser.current().span_start(),
             )
         })
         .flatten();
@@ -734,7 +734,7 @@ fn parse_fn<'r, 't>(
     }
 
     if wikidot_candidate {
-        let after_bib = parser.current().span.start;
+        let after_bib = parser.current().span_start();
         if let Some(list_body) =
             find_adjacent_preceding_scored_list_body(source, opener_start)
         {
@@ -1014,7 +1014,7 @@ where
     'r: 't,
 {
     parser
-        .wikidot_block_pairs_closed_between(body_start, parser.current().span.start)
+        .wikidot_block_pairs_closed_between(body_start, parser.current().span_start())
         .iter()
         .filter(|(_, pair)| pair.head_byte < body_start)
         .filter_map(|(closer, _)| wikidot_flat_close_kind_at_byte(parser, *closer))
@@ -1143,7 +1143,7 @@ where
     if parser.current().token != Token::LeftBlockEnd {
         return None;
     }
-    let closer_byte = parser.current().span.start;
+    let closer_byte = parser.current().span_start();
     if !wikidot_footnote_opener_unclosed(source, body_start, closer_byte) {
         return None;
     }
@@ -1210,7 +1210,7 @@ where
     if line.step().is_err() {
         return None;
     }
-    let start = line.current().span.start;
+    let start = line.current().span_start();
     if matches!(
         line.current().token,
         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -1229,7 +1229,7 @@ where
         if !wikidot_plain_tail_token(token) {
             return None;
         }
-        end = line.current().span.end;
+        end = line.current().span_end();
         if line.step().is_err() {
             break;
         }
@@ -1263,7 +1263,7 @@ fn wikidot_consume_collapsible_opened_in_body<'r, 't>(
     if parser.current().token != Token::LeftBlockEnd {
         return;
     }
-    let closer_byte = parser.current().span.start;
+    let closer_byte = parser.current().span_start();
     let Some(pair) = parser.wikidot_block_pair_at_closer_byte(closer_byte) else {
         return;
     };
@@ -2216,7 +2216,7 @@ mod targeted_batch5_tests {
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < 16 {
+            while parser.current().span_start() < 16 {
                 parser.step().unwrap();
             }
             parser.set_footnote_flag(true);
@@ -2227,7 +2227,7 @@ mod targeted_batch5_tests {
         let source = "> \u{5b}\u{5b}bibliography]]\ntext";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 16 {
+        while parser.current().span_start() < 16 {
             parser.step().unwrap();
         }
         parser.set_footnote_flag(true);
@@ -2237,7 +2237,7 @@ mod targeted_batch5_tests {
         let source = "x\u{5b}\u{5b}bibliography]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 15 {
+        while parser.current().span_start() < 15 {
             parser.step().unwrap();
         }
         parser.enter_wikidot_bibliography_body();
@@ -2268,7 +2268,7 @@ mod targeted_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         while parser.current().token != Token::LeftBlockEnd
-            || parser.current().span.start != closer_start
+            || parser.current().span_start() != closer_start
         {
             assert_ne!(parser.current().token, Token::InputEnd);
             parser.step().unwrap();

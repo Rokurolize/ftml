@@ -1400,13 +1400,13 @@ pub(super) fn wikidot_skip_blank_line_prefix(s: &str) -> Option<usize> {
 }
 
 fn advance_probe_to_byte(probe: &mut Parser<'_, '_>, target: usize) -> Option<()> {
-    while probe.current().span.start < target {
+    while probe.current().span_start() < target {
         if probe.current().token == Token::InputEnd {
             return None;
         }
         probe.step().ok()?;
     }
-    (probe.current().span.start == target).then_some(())
+    (probe.current().span_start() == target).then_some(())
 }
 
 pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
@@ -1418,7 +1418,7 @@ where
     'r: 't,
 {
     let full = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let rest = full.get(start..)?;
     let tail_rel = wikidot_skip_blank_line_prefix(rest)?;
     let tail_start = start + tail_rel;
@@ -1444,7 +1444,7 @@ where
     let mut saw_tail = false;
     {
         let mut wrap = ParserWrap::new(&mut probe, AcceptsPartial::None);
-        while wrap.current().span.start < li_close_start {
+        while wrap.current().span_start() < li_close_start {
             if matches!(
                 wrap.current().token,
                 Token::ParagraphBreak | Token::InputEnd
@@ -1456,12 +1456,12 @@ where
                 wrap.step().ok()?;
                 continue;
             }
-            let before = wrap.current().span.start;
+            let before = wrap.current().span_start();
             let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
                 return None;
             };
             let (items, mut item_errors, paragraph_safe) = parsed.into();
-            if !paragraph_safe || wrap.current().span.start == before {
+            if !paragraph_safe || wrap.current().span_start() == before {
                 return None;
             }
             errors.append(&mut item_errors);
@@ -1469,7 +1469,7 @@ where
             saw_tail = true;
         }
     }
-    if !saw_tail || probe.current().span.start != li_close_start {
+    if !saw_tail || probe.current().span_start() != li_close_start {
         return None;
     }
     advance_probe_to_byte(&mut probe, para_start)?;
@@ -1494,12 +1494,12 @@ where
                 }
                 continue;
             }
-            let before = wrap.current().span.start;
+            let before = wrap.current().span_start();
             let Ok(parsed) = crate::parsing::consume::consume(&mut wrap) else {
                 return None;
             };
             let (items, mut item_errors, paragraph_safe) = parsed.into();
-            if !paragraph_safe || wrap.current().span.start == before {
+            if !paragraph_safe || wrap.current().span_start() == before {
                 return None;
             }
             errors.append(&mut item_errors);
@@ -1559,7 +1559,7 @@ where
             }
             continue;
         }
-        let before = tail_wrap.current().span.start;
+        let before = tail_wrap.current().span_start();
         let Ok(parsed) = crate::parsing::consume::consume(&mut tail_wrap) else {
             return None;
         };
@@ -1567,7 +1567,7 @@ where
         if !paragraph_safe {
             return None;
         }
-        if tail_wrap.current().span.start == before {
+        if tail_wrap.current().span_start() == before {
             return None;
         }
         errors.append(&mut item_errors);

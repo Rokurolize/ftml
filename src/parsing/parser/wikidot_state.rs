@@ -841,7 +841,7 @@ impl Parser<'_, '_> {
     }
 
     pub(crate) fn in_wikidot_iftags_span(&self) -> bool {
-        self.in_wikidot_iftags_span_at(self.current().span.start)
+        self.in_wikidot_iftags_span_at(self.current().span_start())
     }
 
     pub(crate) fn in_wikidot_iftags_span_flag(&self) -> bool {
@@ -1381,15 +1381,15 @@ fn div_stream_skip_comment(tokens: &[ExtractedToken<'_>], index: usize) -> Optio
             .take_while(|byte| *byte == b'-')
             .count();
         if trailing_hyphens >= 2
-            && trailing_hyphens < token.slice.len()
+            && trailing_hyphens < token.len()
             && tokens.get(index + 1).is_some_and(|next| {
                 next.token == Token::RightBracket && next.slice == "]"
             })
         {
             return Some(index + 2);
         }
-        if !token.slice.is_empty() && token.slice.bytes().all(|byte| byte == b'-') {
-            hyphens += token.slice.len();
+        if !token.is_empty() && token.slice.bytes().all(|byte| byte == b'-') {
+            hyphens += token.len();
             index += 1;
             continue;
         }
@@ -1552,7 +1552,7 @@ fn div_stream_user_eating_head_end(
     let sep = tokens.get(index + 2)?;
     if sep.token != Token::Whitespace
         && !matches!(
-            source.as_bytes().get(sep.span.start.saturating_sub(1)),
+            source.as_bytes().get(sep.span_start().saturating_sub(1)),
             Some(b' ' | b'\t')
         )
     {
@@ -1590,7 +1590,7 @@ fn div_stream_user_eating_head_end(
             return None;
         }
     };
-    let body = source.get(sep.span.start..tokens[head_close].span.start)?;
+    let body = source.get(sep.span_start()..tokens[head_close].span_start())?;
     if !body.contains('\n') || body.contains(']') || !body.contains("[[/") {
         return None;
     }
@@ -1646,8 +1646,8 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
     while index < tokens.len() {
         crate::work::record_work(1);
         let token = &tokens[index];
-        if literal.contains(token.span.start)
-            || comment_literal.module_body_contains(token.span.start)
+        if literal.contains(token.span_start())
+            || comment_literal.module_body_contains(token.span_start())
         {
             index += 1;
             continue;
@@ -1718,7 +1718,7 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
                     index = scan;
                 }
                 _ if is_div_name(index) => {
-                    region.push((token.span.start, balance, region_ends));
+                    region.push((token.span_start(), balance, region_ends));
                     balance += 1;
                 }
                 _ => {}
@@ -1728,13 +1728,13 @@ pub(super) fn compute_wikidot_div_stream_marks_with_literal(
             // counts, including ones the balance walk cannot use (an
             // orphan past a balanced region still counts as surplus on
             // live). Only balance-moving closers feed the region marks.
-            all_closers.push(token.span.start);
+            all_closers.push(token.span_start());
             if balance == 0 {
                 index += 1;
                 continue;
             }
             region_ends += 1;
-            counted_closers.push(token.span.start);
+            counted_closers.push(token.span_start());
             balance -= 1;
             if balance == 0 {
                 for (span, balance_before, ends_before) in region.drain(..) {

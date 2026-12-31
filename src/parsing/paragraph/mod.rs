@@ -222,7 +222,7 @@ where
         if parser.settings().layout.legacy()
             && parser.start_of_line()
             && let Some(break_at) = stack.wikidot_deflist_break_at()
-            && parser.current().span.start > break_at
+            && parser.current().span_start() > break_at
         {
             stack.wikidot_break_post_list_run();
         }
@@ -270,13 +270,13 @@ where
                         parser.step().expect("step past ParagraphBreak");
                         continue;
                     }
-                    let start = parser.current().span.start;
+                    let start = parser.current().span_start();
                     let mut end = start;
                     while !matches!(
                         parser.current().token,
                         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                     ) {
-                        end = parser.current().span.end;
+                        end = parser.current().span_end();
                         parser.step().expect("step before InputEnd");
                     }
                     let text = &parser.full_text().inner()[start..end];
@@ -434,7 +434,7 @@ where
                                 if !wikidot_plain_text_row(parser) {
                                     break;
                                 }
-                                let start = parser.current().span.start;
+                                let start = parser.current().span_start();
                                 let mut end = start;
                                 while !matches!(
                                     parser.current().token,
@@ -442,7 +442,7 @@ where
                                         | Token::ParagraphBreak
                                         | Token::InputEnd
                                 ) {
-                                    end = parser.current().span.end;
+                                    end = parser.current().span_end();
                                     parser.step().expect("step before InputEnd");
                                 }
                                 let text = &parser.full_text().inner()[start..end];
@@ -493,7 +493,7 @@ where
             && parser.start_of_line()
             && let Some(end) = wikidot_tail_stray_closer_line(parser)
         {
-            while parser.current().span.start < end {
+            while parser.current().span_start() < end {
                 if parser.step().is_err() {
                     break;
                 }
@@ -581,7 +581,7 @@ where
             for _ in 0..steps {
                 parser.step()?;
             }
-            parser.mark_wikidot_scored_join_head(parser.current().span.start);
+            parser.mark_wikidot_scored_join_head(parser.current().span_start());
             parser.clear_start_of_line();
             line_prefix_whitespace_only = false;
             continue;
@@ -597,11 +597,11 @@ where
             if parser.current().token == Token::ParagraphBreak
                 && !stack.wikidot_current_ends_with_scored_alias()
                 && wikidot_source_ends_with_anchor_close_ws(
-                    &parser.full_text().inner()[..parser.current().span.start],
+                    &parser.full_text().inner()[..parser.current().span_start()],
                 )
                 && let Some(next) = parser.remaining().get(steps - 1)
                 && let Some((head, body)) =
-                    parser.full_text().inner()[next.span.end..].split_once("]]")
+                    parser.full_text().inner()[next.span_end()..].split_once("]]")
                 && head
                     .as_bytes()
                     .get(..2)
@@ -638,12 +638,12 @@ where
             }
             None => {}
         }
-        let terminal_backslash =
-            parser.current().token == Token::LineBreak && parser.current().slice == "\\";
+        let terminal_backslash = parser.current().token == Token::LineBreak
+            && parser.token_slice(parser.current()) == "\\";
         let complete_raw_line_break = parser.current().token == Token::LineBreak
             && stack.wikidot_complete_raw_line_occupied();
         if parser.current().token == Token::LineBreak
-            && parser.current().slice == "\\\n"
+            && parser.token_slice(parser.current()) == "\\\n"
             && parser.settings().layout.legacy()
             && wikidot_handle_continued_block_boundary(parser, &mut stack)
         {
@@ -673,11 +673,11 @@ where
             && wikidot_iftags_head_followed_by_underscore_break(parser);
         let comment = parser.current().token == Token::LeftComment;
         let crossed_tail_comment = (comment && parser.settings().layout.legacy())
-            .then(|| &parser.full_text().inner()[parser.current().span.start..]);
+            .then(|| &parser.full_text().inner()[parser.current().span_start()..]);
         let comment_started_line = comment && parser.start_of_line();
         let empty_quote_control =
             parser.current().token == Token::Quote && parser.start_of_line();
-        let rule_start = parser.current().span.start;
+        let rule_start = parser.current().span_start();
         let is_left_block = parser.current().token == Token::LeftBlock;
         let explicit_list_score = if is_left_block {
             wikidot_explicit_list_score(parser)
@@ -701,7 +701,7 @@ where
         let inline_div_opener = div_opener && !parser.start_of_line();
         let div_opener_exhibited = div_opener
             && parser
-                .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                .wikidot_block_pair_at_head_byte(parser.current().span_start())
                 .is_some_and(|pair| pair.exhibited);
         let inline_note_opener =
             is_left_block && !parser.start_of_line() && wikidot_note_opener(parser);
@@ -717,9 +717,10 @@ where
                 Token::BulletItem | Token::NumberedItem
             )
             && parser
-                .wikidot_quoted_list_line_indent(parser.current().span.start)
+                .wikidot_quoted_list_line_indent(parser.current().span_start())
                 .is_some_and(|indent| indent >= 1)
-            && !parser.wikidot_previous_content_line_is_list(parser.current().span.start)
+            && !parser
+                .wikidot_previous_content_line_is_list(parser.current().span_start())
         {
             parser.clear_start_of_line();
         }
@@ -786,10 +787,10 @@ where
             && !stack.current_empty()
             && parser.look_ahead(0).is_some_and(|token| {
                 token.token == Token::LeftBlockEnd
-                    && parser.wikidot_discarded_row_closer(token.span.start)
+                    && parser.wikidot_discarded_row_closer(token.span_start())
                     && crate::parsing::rule::impls::wikidot_discarded_closer_has_same_line_remainder(
                         parser,
-                        token.span.start,
+                        token.span_start(),
                     )
             })
         {
@@ -804,10 +805,10 @@ where
             && parser.current().token == Token::LineBreak
             && parser.look_ahead(0).is_some_and(|token| {
                 token.token == Token::LeftBlockEnd
-                    && parser.wikidot_discarded_row_closer(token.span.start)
+                    && parser.wikidot_discarded_row_closer(token.span_start())
                     && !crate::parsing::rule::impls::wikidot_discarded_closer_has_same_line_remainder(
                         parser,
-                        token.span.start,
+                        token.span_start(),
                     )
             })
         {
@@ -855,7 +856,8 @@ where
                 // crossed tail stays in the paragraph as its own break
                 // (t-blank-in-tail probe) instead of splitting it.
                 if parser.settings().layout.legacy()
-                    && parser.wikidot_li_cross_tail_blank_at(parser.current().span.start)
+                    && parser
+                        .wikidot_li_cross_tail_blank_at(parser.current().span_start())
                 {
                     push_element(&mut stack, Element::LineBreak, true, false);
                     parser.step()?;
@@ -897,7 +899,7 @@ where
                         stack.note_wikidot_empty_raw_prefix_before_break();
                     }
                     let authored_space = parser.full_text().inner()
-                        [..parser.current().span.start]
+                        [..parser.current().span_start()]
                         .ends_with(' ');
                     stack.end_paragraph_at_break_after(authored_space);
                 }
@@ -980,7 +982,7 @@ where
                     // consumed as inter-block whitespace without emitting `<br />`.
                     if parser.settings().layout.legacy()
                         && parser.current().token == Token::LineBreak
-                        && parser.current().slice != "\\"
+                        && parser.token_slice(parser.current()) != "\\"
                         && stack.current_empty()
                         && stack.wikidot_line_break_follows_block()
                         && let Some(after_gap) =
@@ -1008,15 +1010,16 @@ where
                     if parser.settings().layout.legacy()
                         && !parser.discarding_hidden_body()
                         && parser.current().token == Token::LineBreak
-                        && parser.current().slice != "\\"
+                        && parser.token_slice(parser.current()) != "\\"
                         && let Some(next_token) = parser.look_ahead(0)
                         && next_token.token == Token::LeftBlockEnd
-                        && (parser.has_pending_iftags_end_swallow(next_token.span.start)
+                        && (parser
+                            .has_pending_iftags_end_swallow(next_token.span_start())
                             || (!parser.body_end_boundary_accepts("iftags")
                                 && parser.wikidot_iftags_body_end()
-                                    == Some(next_token.span.start)))
+                                    == Some(next_token.span_start())))
                     {
-                        let pos = next_token.span.start;
+                        let pos = next_token.span_start();
                         let mut probe = parser.clone();
                         if probe.step().is_ok()
                             && let Some(fused) =
@@ -1028,7 +1031,7 @@ where
                                 probe.current().token,
                                 Token::LineBreak | Token::ParagraphBreak
                             )
-                            && probe.current().slice != "\\"
+                            && probe.token_slice(probe.current()) != "\\"
                         {
                             let _ = parser.take_pending_iftags_end_swallow(pos);
                             let _ = probe.step();
@@ -1138,7 +1141,7 @@ where
                     *head,
                 )
             {
-                let after_start = parser.current().span.start;
+                let after_start = parser.current().span_start();
                 let raw = parser
                     .full_text()
                     .inner()
@@ -1255,7 +1258,7 @@ where
                     crate::parsing::wikidot_scan::wikidot_deflist_landing_after_list(
                         parser.full_text().inner(),
                         rule_start,
-                        parser.current().span.start,
+                        parser.current().span_start(),
                     )
             {
                 stack.mark_wikidot_deflist_break(landing);
@@ -1419,7 +1422,7 @@ where
                     if wikidot_scored_explicit_list_should_suppress_pre_dissolve(
                         parser.full_text().inner(),
                         rule_start,
-                        parser.current().span.start,
+                        parser.current().span_start(),
                     ) {
                         stack.suppress_wikidot_explicit_pre_dissolve();
                     }
@@ -1456,7 +1459,7 @@ where
                         || (wikidot_scored_explicit_list_should_suppress_pre_dissolve(
                             parser.full_text().inner(),
                             rule_start,
-                            parser.current().span.start,
+                            parser.current().span_start(),
                         ) && !explicit_list_deflist_dissolves_lead(&elements))
                         || ((parser.current().token != Token::InputEnd
                             || explicit_list_holds_block(&elements))
@@ -1483,7 +1486,7 @@ where
                         || wikidot_scored_explicit_list_should_suppress_pre_dissolve(
                             parser.full_text().inner(),
                             rule_start,
-                            parser.current().span.start,
+                            parser.current().span_start(),
                         )
                     {
                         // A scored list batch that ends in a break element
@@ -1508,7 +1511,7 @@ where
                     && close_condition_fn.is_none()
                 {
                     let full_text = parser.full_text().inner();
-                    let after_start = parser.current().span.start;
+                    let after_start = parser.current().span_start();
                     if wikidot_explicit_list_has_scored_anchor_trailing_text(
                         full_text,
                         rule_start,
@@ -1569,7 +1572,7 @@ where
                         let consumed_slice = parser
                             .full_text()
                             .inner()
-                            .get(rule_start..parser.current().span.start)
+                            .get(rule_start..parser.current().span_start())
                             .unwrap_or("");
                         if slice_ends_with_blank_line(consumed_slice)
                             || parser.current().token == Token::ParagraphBreak
@@ -1650,7 +1653,7 @@ where
                         && parser
                             .full_text()
                             .inner()
-                            .get(rule_start..parser.current().span.start)
+                            .get(rule_start..parser.current().span_start())
                             .is_some_and(slice_ends_with_blank_line);
                     let mut elements = elements;
                     if iftags_underscore_break_head
@@ -1740,7 +1743,7 @@ where
             if colon_line_vanished && parser.settings().layout.legacy() {
                 let closer = parser.current();
                 let closer_byte = if closer.token == Token::LeftBlockEnd {
-                    Some(closer.span.start)
+                    Some(closer.span_start())
                 } else if matches!(
                     closer.token,
                     Token::LineBreak | Token::ParagraphBreak | Token::Whitespace
@@ -1752,7 +1755,7 @@ where
                     ) && probe.step().is_ok()
                     {}
                     (probe.current().token == Token::LeftBlockEnd)
-                        .then_some(probe.current().span.start)
+                        .then_some(probe.current().span_start())
                 } else {
                     None
                 };
@@ -1866,7 +1869,7 @@ where
                 while matches!(
                     parser.current().token,
                     Token::Whitespace | Token::LineBreak | Token::ParagraphBreak
-                ) && parser.current().slice != "\\"
+                ) && parser.token_slice(parser.current()) != "\\"
                 {
                     parser.step()?;
                 }
@@ -1892,7 +1895,7 @@ where
                     && single_line_break
                     && (matches!(parser.current().token, Token::Heading | Token::Quote)
                         || (parser.current().token == Token::TripleDash
-                            && parser.current().slice.len() >= 4
+                            && parser.token_slice(parser.current()).len() >= 4
                             && parser.look_ahead(0).is_some_and(|token| {
                                 matches!(
                                     token.token,
@@ -1977,7 +1980,7 @@ where
         return None;
     }
 
-    wikidot_div_score_at(parser, parser.current().span.start)
+    wikidot_div_score_at(parser, parser.current().span_start())
 }
 
 fn wikidot_div_after_line_break<'r, 't>(parser: &Parser<'r, 't>) -> bool
@@ -1993,7 +1996,7 @@ where
     if next.token != Token::LeftBlock {
         return false;
     }
-    wikidot_div_score_at(parser, next.span.start).is_some()
+    wikidot_div_score_at(parser, next.span_start()).is_some()
 }
 
 fn wikidot_div_score_at<'r, 't>(parser: &Parser<'r, 't>, start: usize) -> Option<bool>
@@ -2023,7 +2026,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let candidate = &source[parser.current().span.start..];
+    let candidate = &source[parser.current().span_start()..];
     let after_open = candidate.strip_prefix("[[")?;
     let after_open = after_open.trim_start_matches([' ', '\t']);
     // Callers only compare the name against "note" and "embed", so a
@@ -2063,7 +2066,7 @@ where
 }
 
 fn wikidot_div_closes_on_current_line(parser: &Parser<'_, '_>) -> bool {
-    parser.wikidot_div_closes_on_physical_line(parser.current().span.start)
+    parser.wikidot_div_closes_on_physical_line(parser.current().span_start())
 }
 
 fn elements_contain_toc(elements: &Elements<'_>) -> bool {
@@ -2093,7 +2096,7 @@ fn wikidot_content_ahead_on_line(parser: &Parser<'_, '_>) -> bool {
 
 fn wikidot_residual_shares_closer_line(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let here = parser.current().span.start.min(source.len());
+    let here = parser.current().span_start().min(source.len());
     let line_start = source[..here]
         .rfind(['\n', '\r'])
         .map_or(0, |index| index + 1);
@@ -2102,7 +2105,7 @@ fn wikidot_residual_shares_closer_line(parser: &Parser<'_, '_>) -> bool {
 
 fn wikidot_toc_spaced_tail(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let here = parser.current().span.start.min(source.len());
+    let here = parser.current().span_start().min(source.len());
     let line_start = source[..here]
         .rfind(['\n', '\r'])
         .map_or(0, |index| index + 1);
@@ -2456,7 +2459,7 @@ fn elements_begin_with_wikidot_center(elements: &Elements<'_>) -> bool {
 fn wikidot_previous_line_has_no_trailing_space(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
     let bytes = source.as_bytes();
-    let mut end = parser.current().span.start.min(bytes.len());
+    let mut end = parser.current().span_start().min(bytes.len());
     while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
         end -= 1;
     }
@@ -2515,14 +2518,15 @@ fn wikidot_empty_raw_line_kind(
             sep += 1;
         } else if token.token == Token::LeftComment {
             let source = parser.full_text().inner();
-            let Some(rel_end) = source.get(token.span.end..).and_then(|s| s.find("--]"))
+            let Some(rel_end) =
+                source.get(token.span_end()..).and_then(|s| s.find("--]"))
             else {
                 break;
             };
-            let comment_end = token.span.end + rel_end + 3;
+            let comment_end = token.span_end() + rel_end + 3;
             sep += 1;
             while let Some(comment_tok) = token_at(sep) {
-                if comment_tok.span.start >= comment_end {
+                if comment_tok.span_start() >= comment_end {
                     break;
                 }
                 sep += 1;
@@ -2591,7 +2595,7 @@ fn wikidot_comment_chain_occupied_with_prefix(
 }
 
 fn wikidot_line_rule_left_new_line(parser: &Parser<'_, '_>, first: Token) -> bool {
-    let before = &parser.full_text().inner()[..parser.current().span.start];
+    let before = &parser.full_text().inner()[..parser.current().span_start()];
     match first {
         Token::BulletItem | Token::NumberedItem => before.ends_with("\n\n"),
         Token::Heading | Token::Equals | Token::Quote => before.ends_with('\n'),
@@ -2656,7 +2660,7 @@ where
                     if !saw_comment {
                         return None;
                     }
-                    let div_start = probe.current().span.start;
+                    let div_start = probe.current().span_start();
                     let is_paired_div = probe.current().token == Token::LeftBlock
                         && probe
                             .wikidot_block_pair_at_head_byte(div_start)
@@ -2724,9 +2728,9 @@ fn wikidot_line_after_break_has_content(parser: &Parser<'_, '_>) -> bool {
 fn wikidot_joins_previous_line(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
     let current = parser.current();
-    let before = &source[..current.span.start];
+    let before = &source[..current.span_start()];
     let line = match current.token {
-        Token::LineBreak => source[..current.span.end].trim_end_matches('\n'),
+        Token::LineBreak => source[..current.span_end()].trim_end_matches('\n'),
         Token::ParagraphBreak => return false,
         _ => match before.strip_suffix('\n') {
             Some(line) => line,
@@ -2891,7 +2895,7 @@ fn defer_suppression_seams<'t>(
 #[inline]
 fn wikidot_iftags_head_followed_by_underscore_break(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let Some(rest) = source.get(start..) else {
         return false;
     };
@@ -2988,7 +2992,7 @@ fn push_rule_elements<'r, 't>(
         && prepare_wikidot_unwrapped_deflist_div(
             parser.full_text().inner(),
             rule_start,
-            parser.current().span.start,
+            parser.current().span_start(),
             &mut elements,
         );
     push_elements(stack, elements, paragraph_safe, underscore_break_ahead);

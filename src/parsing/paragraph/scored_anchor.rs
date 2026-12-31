@@ -208,7 +208,7 @@ pub(super) fn maybe_push_wikidot_split_scored_anchor_list_break<'r, 't>(
         return;
     }
     let source = parser.full_text().inner();
-    let cur_start = parser.current().span.start;
+    let cur_start = parser.current().span_start();
     let Some(span) = source.get(rule_start..cur_start) else {
         return;
     };
@@ -2314,7 +2314,7 @@ where
         return false;
     }
     let source = parser.full_text().inner();
-    let head = &source[parser.current().span.end.min(source.len())..];
+    let head = &source[parser.current().span_end().min(source.len())..];
     let name_end = head
         .find(|character: char| character.is_whitespace() || character == ']')
         .unwrap_or(head.len());
@@ -2364,7 +2364,7 @@ where
                 if !saw_break {
                     return None;
                 }
-                let head = source.get(token.span.end..)?;
+                let head = source.get(token.span_end()..)?;
                 let name_end = head
                     .find(|character: char| character.is_whitespace() || character == ']')
                     .unwrap_or(head.len());
@@ -2400,7 +2400,7 @@ pub(super) fn wikidot_source_ends_with_anchor_close_ws(source: &str) -> bool {
 
 pub(super) fn wikidot_scored_anchor_close_before_eof_ws(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let before = source.get(..start).unwrap_or("");
     let ends_with_anchor_close = before
         .len()
@@ -2426,7 +2426,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
     parser: &Parser<'_, '_>,
 ) -> Option<usize> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if !source[..start].ends_with("]]") {
         return None;
     }
@@ -2453,7 +2453,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
         | Token::TableColumnCenter
         | Token::TableColumnTitle => true,
         Token::LeftBlock => {
-            let head = &source[first.span.end..];
+            let head = &source[first.span_end()..];
             let name_end = head
                 .find(|c: char| c.is_whitespace() || c == ']')
                 .unwrap_or(head.len());
@@ -2478,7 +2478,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let line_start = source[..start].rfind('\n').map_or(0, |offset| offset + 1);
     let line_end = source[start..]
         .find('\n')

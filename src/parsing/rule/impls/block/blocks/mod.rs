@@ -104,7 +104,7 @@ where
         .count();
     let end = position - 3 + close_len;
     parser.clear_fused_name_residual();
-    while parser.current().span.start < end {
+    while parser.current().span_start() < end {
         if parser.current().token == Token::InputEnd {
             break;
         }
@@ -136,7 +136,7 @@ pub(super) fn wikidot_block_close_was_on_centered_line(
     close_tag: &str,
 ) -> bool {
     let source = parser.full_text().inner();
-    let close_end = parser.current().span.start;
+    let close_end = parser.current().span_start();
     let Some(close_start) = close_end.checked_sub(close_tag.len()) else {
         return false;
     };
@@ -242,7 +242,7 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
     parser: &mut Parser<'r, 't>,
     allow_break: impl Fn(&Parser<'r, 't>, &str) -> bool,
 ) -> Result<ScannedSingleHead<'r, 't>, crate::parsing::ParseError> {
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let head_probe = parser.clone();
     let mut saw_seam = false;
     let mut fused_bracket_close = false;
@@ -253,7 +253,7 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
             if let Ok(range) = crate::parsing::collect::consume_valid_comment(&mut probe)
             {
                 saw_seam = true;
-                while parser.current().span.start < range.end
+                while parser.current().span_start() < range.end
                     && parser.current().token != crate::parsing::token::Token::InputEnd
                 {
                     parser.step()?;
@@ -265,7 +265,7 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
             && let Some(segment) = crate::parsing::collect::iftags_segment_fused(parser)
         {
             saw_seam = true;
-            while parser.current().span.end <= segment.range.end
+            while parser.current().span_end() <= segment.range.end
                 && parser.current().token != crate::parsing::token::Token::InputEnd
             {
                 parser.step()?;
@@ -273,13 +273,13 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
             if segment.fused_closer {
                 let completes = {
                     let current = parser.current();
-                    current.span.start < segment.range.end
-                        && current.span.end > segment.range.end
+                    current.span_start() < segment.range.end
+                        && current.span_end() > segment.range.end
                         && matches!(
                             parser.remaining().first(),
                             Some(next)
                                 if next.token == crate::parsing::token::Token::RightBracket
-                                    && next.span.start == segment.range.end + 1
+                                    && next.span_start() == segment.range.end + 1
                         )
                 };
                 if completes {
@@ -305,7 +305,7 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
                 }
                 crate::parsing::token::Token::LineBreak
                 | crate::parsing::token::Token::ParagraphBreak => {
-                    let head = &parser.full_text().inner()[start..current.span.start];
+                    let head = &parser.full_text().inner()[start..current.span_start()];
                     if allow_break(parser, head) {
                         parser.step()?;
                         continue;
@@ -327,8 +327,8 @@ pub(super) fn scan_single_block_head<'r: 't, 't>(
         };
 
         return Ok(ScannedSingleHead {
-            head_range: start..current.span.start,
-            close_end: current.span.end,
+            head_range: start..current.span_start(),
+            close_end: current.span_end(),
             trailing_bracket,
             saw_seam,
             head_probe,

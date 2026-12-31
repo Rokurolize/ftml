@@ -147,11 +147,11 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
     closers: &[(usize, usize)],
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let source = parser.full_text().inner();
-    let lead_start = parser.current().span.start;
+    let lead_start = parser.current().span_start();
     let lead = &source[lead_start..openers[0].0];
     // Advance parser cursor to openers[0].0 without triggering List rule
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < openers[0].0
+        && parser.current().span_start() < openers[0].0
     {
         parser.step()?;
     }
@@ -191,7 +191,7 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
         };
         let mut seg_elements = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < seg_end
+            && parser.current().span_start() < seg_end
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -225,7 +225,7 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
         if ci + 1 < openers.len() {
             let next_close = closers[ci + 1].0;
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < next_close
+                && parser.current().span_start() < next_close
             {
                 let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
                 errors.extend(errs);
@@ -237,7 +237,7 @@ pub(super) fn parse_wikidot_unscored_anchor_native_list_scored_split<'r, 't>(
     let outer_close_start = closers[openers.len()].0;
     let mut tail_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < outer_close_start
+        && parser.current().span_start() < outer_close_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -307,7 +307,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     has_tail: bool,
     trailing_blank_before_scored: bool,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let source = parser.full_text().inner();
     loop {
         if parser.current().token == Token::Whitespace
@@ -331,7 +331,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     let mut outer_elements = Vec::new();
     let first_inner_start = openers[0].0;
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < first_inner_start
+        && parser.current().span_start() < first_inner_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -398,7 +398,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         };
         let mut seg_elements = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < seg_end
+            && parser.current().span_start() < seg_end
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -451,12 +451,12 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                     | Token::TableColumn
                     | Token::LeftBlock
             ) {
-                parser.mark_wikidot_scored_join_head(parser.current().span.start);
+                parser.mark_wikidot_scored_join_head(parser.current().span_start());
                 parser.clear_start_of_line();
             }
         }
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < close_start
+            && parser.current().span_start() < close_start
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -511,7 +511,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     {
         out.extend(tail_elements);
         if parser.current().token == Token::LineBreak {
-            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
             if !after_nl.is_empty()
                 && !after_nl.starts_with('\n')
                 && !wikidot_line_starts_block(after_nl)
@@ -540,7 +540,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         out.extend(tail_elements);
         out.push(Element::LineBreak);
         if parser.current().token == Token::LineBreak {
-            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
             if !after_nl.is_empty()
                 && !after_nl.starts_with('\n')
                 && !wikidot_line_starts_block(after_nl)
@@ -609,7 +609,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                 )
             })
             && !wikidot_line_starts_block(
-                &parser.full_text().inner()[parser.current().span.end..],
+                &parser.full_text().inner()[parser.current().span_end()..],
             )
         {
             parser.step()?;
@@ -633,7 +633,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
     if has_tail {
         let raw_tail = &source[closers[0].1..closers[openers.len()].0];
         let before_alignment =
-            wikidot_after_nl_starts_divalign(&source[parser.current().span.start..]);
+            wikidot_after_nl_starts_divalign(&source[parser.current().span_start()..]);
         let block_tail = tail_elements.first().is_some_and(|e| {
             matches!(e, Element::Container(_) | Element::Collapsible(_))
                 && wikidot_span_contains_block_opener(raw_tail)
@@ -671,7 +671,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         }
         if block_tail
             || parser.current().token == Token::LineBreak
-                && source[parser.current().span.end..].starts_with("> ")
+                && source[parser.current().span_end()..].starts_with("> ")
                 && source[..body_start]
                     .rsplit_once('\n')
                     .and_then(|(before, _)| before.lines().next_back())
@@ -681,7 +681,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         }
     }
     if !trailing_blank_before_scored && parser.current().token == Token::LineBreak {
-        let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+        let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
         if wikidot_starts_with_scored_anchor_opener(after_nl) {
             parser.step()?;
         }
@@ -706,7 +706,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
         {
             let next_attrs =
                 next_args.to_wikidot_anchor_attribute_map(next_probe.settings());
-            let next_body_start = next_probe.current().span.start;
+            let next_body_start = next_probe.current().span_start();
             let full = next_probe.full_text().inner();
             let mut scan = next_body_start;
             let mut close_start = None;
@@ -752,7 +752,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_split<'r, 't>(
                 }
                 let mut next_elements = Vec::new();
                 while parser.current().token != Token::InputEnd
-                    && parser.current().span.start < next_close_start
+                    && parser.current().span_start() < next_close_start
                 {
                     let (elems, errs, _) =
                         crate::parsing::consume::consume(parser)?.into();
@@ -808,7 +808,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
     let mut out = Vec::new();
     let mut outer_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < openers[0].0
+        && parser.current().span_start() < openers[0].0
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -881,7 +881,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
         };
         let mut seg_elements = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < seg_end
+            && parser.current().span_start() < seg_end
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -957,7 +957,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_scored_split<'r, 't>(
         }
         let mut tail_part = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < close_start
+            && parser.current().span_start() < close_start
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -1082,7 +1082,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
         });
     }
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_open_start
+        && parser.current().span_start() < inner_open_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1134,7 +1134,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
     }
     let mut inner_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_close_start
+        && parser.current().span_start() < inner_close_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1153,7 +1153,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
     let _ = parser.get_end_block()?;
     let mut tail_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < outer_close_start
+        && parser.current().span_start() < outer_close_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1217,7 +1217,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_block_lead_split<'r, 't>(
             && (tail_is_code || tail_is_math)
             && parser.current().token == Token::LineBreak
         {
-            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
             if !after_nl.is_empty()
                 && !after_nl.starts_with('\n')
                 && !wikidot_line_starts_block(after_nl)
@@ -1275,7 +1275,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
     let mut errors = Vec::new();
     let mut outer_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < openers[0].0
+        && parser.current().span_start() < openers[0].0
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1345,7 +1345,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         };
         let mut seg_elements = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < seg_end
+            && parser.current().span_start() < seg_end
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -1395,7 +1395,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         }
         let mut tail_part = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < close_start
+            && parser.current().span_start() < close_start
         {
             let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -1470,7 +1470,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         ))];
         if tail_is_html {
             if parser.current().token == Token::LineBreak {
-                let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+                let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
                 if !after_nl.is_empty()
                     && !after_nl.starts_with('\n')
                     && !wikidot_line_starts_block(after_nl)
@@ -1496,7 +1496,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         }
         result.extend(tail_elements);
         if parser.current().token == Token::LineBreak {
-            let after_nl = &parser.full_text().inner()[parser.current().span.end..];
+            let after_nl = &parser.full_text().inner()[parser.current().span_end()..];
             if !after_nl.is_empty()
                 && !after_nl.starts_with('\n')
                 && !wikidot_line_starts_block(after_nl)
@@ -1555,7 +1555,7 @@ pub(super) fn parse_wikidot_unscored_anchor_nested_scored_split<'r, 't>(
         && openers.len() == 1
         && parser.current().token == Token::ParagraphBreak
     {
-        let after_blank = &parser.full_text().inner()[parser.current().span.end..];
+        let after_blank = &parser.full_text().inner()[parser.current().span_end()..];
         if !after_blank.is_empty()
             && !after_blank.starts_with('\n')
             && !wikidot_line_starts_block(after_blank)
@@ -1634,7 +1634,7 @@ pub(super) fn parse_wikidot_scored_anchor_inline_bq_nested_anchor<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let mut errors = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_open_start
+        && parser.current().span_start() < inner_open_start
     {
         parser.step()?;
     }
@@ -1643,7 +1643,7 @@ pub(super) fn parse_wikidot_scored_anchor_inline_bq_nested_anchor<'r, 't>(
     let inner_attrs = inner_args.to_wikidot_anchor_attribute_map(parser.settings());
     let mut inner_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_close_start
+        && parser.current().span_start() < inner_close_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1651,7 +1651,7 @@ pub(super) fn parse_wikidot_scored_anchor_inline_bq_nested_anchor<'r, 't>(
     }
     let _ = parser.get_end_block()?;
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < outer_close_start
+        && parser.current().span_start() < outer_close_start
     {
         parser.step()?;
     }
@@ -1758,7 +1758,7 @@ pub(super) fn parse_wikidot_unscored_anchor_distant_scored_split<'r, 't>(
     let mut errors = Vec::new();
     let mut outer_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_open_start
+        && parser.current().span_start() < inner_open_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1782,7 +1782,7 @@ pub(super) fn parse_wikidot_unscored_anchor_distant_scored_split<'r, 't>(
     let inner_attrs = inner_args.to_wikidot_anchor_attribute_map(parser.settings());
     let mut inner_elements = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < inner_close_start
+        && parser.current().span_start() < inner_close_start
     {
         let (elems, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -1810,7 +1810,7 @@ pub(super) fn parse_wikidot_unscored_anchor_distant_scored_split<'r, 't>(
     let mut paras: Vec<Vec<Element<'t>>> = Vec::new();
     let mut cur_para: Vec<Element<'t>> = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < outer_close_start
+        && parser.current().span_start() < outer_close_start
     {
         if parser.current().token == Token::ParagraphBreak {
             parser.step()?;
@@ -1942,7 +1942,7 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
      -> Result<Vec<Element<'t>>, ParseError> {
         let mut elems = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < end
+            && parser.current().span_start() < end
         {
             let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -2005,7 +2005,7 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
 
     let mut list_items = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.outer_close_start
+        && parser.current().span_start() < spec.outer_close_start
     {
         if matches!(
             parser.current().token,
@@ -2020,7 +2020,7 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
         while !matches!(
             parser.current().token,
             Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
-        ) && parser.current().span.start < spec.outer_close_start
+        ) && parser.current().span_start() < spec.outer_close_start
         {
             let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -2028,7 +2028,7 @@ pub(super) fn parse_wikidot_scored_anchor_sibling_native_list_split<'r, 't>(
         }
         assert!(
             parser.current().token == Token::LineBreak
-                && parser.current().span.start < spec.outer_close_start,
+                && parser.current().span_start() < spec.outer_close_start,
             "sibling native list item must end with a line break before outer close"
         );
         parser.step()?;
@@ -2156,7 +2156,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
 
     let mut outer_elems = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.inner_open
+        && parser.current().span_start() < spec.inner_open
     {
         let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -2178,7 +2178,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
     let attrs1 = a1.to_wikidot_anchor_attribute_map(parser.settings());
     let mut inner_elems = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.inner_close
+        && parser.current().span_start() < spec.inner_close
     {
         let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -2202,7 +2202,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
         .trim_end_matches('\n')
         .len();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < first_line_end
+        && parser.current().span_start() < first_line_end
     {
         let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -2229,7 +2229,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
     let mut current_ltype: Option<crate::tree::ListType> = None;
     let mut current_items: Vec<crate::tree::ListItem<'t>> = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.outer_close_start
+        && parser.current().span_start() < spec.outer_close_start
     {
         let item_ltype = match parser.current().token {
             Token::BulletItem => Some(crate::tree::ListType::Bullet),
@@ -2259,14 +2259,14 @@ pub(super) fn parse_wikidot_scored_anchor_nested_unscored_native_list_split<'r, 
             while !matches!(
                 parser.current().token,
                 Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
-            ) && parser.current().span.start < spec.outer_close_start
+            ) && parser.current().span_start() < spec.outer_close_start
             {
                 let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
                 errors.extend(errs);
                 item_elems.extend(e);
             }
             if parser.current().token == Token::LineBreak
-                && parser.current().span.start < spec.outer_close_start
+                && parser.current().span_start() < spec.outer_close_start
             {
                 parser.step()?;
             }
@@ -2357,17 +2357,17 @@ pub(super) fn parse_wikidot_post_block_scored_anchor_blank_tail<'r, 't>(
         parser.clear_start_of_line();
     }
     if parser.current().token == Token::Whitespace
-        && parser.current().span.start < close_start
+        && parser.current().span_start() < close_start
     {
         parser.step()?;
     }
     let mut body_elements = Vec::new();
     let mut errors = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < close_start
+        && parser.current().span_start() < close_start
     {
         if parser.current().token == Token::LineBreak
-            && parser.current().span.end >= close_start
+            && parser.current().span_end() >= close_start
         {
             parser.step()?;
             break;
@@ -2561,7 +2561,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     let mut errors = Vec::new();
     let mut outer_elems = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.inner_open
+        && parser.current().span_start() < spec.inner_open
     {
         let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -2578,7 +2578,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     let attrs1 = a1.to_wikidot_anchor_attribute_map(parser.settings());
     let mut inner_all = Vec::new();
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < spec.inner_close
+        && parser.current().span_start() < spec.inner_close
     {
         let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
         errors.extend(errs);
@@ -2590,7 +2590,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     while matches!(
         parser.current().token,
         Token::LineBreak | Token::ParagraphBreak
-    ) && parser.current().span.start < sib0.open
+    ) && parser.current().span_start() < sib0.open
     {
         parser.step()?;
     }
@@ -2603,7 +2603,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
     let mut sib0_lists: Vec<Element<'t>> = Vec::new();
     if !sib0.has_list {
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < sib0.close
+            && parser.current().span_start() < sib0.close
         {
             let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
@@ -2615,21 +2615,21 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
         while !matches!(
             parser.current().token,
             Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
-        ) && parser.current().span.start < sib0.close
+        ) && parser.current().span_start() < sib0.close
         {
             let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
             errors.extend(errs);
             sib0_inline.extend(e);
         }
         if parser.current().token == Token::LineBreak
-            && parser.current().span.start < sib0.close
+            && parser.current().span_start() < sib0.close
         {
             parser.step()?;
         }
         let mut current_ltype: Option<crate::tree::ListType> = None;
         let mut current_items: Vec<crate::tree::ListItem<'t>> = Vec::new();
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < sib0.close
+            && parser.current().span_start() < sib0.close
         {
             let ltype = match parser.current().token {
                 Token::BulletItem => Some(crate::tree::ListType::Bullet),
@@ -2659,14 +2659,14 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
                 while !matches!(
                     parser.current().token,
                     Token::InputEnd | Token::LineBreak | Token::ParagraphBreak
-                ) && parser.current().span.start < sib0.close
+                ) && parser.current().span_start() < sib0.close
                 {
                     let (e, errs, _) = crate::parsing::consume::consume(parser)?.into();
                     errors.extend(errs);
                     item_elems.extend(e);
                 }
                 if parser.current().token == Token::LineBreak
-                    && parser.current().span.start < sib0.close
+                    && parser.current().span_start() < sib0.close
                 {
                     parser.step()?;
                 }
@@ -2700,7 +2700,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
             while matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak
-            ) && parser.current().span.start < sib.open
+            ) && parser.current().span_start() < sib.open
             {
                 parser.step()?;
             }
@@ -2713,7 +2713,7 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
                 target: None,
             }];
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < sib.close
+                && parser.current().span_start() < sib.close
             {
                 if parser.current().token == Token::LineBreak {
                     parser.step()?;
@@ -2778,11 +2778,11 @@ pub(super) fn parse_wikidot_scored_anchor_nested_deflist_sibling_split<'r, 't>(
         while matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak
-        ) && parser.current().span.start < spec.outer_close
+        ) && parser.current().span_start() < spec.outer_close
         {
             parser.step()?;
         }
-        if parser.current().span.start < spec.outer_close {
+        if parser.current().span_start() < spec.outer_close {
             let (trailing, trail_errs, _) =
                 parser.get_body_elements(&BLOCK_ANCHOR, false)?.into();
             errors.extend(trail_errs);
@@ -2804,7 +2804,7 @@ mod targeted_scored_split_tests {
 
     fn advance_to(parser: &mut Parser<'_, '_>, position: usize) {
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < position
+            && parser.current().span_start() < position
         {
             parser.step().expect("advance parser");
         }
@@ -2842,14 +2842,15 @@ mod targeted_scored_split_tests {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
-            if token.span.start == token_start && token.token == Token::Identifier {
+            if token.span_start() == token_start && token.token == Token::Identifier {
                 let mut merged = token.clone();
                 if let Some(next) = tokens.get(i + 1)
                     && next.token == Token::Whitespace
-                    && next.span.start == token.span.end
+                    && next.span_start() == token.span_end()
                 {
-                    merged.span.end = next.span.end;
-                    merged.slice = &source[merged.span.start..merged.span.end];
+                    let span = merged.span_start()..next.span_end();
+                    merged =
+                        ExtractedToken::new(merged.token, &source[span.clone()], span);
                     i += 2;
                 } else {
                     i += 1;
@@ -2873,11 +2874,11 @@ mod targeted_scored_split_tests {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
-            if token.span.start == whitespace_start && token.token == Token::Whitespace {
+            if token.span_start() == whitespace_start && token.token == Token::Whitespace
+            {
                 let next = tokens.get(i + 1).expect("token after whitespace");
-                let mut merged = next.clone();
-                merged.span.start = token.span.start;
-                merged.slice = &source[merged.span.start..merged.span.end];
+                let span = token.span_start()..next.span_end();
+                let merged = ExtractedToken::new(next.token, &source[span.clone()], span);
                 out.push(merged);
                 i += 2;
                 continue;
@@ -2896,7 +2897,7 @@ mod targeted_scored_split_tests {
         let mut tokens = base.tokens().to_vec();
         let index = tokens
             .iter()
-            .position(|token| token.span.start == token_start)
+            .position(|token| token.span_start() == token_start)
             .expect("token start");
         assert_eq!(tokens[index + 1].token, Token::Whitespace);
         tokens.remove(index + 1);
@@ -2912,7 +2913,7 @@ mod targeted_scored_split_tests {
         for &(start, kind) in replacements {
             let token = tokens
                 .iter_mut()
-                .find(|token| token.span.start == start)
+                .find(|token| token.span_start() == start)
                 .expect("token start");
             token.token = kind;
         }
@@ -3962,7 +3963,7 @@ mod targeted_scored_split_tests {
         let mut tokens = base.tokens().to_vec();
         let nl_index = tokens
             .iter()
-            .position(|token| token.span.start == nl_pos)
+            .position(|token| token.span_start() == nl_pos)
             .expect("newline token");
         let newline = tokens[nl_index].clone();
         tokens.insert(nl_index + 1, newline);
@@ -4022,13 +4023,13 @@ mod targeted_scored_split_tests {
             let mut i = 0usize;
             while i < tokens.len() {
                 let token = &tokens[i];
-                if token.span.start == first_start
+                if token.span_start() == first_start
                     && let Some(next) = tokens.get(i + 1)
                 {
                     out.push(crate::parsing::ExtractedToken {
                         token: Token::Other,
-                        slice: &source[token.span.start..next.span.end],
-                        span: token.span.start..next.span.end,
+                        slice: &source[token.span_start()..next.span_end()],
+                        span: token.span_start()..next.span_end(),
                     });
                     i += 2;
                     continue;
@@ -4054,13 +4055,13 @@ mod targeted_scored_split_tests {
         let mut i = 0usize;
         while i < tokens.len() {
             let token = &tokens[i];
-            if token.span.start == c_ws_start
+            if token.span_start() == c_ws_start
                 && let Some(next) = tokens.get(i + 1)
             {
                 merged.push(crate::parsing::ExtractedToken {
                     token: Token::Other,
-                    slice: &source[token.span.start..next.span.end],
-                    span: token.span.start..next.span.end,
+                    slice: &source[token.span_start()..next.span_end()],
+                    span: token.span_start()..next.span_end(),
                 });
                 i += 2;
                 continue;

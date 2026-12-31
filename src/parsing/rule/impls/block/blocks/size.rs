@@ -607,7 +607,9 @@ fn wikidot_steps_to_scored_explicit_list<'r: 't, 't>(
         probe.step().ok()?;
         steps += 1;
     }
-    if probe.current().token == Token::LineBreak && probe.current().slice != "\\" {
+    if probe.current().token == Token::LineBreak
+        && probe.token_slice(probe.current()) != "\\"
+    {
         probe.step().ok()?;
         steps += 1;
     }
@@ -716,7 +718,7 @@ fn parse_fn<'r, 't>(
                 block_end,
             )
             && parser.current().token == Token::LineBreak
-            && parser.current().span.end == table_line_start
+            && parser.current().span_end() == table_line_start
         {
             parser.step()?;
             let mut attributes = AttributeMap::new();
@@ -738,7 +740,7 @@ fn parse_fn<'r, 't>(
             .and_then(|block_end| block_end.checked_sub(9))
             .and_then(|closer_start| {
                 let source = parser.full_text().inner();
-                let body_start = parser.current().span.start;
+                let body_start = parser.current().span_start();
                 source
                     .get(body_start..closer_start)
                     .and_then(wikidot_size_empty_raw_units)
@@ -754,7 +756,7 @@ fn parse_fn<'r, 't>(
                 .is_some_and(|token| token.token == Token::LineBreak)
             && {
                 let source = parser.full_text().inner();
-                source[..parser.current().span.start]
+                source[..parser.current().span_start()]
                     .rfind("]]")
                     .map(|close| close + 2)
                     .is_some_and(|body_start| {

@@ -174,7 +174,7 @@ fn collect_wikidot_heading_line_tail_after_close<'r, 't>(
         ));
     }
     let line_end = parser
-        .wikidot_heading_line_range(parser.current().span.start)
+        .wikidot_heading_line_range(parser.current().span_start())
         .map(|(_, end)| end)
         .unwrap_or_else(|| parser.full_text().inner().len());
     let conditions = [
@@ -235,7 +235,7 @@ fn collect_wikidot_heading_line_tail<'r, 't>(
             false,
         ));
     }
-    let current = parser.current().span.start;
+    let current = parser.current().span_start();
     let line_end = parser
         .wikidot_heading_line_range(opener_start)
         .map(|(_, end)| end)
@@ -438,8 +438,8 @@ fn parse_fn<'r, 't>(
     // L85: the dispatcher consumes the head and any trailing spaces before
     // entry, so capture the head-end line break position now; live keeps a
     // break for trailing spaces after a collapsible head (z-head-trail-space-c).
-    let wikidot_head_break_at =
-        (parser.current().token == Token::LineBreak).then(|| parser.current().span.start);
+    let wikidot_head_break_at = (parser.current().token == Token::LineBreak)
+        .then(|| parser.current().span_start());
     let before_head_break = parser.clone();
     let (head, mut body_start) = parse_collapsible_head(parser, name, in_head)?;
     // L85: detect trailing spaces after the head from source: the head-end
@@ -475,7 +475,7 @@ fn parse_fn<'r, 't>(
         };
         let mut elements =
             vec![Element::Partial(PartialElement::WikidotBlockOpen(shell))];
-        let current = parser.current().span.start;
+        let current = parser.current().span_start();
         let source = parser.full_text().inner();
         let same_line_closer = parser
             .wikidot_heading_pair_same_line_closer(opener_start)
@@ -739,7 +739,7 @@ fn parse_fn<'r, 't>(
         return ok!(false; head.into_element(Vec::new()));
     }
     let in_quote_rows = parser.in_native_blockquote_line();
-    let body_start_byte = parser.current().span.start;
+    let body_start_byte = parser.current().span_start();
     let borrowed_quote_rows = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_some()
         && parser.quote_body_cursor().is_none()
@@ -1292,7 +1292,7 @@ mod targeted_batch5_tests {
         let source = "\u{5b}\u{5b}collapsible]]\nx\n\u{5b}\u{5b}/collapsible]]\nviewer";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 13 {
+        while parser.current().span_start() < 13 {
             parser.step().unwrap();
         }
         parser.set_pending_wikidot_collapsible_closer(true);
@@ -1318,7 +1318,7 @@ mod targeted_batch6_tests {
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let inner_head = source.find("+ \u{5b}\u{5b}collapsible").unwrap() + 2;
         let tail_pos = source.find("tail").unwrap();
-        while parser.current().span.start < tail_pos {
+        while parser.current().span_start() < tail_pos {
             parser.step().unwrap();
         }
         let tail = super::collect_wikidot_heading_line_tail(&mut parser, inner_head)
@@ -1357,7 +1357,7 @@ mod targeted_batch6_tests {
             .iter()
             .cloned()
             .map(|mut token| {
-                if token.span.start == y_pos {
+                if token.span_start() == y_pos {
                     token.token = Token::Other;
                     token.slice = "\n";
                 }

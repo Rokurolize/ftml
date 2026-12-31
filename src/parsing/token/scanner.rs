@@ -392,29 +392,29 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
     let mut quad_dash_body_marker = None;
     for token in tokens {
         let mut token = token;
-        if quad_dash_body_marker == Some(token.span.start)
+        if quad_dash_body_marker == Some(token.span_start())
             && token.token == Token::DoubleDash
         {
             token.token = Token::TripleDash;
             quad_dash_body_marker = None;
         }
         if token.token == Token::TripleDash
-            && token.slice.len() == 4
-            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
+            && token.len() == 4
+            && split_dash_run_allowed(bytes, token.span_start(), token.span_end())
         {
-            if line_contains_footage_marker(bytes, token.span.start) {
+            if line_contains_footage_marker(bytes, token.span_start()) {
                 push_dash_run(
                     &mut rewritten,
                     text,
-                    token.span.start,
-                    token.span.end,
+                    token.span_start(),
+                    token.span_end(),
                     true,
                 );
                 continue;
             }
             quad_dash_body_marker =
-                quad_dash_marker_allowed(bytes, token.span.start, token.span.end)
-                    .then(|| quad_dash_markers.get(token.span.end).copied())
+                quad_dash_marker_allowed(bytes, token.span_start(), token.span_end())
+                    .then(|| quad_dash_markers.get(token.span_end()).copied())
                     .flatten();
             if quad_dash_body_marker == Some(usize::MAX) {
                 quad_dash_body_marker = None;
@@ -426,16 +426,16 @@ pub(super) fn rewrite_pest_dash_runs<'t>(
                 rewritten.push(token);
             }
         } else if token.token == Token::TripleDash
-            && token.slice.len() >= 4
-            && token.slice.len() % 5 >= 2
-            && split_dash_run_allowed(bytes, token.span.start, token.span.end)
+            && token.len() >= 4
+            && token.len() % 5 >= 2
+            && split_dash_run_allowed(bytes, token.span_start(), token.span_end())
         {
             push_dash_run(
                 &mut rewritten,
                 text,
-                token.span.start,
-                token.span.end,
-                line_contains_footage_marker(bytes, token.span.start),
+                token.span_start(),
+                token.span_end(),
+                line_contains_footage_marker(bytes, token.span_start()),
             );
         } else {
             rewritten.push(token);
@@ -558,12 +558,12 @@ pub(super) fn rewrite_pest_math_closers<'t>(
     let mut rewritten = Vec::with_capacity(tokens.len() + 1);
     let mut tokens = tokens.into_iter().peekable();
     while let Some(token) = tokens.next() {
-        let start = token.span.start;
+        let start = token.span_start();
         let divergent = token.token == Token::RightMath
             && has(bytes, start, b"$]]]")
             && !math_dollar_closes(bytes, start)
             && tokens.peek().is_some_and(|next| {
-                next.token == Token::RightBracket && next.span.start == token.span.end
+                next.token == Token::RightBracket && next.span_start() == token.span_end()
             });
         if !divergent {
             rewritten.push(token);
@@ -577,8 +577,8 @@ pub(super) fn rewrite_pest_math_closers<'t>(
         });
         rewritten.push(ExtractedToken {
             token: Token::RightLink,
-            slice: &text[start + 1..bracket.span.end],
-            span: start + 1..bracket.span.end,
+            slice: &text[start + 1..bracket.span_end()],
+            span: start + 1..bracket.span_end(),
         });
     }
     rewrite_pest_raw_overlap_tokens(text, rewritten)
@@ -631,10 +631,10 @@ fn rewrite_pest_raw_overlap_tokens<'t>(
     let mut rewritten = Vec::with_capacity(tokens.len() + 4);
     let mut position = 0;
     for token in tokens {
-        if token.span.start < position {
+        if token.span_start() < position {
             continue;
         }
-        let start = token.span.start;
+        let start = token.span_start();
         if token.token == Token::Other
             && token.slice == "@"
             && has(bytes, start + 1, b"@<")
@@ -710,7 +710,7 @@ fn rewrite_pest_raw_overlap_tokens<'t>(
             position = at_end;
             continue;
         }
-        position = token.span.end;
+        position = token.span_end();
         rewritten.push(token);
     }
     rewritten
@@ -2075,7 +2075,7 @@ mod tests {
         tokens
             .iter()
             .filter(|token| matches!(token.token, Token::DoubleDash | Token::TripleDash))
-            .map(|token| (token.token, token.span.start, token.span.end))
+            .map(|token| (token.token, token.span_start(), token.span_end()))
             .collect()
     }
 

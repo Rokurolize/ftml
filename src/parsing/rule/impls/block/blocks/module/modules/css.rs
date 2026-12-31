@@ -108,7 +108,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
         }
         if !wikidot_css_body_starts_on_new_line(parser) {
             let source = parser.full_text().inner();
-            let opener_end = parser.current().span.start;
+            let opener_end = parser.current().span_start();
             return success_value(
                 ModuleParseOutput::Element(text!(&source[opener_start..opener_end])),
                 Vec::new(),
@@ -116,7 +116,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
             );
         }
 
-        let body_start = parser.current().span.start;
+        let body_start = parser.current().span_start();
         let source = parser.full_text().inner();
         let mut body_probe = wikidot_css_body_probe(parser);
         match body_probe.get_body_text(&BLOCK_MODULE) {
@@ -139,7 +139,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                     }
                     parser.mark_wikidot_module_line_vanished();
                     let _ = get_css_body_text(parser)?;
-                    let owner_end = parser.current().span.start;
+                    let owner_end = parser.current().span_start();
                     let closer = wikidot_css_closer(source, body_start, owner_end)
                         .expect("empty closed CSS body has a module closer");
                     return success_value(
@@ -232,7 +232,7 @@ fn take_css_through_quoted_closer<'r, 't>(
 where
     'r: 't,
 {
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let source = parser.full_text().inner();
     let Some(closer) = wikidot_css_closer_after_quoted_module(source, body_start) else {
         return Ok(None);
@@ -244,7 +244,7 @@ where
             css_end -= 1;
         }
     }
-    while parser.current().span.start < closer.end {
+    while parser.current().span_start() < closer.end {
         parser.step()?;
     }
     Ok(Some(Element::Style(std::borrow::Cow::Borrowed(
@@ -361,7 +361,7 @@ fn wikidot_css_closer(source: &str, body_start: usize, owner_end: usize) -> Opti
 
 fn wikidot_css_body_starts_on_new_line(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let source_before_body = &source[..parser.current().span.start];
+    let source_before_body = &source[..parser.current().span_start()];
     let Some(opener_close) = source_before_body.rfind("]]") else {
         return false;
     };
@@ -454,7 +454,7 @@ impl CssModuleScan {
 
 fn wikidot_parser_starts_module(parser: &Parser<'_, '_>, module_name: &str) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if start > 0 && !source[..start].ends_with('\n') {
         return false;
     }
@@ -466,7 +466,7 @@ fn wikidot_parser_starts_module(parser: &Parser<'_, '_>, module_name: &str) -> b
 
 fn wikidot_parser_starts_any_module(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if start > 0 && !source[..start].ends_with('\n') {
         return false;
     }
@@ -1234,7 +1234,7 @@ mod targeted_batch6_tests {
         position: usize,
     ) -> Parser<'r, 't> {
         let mut parser = Parser::new(tokenization, page_info, settings);
-        while parser.current().span.start < position
+        while parser.current().span_start() < position
             && parser.current().token != Token::InputEnd
         {
             parser.step().unwrap();

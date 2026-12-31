@@ -49,7 +49,7 @@ fn parse_fn<'r, 't>(
     let source = parser.full_text().inner();
 
     if parser.settings().layout.legacy() && !parser.discarding_hidden_body() {
-        let head = &source[..parser.current().span.start];
+        let head = &source[..parser.current().span_start()];
         if head
             .rfind("[[")
             .and_then(|start| head[start + 2..].chars().next())
@@ -74,7 +74,7 @@ fn parse_fn<'r, 't>(
         };
 
     let mut arguments = parser.get_head_map_wikidot(&BLOCK_CODE, in_head)?;
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
 
     let mut language = arguments.get("type");
     if let Some(ref mut language) = language {
@@ -91,7 +91,8 @@ fn parse_fn<'r, 't>(
 
     let has_delayed_input = wikidot_candidate.as_ref().map_or_else(
         || {
-            parser.has_runtime_literal_in_range(opener_start..parser.current().span.start)
+            parser
+                .has_runtime_literal_in_range(opener_start..parser.current().span_start())
                 || parser.body_has_delayed_input(&BLOCK_CODE)
         },
         |candidate| {
@@ -154,7 +155,7 @@ fn parse_fn<'r, 't>(
     };
 
     if has_delayed_input {
-        let owner_end = parser.current().span.start;
+        let owner_end = parser.current().span_start();
         let generated = parser.generated_in_range(opener_start..owner_end);
         return success_elements(Element::Delayed(DelayedElement::shell(
             source,

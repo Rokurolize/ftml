@@ -75,18 +75,15 @@ fn try_consume_fn<'r, 't>(
 fn consume_run<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
     let current = parser.current();
     assert_eq!(current.token, Token::TripleDash);
-    debug!(
-        "Consuming Wikidot dash run of length {}",
-        current.slice.len()
-    );
+    debug!("Consuming Wikidot dash run of length {}", current.len());
 
     if parser.settings().layout.legacy() {
         return success_elements(text!(current.slice));
     }
 
-    let mut elements = Vec::with_capacity(current.slice.len() / 2);
-    let strike_count = current.slice.len() / 5;
-    let remainder = current.slice.len() % 5;
+    let mut elements = Vec::with_capacity(current.len() / 2);
+    let strike_count = current.len() / 5;
+    let remainder = current.len() % 5;
 
     for _ in 0..strike_count {
         elements.push(Element::Container(Container::new(

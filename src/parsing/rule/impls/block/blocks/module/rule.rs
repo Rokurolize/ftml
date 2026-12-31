@@ -87,7 +87,7 @@ where
     if has_body_end {
         let _ = parser.get_body_text(&BLOCK_MODULE)?;
     }
-    Ok(parser.current().span.start)
+    Ok(parser.current().span_start())
 }
 
 fn consume_module_body_or_closer<'r, 't>(
@@ -202,7 +202,7 @@ fn parse_fn<'r, 't>(
     let resolved_module = get_module_rule_with_name(subname);
     let owns_opener_line = resolved_module.is_some_and(|rule| rule.owns_opener_line);
     let (wikidot_boundary, has_nested_module) = if parser.settings().layout.legacy() {
-        let scan = scan_wikidot_module_boundary(parser, parser.current().span.start);
+        let scan = scan_wikidot_module_boundary(parser, parser.current().span_start());
         let nested = scan.has_nested_module;
         ((!nested).then_some(scan), nested)
     } else {
@@ -212,7 +212,7 @@ fn parse_fn<'r, 't>(
         && body_start == BlockBodyStart::NextPhysicalLine)
         .then(|| wikidot_boundary.as_ref().and_then(|scan| scan.closer))
         .flatten()
-        .filter(|closer| closer.start == parser.current().span.start)
+        .filter(|closer| closer.start == parser.current().span_start())
         .map(|closer| closer.start);
     let should_consult_plan = parser.settings().layout.legacy()
         && body_start == BlockBodyStart::NextPhysicalLine
@@ -267,7 +267,7 @@ fn parse_fn<'r, 't>(
                 body_end: closer_start,
             };
             let css = consume_wikidot_module_body_at(parser, closer)?;
-            parser.record_wikidot_module_end(parser.current().span.start);
+            parser.record_wikidot_module_end(parser.current().span_start());
             let elements =
                 Elements::from(super::modules::wikidot_css_output(css, arguments));
             return success_elements_with_paragraph_safety(false, elements, Vec::new());
@@ -280,7 +280,7 @@ fn parse_fn<'r, 't>(
                     body_end: closer_start,
                 };
                 let _ = consume_wikidot_module_body_at(parser, closer)?;
-                parser.record_wikidot_module_end(parser.current().span.start);
+                parser.record_wikidot_module_end(parser.current().span_start());
             }
             match resolved_module {
                 Some(module_rule) => invoke_module_rule(
@@ -366,7 +366,7 @@ fn parse_fn<'r, 't>(
                     return ok!(false; empty_runtime_module_element(subname, arguments));
                 };
                 parser.update(&probe);
-                parser.record_wikidot_module_end(parser.current().span.start);
+                parser.record_wikidot_module_end(parser.current().span_start());
                 return ok!(false; Element::Module(Module::Runtime {
                     name: cow!(subname),
                     arguments: arguments.into_raw_vec(),
@@ -381,7 +381,7 @@ fn parse_fn<'r, 't>(
             } else {
                 Cow::Borrowed("")
             };
-            parser.record_wikidot_module_end(parser.current().span.start);
+            parser.record_wikidot_module_end(parser.current().span_start());
             if is_standard_runtime {
                 return ok!(false; Element::Module(Module::Runtime {
                     name: cow!(subname),
@@ -441,7 +441,7 @@ fn invoke_module_rule<'r, 't>(
     let _ = parser.take_wikidot_module_empty_body();
 
     if parser.settings().layout.legacy() && !paragraph_safe {
-        parser.record_wikidot_module_end(parser.current().span.start);
+        parser.record_wikidot_module_end(parser.current().span_start());
     }
 
     let mut success =
@@ -716,14 +716,14 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let body_start = parser.current().span.start;
-    while parser.current().span.start < closer.start {
+    let body_start = parser.current().span_start();
+    while parser.current().span_start() < closer.start {
         if parser.current().token == Token::InputEnd {
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }
         parser.step()?;
     }
-    if parser.current().span.start != closer.start {
+    if parser.current().span_start() != closer.start {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
     let name = parser.get_end_block()?;
@@ -807,7 +807,7 @@ fn wikidot_extra_bracket_css_literal<'t>(
         return None;
     }
 
-    source.get(opener_start..parser.current().span.start)
+    source.get(opener_start..parser.current().span_start())
 }
 
 fn wikidot_unknown_module_error<'t>(name: &'t str) -> Element<'t> {
@@ -838,7 +838,7 @@ fn wikidot_unknown_module_error<'t>(name: &'t str) -> Element<'t> {
 }
 
 fn module_opener_has_leading_space(parser: &Parser<'_, '_>) -> bool {
-    let head = &parser.full_text().inner()[..parser.current().span.start];
+    let head = &parser.full_text().inner()[..parser.current().span_start()];
     head.rfind("[[").is_some_and(|start| {
         head[start + 2..]
             .chars()
@@ -861,14 +861,14 @@ mod tests {
 
         let tokenization = crate::tokenize("[[ x");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 3 {
+        while parser.current().span_start() < 3 {
             parser.step().expect("token before x");
         }
         assert!(module_opener_has_leading_space(&parser));
 
         let tokenization = crate::tokenize("[[x y");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 4 {
+        while parser.current().span_start() < 4 {
             parser.step().expect("token before y");
         }
         assert!(!module_opener_has_leading_space(&parser));
@@ -912,7 +912,7 @@ mod tests {
         while parser.current().token != Token::LeftBlockEnd {
             parser.step().expect("reach end block token");
         }
-        let closer_start = parser.current().span.start;
+        let closer_start = parser.current().span_start();
         let error = consume_wikidot_module_body_at(
             &mut parser,
             WikidotModuleCloser {
@@ -978,7 +978,7 @@ mod targeted_batch4_tests {
         let source = "[[ module";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 3 {
+        while parser.current().span_start() < 3 {
             parser.step().unwrap();
         }
         assert!(
@@ -1119,7 +1119,7 @@ mod targeted_batch6_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let body_start = source.find(".a").unwrap();
-        while parser.current().span.start < body_start {
+        while parser.current().span_start() < body_start {
             parser.step().unwrap();
         }
         parser.mark_wikidot_module_line_vanished();
@@ -1163,7 +1163,7 @@ mod targeted_batch6_tests {
         let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().unwrap();
         }
         parser.set_block(&BLOCK_MODULE);
@@ -1179,7 +1179,7 @@ mod targeted_batch6_tests {
         let source = "\u{5b}\u{5b}module Rate ]]body\u{5b}\u{5b}/module]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 16 {
+        while parser.current().span_start() < 16 {
             parser.step().unwrap();
         }
         assert!(matches!(
@@ -1190,7 +1190,7 @@ mod targeted_batch6_tests {
         let source = "\u{5b}\u{5b}module Rate]]body";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 15 {
+        while parser.current().span_start() < 15 {
             parser.step().unwrap();
         }
         assert!(
@@ -1285,7 +1285,7 @@ mod targeted_batch6_tests {
         ];
         let tokenization = crate::tokenize(source).with_tokens(tokens);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("step to module subname");
         }
         parser.set_block(&BLOCK_MODULE);

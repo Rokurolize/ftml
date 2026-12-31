@@ -36,7 +36,7 @@ fn try_consume_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let start_pos = parser.current().span.start;
+    let start_pos = parser.current().span_start();
     let at_bof_ws_only = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_none()
         && parser.full_text().inner()[..start_pos]
@@ -142,7 +142,7 @@ fn try_consume_fn<'r, 't>(
         if exited_quote && !paragraph_break && break_only_quote_row {
             return ok!(Element::LineBreaks(NonZeroU32::new(2).unwrap()));
         }
-        let line_start = parser.source_line_start_at(parser.current().span.start);
+        let line_start = parser.source_line_start_at(parser.current().span_start());
         if !paragraph_break {
             parser.mark_wikidot_break_join_head(line_start);
         }
@@ -227,7 +227,7 @@ where
 {
     match parser.current().token {
         Token::TripleDash => {
-            parser.current().slice.len() >= 4
+            parser.token_slice(parser.current()).len() >= 4
                 && parser.look_ahead(0).is_some_and(|token| {
                     matches!(
                         token.token,
@@ -248,7 +248,9 @@ where
                 is_wikidot_block_level_tag(&head.name)
                     && (!needs_wikidot_closer(&head.name)
                         || parser
-                            .wikidot_block_pair_at_head_byte(parser.current().span.start)
+                            .wikidot_block_pair_at_head_byte(
+                                parser.current().span_start(),
+                            )
                             .is_some())
             })
         }
@@ -260,7 +262,7 @@ where
                         && (!needs_wikidot_opener(&head.name)
                             || parser
                                 .wikidot_block_pair_at_closer_byte(
-                                    parser.current().span.start,
+                                    parser.current().span_start(),
                                 )
                                 .is_some())
                 })
@@ -403,7 +405,7 @@ fn strip_same_depth_quote_prefix<'r, 't>(
     };
     let mut skipped_bare_empty = false;
     while parser.current().token == Token::Quote
-        && parser.current().slice.len() == active_depth
+        && parser.token_slice(parser.current()).len() == active_depth
     {
         if let Some(outcome) = quoted_pre_break_line_rule(parser) {
             return Ok(outcome);
@@ -499,7 +501,7 @@ fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let rest = &source[parser.current().span.start..];
+    let rest = &source[parser.current().span_start()..];
     let pluses = rest.bytes().take_while(|byte| *byte == b'+').count();
     if !(1..=6).contains(&pluses) {
         return false;
@@ -512,7 +514,7 @@ fn wikidot_current_is_valid_heading(parser: &Parser<'_, '_>) -> bool {
 #[inline(never)]
 fn wikidot_current_is_valid_hr(parser: &Parser<'_, '_>) -> bool {
     parser.current().token == Token::TripleDash
-        && parser.current().slice.len() >= 4
+        && parser.token_slice(parser.current()).len() >= 4
         && parser.look_ahead(0).is_some_and(|token| {
             matches!(
                 token.token,
@@ -566,9 +568,9 @@ fn wikidot_heading_owns_underscore(parser: &Parser<'_, '_>) -> bool {
         parser
             .look_ahead(0)
             .filter(|token| token.token == Token::Underscore)
-            .map(|token| token.span.start)
+            .map(|token| token.span_start())
     } else if parser.current().token == Token::Underscore {
-        Some(parser.current().span.start)
+        Some(parser.current().span_start())
     } else {
         None
     };

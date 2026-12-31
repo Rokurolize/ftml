@@ -96,7 +96,7 @@ fn wikidot_control_before_unlabeled_footnote(source: &str, start: usize) -> bool
 
 fn wikidot_crossed_heading_close_on_line(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let end = source[start..]
         .find('\n')
         .map_or(source.len(), |offset| start + offset);
@@ -200,7 +200,7 @@ pub(super) fn consume_header_once<'r, 't>(
     while parser.current().token == Token::DiscardedControl {
         parser.step()?;
     }
-    let content_start = parser.current().span.start;
+    let content_start = parser.current().span_start();
 
     let close = [
         ParseCondition::current(Token::InputEnd),
@@ -224,7 +224,7 @@ pub(super) fn consume_header_once<'r, 't>(
     let collected = if parser.settings().layout.legacy()
         && parser.in_native_blockquote_line()
         && parser.current().token == Token::Other
-        && parser.current().slice == "`"
+        && parser.token_slice(parser.current()) == "`"
         && crate::parsing::rule::impls::backtick_starts_rawold(parser)
     {
         let output = crate::parsing::rule::impls::RULE_RAWOLD.try_consume(parser)?;
@@ -326,7 +326,7 @@ pub(super) fn consume_header_once<'r, 't>(
             ));
             return ok!(false; Elements::Single(empty_heading), all_errors);
         }
-        let heading_line_start = parser.source_line_start_at(heading_token.span.start);
+        let heading_line_start = parser.source_line_start_at(heading_token.span_start());
         if parser.wikidot_break_join_head(heading_line_start) {
             let empty_heading = Element::Container(Container::new(
                 ctype,
@@ -443,7 +443,7 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
     close: &[ParseCondition],
 ) -> ParseResult<'r, 't, CollectedHeading<'t>> {
     let replacement_merge = {
-        let rest = &parser.full_text().inner()[parser.current().span.start..];
+        let rest = &parser.full_text().inner()[parser.current().span_start()..];
         let line_end = rest.find('\n').unwrap_or(rest.len());
         rest[..line_end].contains('\u{0001}')
     };
@@ -454,7 +454,7 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
         return collect_wikidot_replacement_merged_heading(parser, ctype, close);
     }
     if parser.settings().layout.legacy() && !parser.discarding_hidden_body() {
-        let from = parser.current().span.start;
+        let from = parser.current().span_start();
         let collapsible_head = parser.wikidot_heading_collapsible_head(from);
         let closers = if collapsible_head.is_some() {
             Vec::new()
@@ -489,7 +489,7 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
         }
     }
 
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     if parser.settings().layout.legacy()
         && let Some(line_end) = parser.full_text().inner()[start..].find('\n')
     {
@@ -498,7 +498,7 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
         conditions.push(ParseCondition::AtSourceByte(next_line));
         let line = collect_consume_before(parser, RULE_HEADER, &conditions, &[], None)?;
         let ((mut elements, _), mut errors, mut paragraph_safe) = line.into();
-        if parser.current().span.start < next_line
+        if parser.current().span_start() < next_line
             || !elements.last().is_some_and(is_explicit_list)
         {
             let rest = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
@@ -582,7 +582,7 @@ fn collect_deleting_list_closers<'r, 't>(
                 paragraph_safe,
             ));
         }
-        let start = parser.current().span.start;
+        let start = parser.current().span_start();
         if start >= byte {
             // Delete the closer (zero-width in the heading like it is in
             // live: h1 `h[[/li]] y` renders `h y`) and keep collecting.
@@ -656,7 +656,9 @@ where
     let mut scan = parser.clone();
     scan.step().ok()?;
     if scan.current().token != Token::Identifier
-        || !scan.current().slice.eq_ignore_ascii_case("collapsible")
+        || !scan
+            .token_slice(scan.current())
+            .eq_ignore_ascii_case("collapsible")
     {
         return None;
     }
@@ -731,23 +733,23 @@ fn collect_split_wikidot_heading<'r, 't>(
         if Some(byte) == collapsible_head {
             break;
         }
-        if parser.current().span.start < byte {
+        if parser.current().span_start() < byte {
             break;
         }
 
         let kind = closers[index].2;
-        let start = parser.current().span.start;
+        let start = parser.current().span_start();
         let mut probe = parser.clone();
         if probe.get_end_block().is_err() {
             break;
         }
         parser.update(&probe);
-        let end = parser.current().span.start;
+        let end = parser.current().span_start();
         let raw: Cow<'t, str> = Cow::Borrowed(&source[start..end]);
         toc.push(Element::Text(raw));
         if kind == WikidotBlockKind::Collapsible
             && parser.current().token == Token::Whitespace
-            && parser.current().slice == " "
+            && parser.token_slice(parser.current()) == " "
         {
             parser.step()?;
         }
@@ -1246,7 +1248,7 @@ fn wikidot_heading_content_inner(
 
 fn indented_after_quote_marker(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let line_start = source[..start].rfind('\n').map_or(0, |offset| offset + 1);
     let prefix = &source[line_start..start];
     let Some(marker) = prefix.rfind('>') else {
@@ -1265,7 +1267,7 @@ fn indented_after_quote_marker(parser: &Parser<'_, '_>) -> bool {
 fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    if parser.wikidot_footnote_zone_blocks(parser.current().span.start) {
+    if parser.wikidot_footnote_zone_blocks(parser.current().span_start()) {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
@@ -2149,7 +2151,7 @@ mod targeted_header_batch5_tests {
         let mut tokens: Vec<_> = base
             .tokens()
             .iter()
-            .filter(|token| token.token != Token::InputStart && token.span.start < 11)
+            .filter(|token| token.token != Token::InputStart && token.span_start() < 11)
             .cloned()
             .collect();
         tokens.push(tok(Token::InputEnd, "", source.len()..source.len()));

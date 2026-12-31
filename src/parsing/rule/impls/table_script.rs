@@ -35,13 +35,13 @@ pub(super) fn try_consume_cell_crossing_script<'r, 't>(
 where
     'r: 't,
 {
-    let delimiter = match parser.current().slice.as_bytes() {
+    let delimiter = match parser.token_slice(parser.current()).as_bytes() {
         [b',', b',', ..] => b',',
         [b'^', b'^', ..] => b'^',
         _ => return Ok(None),
     };
     let source = parser.full_text().inner();
-    let open = parser.current().span.start;
+    let open = parser.current().span_start();
     if open < *searched_until || !script_crosses_cell(source, open, searched_until) {
         return Ok(None);
     }
@@ -50,7 +50,7 @@ where
     let mut body = Vec::new();
     let mut errors = Vec::new();
     let mut paragraph_break = false;
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     parser.step()?;
     if opener_end > body_start {
         body.push(text!(&source[body_start..opener_end]));

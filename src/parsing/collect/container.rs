@@ -166,6 +166,6 @@ mod tests {
         assert_eq!(container.elements(), &[text!("alpha")]);
         assert!(container.attributes().get().is_empty());
 
-        assert_eq!(parser.current().slice, "tail");
+        assert_eq!(parser.token_slice(parser.current()), "tail");
     }
 }

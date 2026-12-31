@@ -101,7 +101,7 @@ fn parse_fn<'r, 't>(
             } else if leading_ws_count < 2 {
                 return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
             } else {
-                let head_end = parser.current().span.start;
+                let head_end = parser.current().span_start();
                 let head_close_start = head_end.saturating_sub(2);
                 let raw_body = parser
                     .full_text()

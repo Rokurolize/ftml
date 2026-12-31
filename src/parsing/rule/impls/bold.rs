@@ -45,7 +45,7 @@ fn try_consume_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> ParseResult<'r, 't, Elements<'t>> {
     debug!("Trying to create bold (strong) container");
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     let in_anchor_body = parser.in_wikidot_anchor_body();
     if parser.current().token == Token::BulletItem {
         return try_consume_split_delimiter(parser);
@@ -88,7 +88,7 @@ fn try_consume_fn<'r, 't>(
     ];
     let ctype = ContainerType::Bold;
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let mut collected =
         collect_container(parser, RULE_BOLD, ctype, &close, &invalid, None)?;
     let body_has_control =
@@ -112,7 +112,7 @@ fn closes_bold_of_previous_item(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() {
         return false;
     }
-    parser.wikidot_bold_closes_previous_item(parser.current().span.start)
+    parser.wikidot_bold_closes_previous_item(parser.current().span_start())
 }
 
 /// Offsets of the bold delimiters that open a list item and close bold left open by the item above.
@@ -463,7 +463,7 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     } else {
         return None;
     };
-    if parser.current().span.end != tokens[0].span.start {
+    if parser.current().span_end() != tokens[0].span_start() {
         return None;
     }
     let mut index = skip_breaks(tokens, 3);
@@ -496,7 +496,7 @@ fn empty_list_bold_after(parser: &Parser<'_, '_>) -> Option<usize> {
     if tokens[index].token != Token::Bold {
         return None;
     }
-    if tokens[close_right].span.end != tokens[index].span.start {
+    if tokens[close_right].span_end() != tokens[index].span_start() {
         return None;
     }
     Some(index + 1)
@@ -507,7 +507,7 @@ fn try_consume_split_delimiter<'r, 't>(
 ) -> ParseResult<'r, 't, Elements<'t>> {
     let in_anchor_body = parser.in_wikidot_anchor_body();
     let inside_note = parser.in_note()
-        || parser.wikidot_note_pair_encloses(parser.current().span.start);
+        || parser.wikidot_note_pair_encloses(parser.current().span_start());
     let Some(split_match) = split_delimiter_end(
         TokenWindow::at(parser),
         SegmentCtx::from_parser(parser),
@@ -522,7 +522,7 @@ fn try_consume_split_delimiter<'r, 't>(
         ReachableCloseMode::Standard,
         None,
     )?;
-    while parser.current().span.start < split_match.consume_end
+    while parser.current().span_start() < split_match.consume_end
         && parser.current().token != Token::InputEnd
     {
         parser.step()?;

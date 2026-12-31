@@ -34,7 +34,7 @@ fn try_consume_fn<'r, 't>(
     debug!("Consuming tokens until end of comment");
 
     let opener_at_line_start = parser.start_of_line();
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     let indented_comment_only_lead = !opener_at_line_start && {
         let source = parser.full_text().inner();
         let line_start = source[..opener_start]
@@ -86,14 +86,14 @@ fn try_consume_fn<'r, 't>(
             && let Some(matched) = match_wikidot_iftags_in_comment(parser)
         {
             if matched.include_body {
-                while parser.current().span.start < matched.head_end
+                while parser.current().span_start() < matched.head_end
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step()?;
                 }
                 pending_iftags_swallows.push(matched.closer_start);
             } else {
-                while parser.current().span.start < matched.closer_end
+                while parser.current().span_start() < matched.closer_end
                     && parser.current().token != Token::InputEnd
                 {
                     parser.step()?;
@@ -111,7 +111,7 @@ fn try_consume_fn<'r, 't>(
             _ if let Some(token_count) = comment_closer_token_count(parser) => {
                 trace!("Reached Wikidot comment closer, returning");
                 parser.step_n(token_count)?;
-                let close_end = parser.current().span.start;
+                let close_end = parser.current().span_start();
                 if close_end >= "--]".len()
                     && parser.comment_literal_region_contains(close_end - "--]".len())
                 {
@@ -189,7 +189,7 @@ fn try_consume_fn<'r, 't>(
 /// ftml-batch-verify-20261208-145131-34b23a92 (revision 1548882406).
 fn swallow_comment_followed_block_head(parser: &mut Parser<'_, '_>, close_end: usize) {
     if parser.current().token != Token::LeftBlock
-        || parser.current().span.start != close_end
+        || parser.current().span_start() != close_end
     {
         return;
     }
@@ -210,7 +210,7 @@ fn swallow_comment_followed_block_head(parser: &mut Parser<'_, '_>, close_end: u
     ) {
         return;
     }
-    while parser.current().span.start < head_end
+    while parser.current().span_start() < head_end
         && parser.current().token != Token::InputEnd
         && parser.step().is_ok()
     {}
@@ -250,12 +250,12 @@ where
     {
         return None;
     }
-    let spec_start = name_token.span.end;
+    let spec_start = name_token.span_end();
     probe.step().ok()?;
 
     let spec_end = loop {
         match probe.current().token {
-            Token::RightBlock | Token::RightLink => break probe.current().span.start,
+            Token::RightBlock | Token::RightLink => break probe.current().span_start(),
             Token::LineBreak
             | Token::ParagraphBreak
             | Token::InputEnd
@@ -285,14 +285,14 @@ where
         );
 
     probe.step().ok()?;
-    let head_end = probe.current().span.start;
+    let head_end = probe.current().span_start();
     let closer_start = probe.wikidot_iftags_pairing_end().0?;
-    while probe.current().span.start < closer_start
+    while probe.current().span_start() < closer_start
         && probe.current().token != Token::InputEnd
     {
         probe.step().ok()?;
     }
-    if probe.current().span.start != closer_start
+    if probe.current().span_start() != closer_start
         || probe.current().token != Token::LeftBlockEnd
     {
         unreachable!("iftags closer matched by pairing scan");
@@ -301,9 +301,9 @@ where
     let closer_end = loop {
         match probe.current().token {
             Token::RightBlock | Token::RightLink => {
-                let token_end = probe.current().span.end;
+                let token_end = probe.current().span_end();
                 break match probe.step() {
-                    Ok(_) => probe.current().span.start,
+                    Ok(_) => probe.current().span_start(),
                     Err(_) => token_end,
                 };
             }
@@ -334,7 +334,7 @@ fn indented_comment_followed_by_table_or_deflist(parser: &Parser<'_, '_>) -> boo
         return false;
     }
     let source = probe.full_text().inner();
-    let next_start = probe.current().span.start;
+    let next_start = probe.current().span_start();
     let rest = &source[next_start..];
     let line_end = rest.find('\n').unwrap_or(rest.len());
     let next_line = &rest[..line_end];
@@ -671,7 +671,7 @@ mod targeted_comment_tests {
                 let mut probe = parser.clone();
                 swallow_comment_followed_block_head(
                     &mut probe,
-                    parser.current().span.end,
+                    parser.current().span_end(),
                 );
                 if parser.current().token == Token::InputEnd {
                     break;
@@ -832,7 +832,7 @@ mod targeted_comment_batch4_more_tests {
                 .iter()
                 .find(|token| token.token == Token::LeftBlockEnd)
             {
-                parser.set_wikidot_iftags_body_end(Some(closer.span.start));
+                parser.set_wikidot_iftags_body_end(Some(closer.span_start()));
                 let _ = RULE_COMMENT.try_consume(&mut parser);
                 parser.set_wikidot_iftags_body_end(None);
             }
@@ -930,7 +930,7 @@ mod targeted_comment_batch4_more_tests {
             assert_ne!(parser.current().token, Token::InputEnd);
             parser.step().expect("left block");
         }
-        let close_end = parser.current().span.start;
+        let close_end = parser.current().span_start();
         swallow_comment_followed_block_head(&mut parser, close_end);
         assert_eq!(parser.current().token, Token::LeftBlock);
     }

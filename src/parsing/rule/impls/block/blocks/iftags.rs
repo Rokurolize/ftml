@@ -80,7 +80,7 @@ fn literal_span_gate<'r, 't>(
         };
     }
 
-    let end = parser.current().span.start;
+    let end = parser.current().span_start();
     let (elements, paragraph_split) =
         literal_unit_elements(text, start, end, &line_breaks);
     let mut success = crate::parsing::ParseSuccess::new(elements, Vec::new(), true);
@@ -99,8 +99,8 @@ fn record_line_break(parser: &Parser<'_, '_>, line_breaks: &mut Vec<LiteralLineB
     let token = parser.current();
     if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
         line_breaks.push(LiteralLineBreak {
-            start: token.span.start,
-            end: token.span.end,
+            start: token.span_start(),
+            end: token.span_end(),
             is_paragraph_break: token.token == Token::ParagraphBreak,
         });
     }
@@ -280,7 +280,8 @@ fn advance_to_source_byte<'r, 't>(
     parser: &mut Parser<'r, 't>,
     byte: usize,
 ) -> Result<(), ParseError> {
-    while parser.current().token != Token::InputEnd && parser.current().span.start < byte
+    while parser.current().token != Token::InputEnd
+        && parser.current().span_start() < byte
     {
         parser.step()?;
     }
@@ -299,12 +300,12 @@ where
     }
 
     let source = parser.full_text().inner();
-    let spec_start = parser.current().span.start;
+    let spec_start = parser.current().span_start();
     let mut probe = parser.clone();
     let (spec_end, head_end) = loop {
         let token = probe.current();
         match token.token {
-            Token::RightBlock => break (token.span.start, token.span.end),
+            Token::RightBlock => break (token.span_start(), token.span_end()),
             Token::RightLink
             | Token::LineBreak
             | Token::ParagraphBreak
@@ -414,14 +415,16 @@ where
         {
             unreachable!("next_name already matched iftags identifier");
         }
-        let spec_start = name_token.span.end;
+        let spec_start = name_token.span_end();
         if probe.step().is_err() {
             return false;
         }
 
         let spec_end = loop {
             match probe.current().token {
-                Token::RightBlock | Token::RightLink => break probe.current().span.start,
+                Token::RightBlock | Token::RightLink => {
+                    break probe.current().span_start();
+                }
                 Token::LineBreak
                 | Token::ParagraphBreak
                 | Token::InputEnd
@@ -460,7 +463,7 @@ where
         };
 
         loop {
-            if probe.current().span.start >= pairing_end {
+            if probe.current().span_start() >= pairing_end {
                 break;
             }
             if probe.current().token == Token::InputEnd
@@ -478,7 +481,7 @@ where
                 unreachable!();
             }
         }
-        if probe.current().span.start != pairing_end
+        if probe.current().span_start() != pairing_end
             || probe.current().token != Token::LeftBlockEnd
             || probe.at_hard_body_end_boundary()
             || (probe.discarding_hidden_body() && probe.at_hidden_body_boundary())
@@ -566,7 +569,7 @@ fn parse_fn<'r, 't>(
                 .full_text()
                 .inner()
                 .as_bytes()
-                .get(parser.current().span.end),
+                .get(parser.current().span_end()),
             Some(b'\n') | Some(b'\r'),
         );
     let whitespace_only_body = !head_fused
@@ -635,12 +638,12 @@ fn parse_fn<'r, 't>(
 
     let result = if !include_body {
         trace!("Conditions failed, skipping hidden body");
-        let hidden_start = parser.current().span.start;
+        let hidden_start = parser.current().span_start();
         match parser
             .discard_body_elements_with_literal_quote_context(&BLOCK_IFTAGS, body_start)
         {
             Ok(_) => {
-                let hidden_end = parser.current().span.start;
+                let hidden_end = parser.current().span_start();
                 let generated = parser.generated_in_range(hidden_start..hidden_end);
                 let suppressed = Element::Delayed(DelayedElement::suppressed(&generated));
                 let pre_break = !parser
@@ -650,7 +653,7 @@ fn parse_fn<'r, 't>(
                         opener_start,
                     );
                 let plain_break = parser.current().token == Token::LineBreak
-                    && !parser.current().slice.starts_with('\\');
+                    && !parser.token_slice(parser.current()).starts_with('\\');
                 let spaced_next = (parser.current().token == Token::Whitespace)
                     .then(|| parser.look_ahead(0))
                     .flatten()
@@ -667,7 +670,7 @@ fn parse_fn<'r, 't>(
                     ));
                 if pre_break && spaced_para_end && parser.settings().layout.legacy() {
                     parser.mark_virtual_start_of_line();
-                    parser.record_virtual_gate_end(parser.current().span.start);
+                    parser.record_virtual_gate_end(parser.current().span_start());
                     let mut success = crate::parsing::ParseSuccess::new(
                         Elements::Multiple(vec![
                             Element::LineBreak,
@@ -686,7 +689,7 @@ fn parse_fn<'r, 't>(
                     && parser.settings().layout.legacy()
                 {
                     parser.mark_virtual_start_of_line();
-                    parser.record_virtual_gate_end(parser.current().span.start);
+                    parser.record_virtual_gate_end(parser.current().span_start());
                     let mut elements = Vec::new();
                     if pre_break && spaced_line_break {
                         elements.push(Element::LineBreak);
@@ -718,7 +721,7 @@ fn parse_fn<'r, 't>(
                 {
                     parser.mark_virtual_start_of_line();
                     if parser.settings().layout.legacy() {
-                        parser.record_virtual_gate_end(parser.current().span.start);
+                        parser.record_virtual_gate_end(parser.current().span_start());
                     }
                     ok!(true; Elements::Multiple(vec![Element::LineBreak, suppressed]), Vec::new())
                 } else {
@@ -852,7 +855,9 @@ fn parse_fn<'r, 't>(
                     } else {
                         match parser.current().token {
                             Token::LineBreak
-                                if !parser.current().slice.starts_with('\\') =>
+                                if !parser
+                                    .token_slice(parser.current())
+                                    .starts_with('\\') =>
                             {
                                 parser.step()?;
                                 trail_paragraph_break = true;
@@ -862,7 +867,7 @@ fn parse_fn<'r, 't>(
                                     && parser
                                         .full_text()
                                         .inner()
-                                        .get(..parser.current().span.start)
+                                        .get(..parser.current().span_start())
                                         .is_some_and(|before| {
                                             before.ends_with([' ', '\t'])
                                         }) =>
@@ -885,7 +890,7 @@ fn parse_fn<'r, 't>(
 
                 if insulated_tail_para
                     && parser.current().token == Token::LineBreak
-                    && !parser.current().slice.starts_with('\\')
+                    && !parser.token_slice(parser.current()).starts_with('\\')
                 {
                     segments.push(vec![
                         Element::Delayed(DelayedElement::typography_boundary()),
@@ -897,14 +902,18 @@ fn parse_fn<'r, 't>(
                 } else if !trail_paragraph_break
                     && segments.last().is_some_and(|segment| segment.is_empty())
                     && parser.current().token == Token::LineBreak
-                    && !parser.current().slice.starts_with('\\')
+                    && !parser.token_slice(parser.current()).starts_with('\\')
                 {
                     parser.step()?;
                 }
 
                 if insulated_tail_break {
                     match parser.current().token {
-                        Token::LineBreak if !parser.current().slice.starts_with('\\') => {
+                        Token::LineBreak
+                            if !parser
+                                .token_slice(parser.current())
+                                .starts_with('\\') =>
+                        {
                             parser.step()?;
                             trail_elements.push(Element::LineBreak);
                         }
@@ -1093,7 +1102,7 @@ fn parse_fn<'r, 't>(
         && parser.native_blockquote_depth().is_none()
         && !parser.discarding_hidden_body()
         && parser.current().token == Token::LeftBlockEnd
-        && parser.current().span.start < designated
+        && parser.current().span_start() < designated
         && parser.at_body_end_boundary()
     {
         parser.push_pending_iftags_end_swallow(designated);
@@ -1106,13 +1115,13 @@ fn parse_fn<'r, 't>(
     if opener_at_line_start && result_is_invisible(&result) {
         parser.mark_virtual_start_of_line();
         if parser.settings().layout.legacy() {
-            parser.record_virtual_gate_end(parser.current().span.start);
+            parser.record_virtual_gate_end(parser.current().span_start());
         }
     }
     if let Ok(success) = result.as_ref()
         && !success.paragraph_safe
         && parser.current().token == Token::LineBreak
-        && !parser.current().slice.starts_with('\\')
+        && !parser.token_slice(parser.current()).starts_with('\\')
     {
         parser.step()?;
     }
@@ -1831,7 +1840,7 @@ mod targeted_iftags_tests {
         let source = "[[iftags +tag [!--x--]]body[[/iftags]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().expect("advance into iftags head");
         }
         assert!(!iftags_head_keeps_inline_body(&parser));
@@ -1839,7 +1848,7 @@ mod targeted_iftags_tests {
         let source = "[[iftags +tag]]body[[/iftags]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().expect("advance into iftags head");
         }
         assert!(iftags_head_keeps_inline_body(&parser));
@@ -1929,7 +1938,7 @@ mod targeted_iftags_tests {
         assert!(!opener_starts_line(&parser, "iftags", 0));
         let tokenization = crate::tokenize("[[iftags +tag [!--x--]]body[[/iftags]]");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().expect("advance into head");
         }
         assert!(!iftags_head_keeps_inline_body(&parser));
@@ -1939,7 +1948,7 @@ mod targeted_iftags_tests {
         };
         let tokenization = crate::tokenize("[[iftags +tag]]body[[/iftags]]");
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < 8 {
+        while parser.current().span_start() < 8 {
             parser.step().expect("advance into head");
         }
         assert!(iftags_head_keeps_inline_body(&parser));
@@ -2137,7 +2146,7 @@ mod targeted_iftags_tests {
             .iter()
             .filter(|token| {
                 !(token.token == Token::Whitespace
-                    && token.span.start == source.len() - 1)
+                    && token.span_start() == source.len() - 1)
             })
             .cloned()
             .collect();
@@ -2159,7 +2168,7 @@ mod targeted_iftags_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance to head spec");
         }
         assert!(parse_fn(&mut parser, "iftags", 0, false, false, true).is_err());
@@ -2171,7 +2180,7 @@ mod targeted_iftags_tests {
             0,
             &crate::render::SHARED_HANDLE,
         );
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance to head spec");
         }
         parser.install_quote_body_cursor(1);
@@ -2212,7 +2221,7 @@ mod targeted_iftags_tests {
         let opener_start = source.find("\u{5b}\u{5b}iftags").expect("iftags opener");
         let mut head_start = opener_start + 8;
         head_start += usize::from(source.as_bytes().get(head_start) == Some(&b' '));
-        while parser.current().span.start < head_start {
+        while parser.current().span_start() < head_start {
             parser.step().expect("advance to head spec");
         }
         parse_fn(&mut parser, "iftags", opener_start, false, false, true)
@@ -2251,13 +2260,13 @@ mod targeted_iftags_tests {
             .iter()
             .filter(|token| {
                 !(token.token == Token::Whitespace
-                    && token.span.start == source.len() - 1)
+                    && token.span_start() == source.len() - 1)
             })
             .cloned()
             .collect();
         let custom = tokenization.with_tokens(tokens);
         let mut parser = Parser::new(&custom, &tagged, &settings);
-        while parser.current().span.start < 9 {
+        while parser.current().span_start() < 9 {
             parser.step().expect("advance to head spec");
         }
         let _ = parse_fn(&mut parser, "iftags", 0, false, false, true);
@@ -2273,7 +2282,7 @@ mod targeted_iftags_tests {
             .map(|offset| opener + offset + 2)
             .expect("iftags head");
         let mut parser = Parser::new(&tokenization, &tagged, &settings);
-        while parser.current().span.start < head_end {
+        while parser.current().span_start() < head_end {
             parser.step().expect("advance to body");
         }
         parser.set_native_blockquote_depth(Some(1));

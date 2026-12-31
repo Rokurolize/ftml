@@ -122,7 +122,7 @@ where
 
     let state = parser.get_mutable_state();
     let mut candidate = parser.clone();
-    let opener_start = candidate.current().span.start;
+    let opener_start = candidate.current().span_start();
     let parsed: Result<Option<Element<'t>>, ParseError> = (|| {
         let crate::parsing::rule::impls::block::BlockHeadName {
             name,
@@ -178,7 +178,7 @@ fn first_matching_close_is_unprefixed(
         ListType::Numbered => '#',
         ListType::Generic => return false,
     };
-    let source = &parser.full_text().inner()[parser.current().span.start..];
+    let source = &parser.full_text().inner()[parser.current().span_start()..];
     for line in source.lines() {
         crate::work::record_work(1);
         let line = line.trim_end_matches([' ', '\t', '\r']);
@@ -851,7 +851,7 @@ where
     'r: 't,
 {
     let entry_parser = parser.clone();
-    let head_byte = entry_parser.current().span.start;
+    let head_byte = entry_parser.current().span_start();
     let crate::parsing::rule::impls::block::BlockHeadName {
         name,
         in_head,
@@ -1060,7 +1060,7 @@ where
             if parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
                 && parser.wikidot_stack_accepts_table_cell_end()
-                && parser.wikidot_flat_pair_open_at(parser.current().span.start)
+                && parser.wikidot_flat_pair_open_at(parser.current().span_start())
             {
                 return Ok(true);
             }
@@ -1358,7 +1358,7 @@ pub(crate) fn consumed_closer_line_marker(
 
 fn list_head_line_has_text(parser: &Parser<'_, '_>) -> bool {
     let source = parser.full_text().inner();
-    let line = source[parser.current().span.start..]
+    let line = source[parser.current().span_start()..]
         .split('\n')
         .next()
         .unwrap_or_default();
@@ -1397,7 +1397,7 @@ fn lost_owner_list_body_is_unowned(
     skip_blank_lines: bool,
 ) -> bool {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let Some(offset) = source[start..].find('\n') else {
         return false;
     };
@@ -1421,7 +1421,7 @@ fn lost_owner_list_body_is_unowned(
 /// shapes); the enclosing run marker is not authoritative.
 fn lost_owner_list_body_sibling_items_ltype(parser: &Parser<'_, '_>) -> Option<ListType> {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start.min(source.len());
+    let start = parser.current().span_start().min(source.len());
     let offset = source[start..].find('\n')?;
     let body_start = start + offset + 1;
     let line = source[body_start..].lines().next()?.trim_start();
@@ -1862,7 +1862,7 @@ where
             }
             if candidate.current().token == Token::InputEnd {
                 let source = parser.full_text().inner();
-                let head_start = entry.current().span.start.min(source.len());
+                let head_start = entry.current().span_start().min(source.len());
                 let is_ordered =
                     source[head_start..].strip_prefix("[[").is_some_and(|rest| {
                         rest.get(..2)
@@ -1911,7 +1911,7 @@ where
     let mut closer_hash_marker = false;
     if dissolve_run.is_some() {
         let source = parser.full_text().inner();
-        let end = candidate.current().span.start.min(source.len());
+        let end = candidate.current().span_start().min(source.len());
         // Item 88 follow-up (closer-line anchor): a hash marker on the
         // consumed closer's line anchors like a numbered item close on
         // live, so the enclosing numbered list re-emits an anchor chrome
@@ -1984,7 +1984,7 @@ where
     let mut quote_loose_control = None;
     if quote_owner && decompose_siblings.is_none() && dissolve_run.is_none() {
         let source = parser.full_text().inner();
-        let head_start = entry.current().span.start;
+        let head_start = entry.current().span_start();
         let line_end = source[head_start..]
             .find('\n')
             .map_or(source.len(), |offset| head_start + offset);
@@ -2020,7 +2020,7 @@ where
             });
         }
     }
-    let scored_head = entry.full_text().inner()[entry.current().span.start..]
+    let scored_head = entry.full_text().inner()[entry.current().span_start()..]
         .get(..5)
         .is_some_and(|head| head.eq_ignore_ascii_case("[[ol_"));
     let flipped_numbered = matches!(
@@ -2089,7 +2089,7 @@ where
         });
     let formation_unstarred = !starred_list_closer_in_source(
         &parser.full_text().inner()
-            [entry.current().span.start..parser.current().span.start],
+            [entry.current().span_start()..parser.current().span_start()],
     );
     if stash_anchor && let Some(Element::List { attributes, .. }) = elements.first() {
         let anchor = Element::List {
@@ -2142,7 +2142,7 @@ where
         && decompose_siblings.is_none()
     {
         let items = dissolve_list_items(elements.into_iter().next(), flipped_numbered);
-        let dissolve_head = entry.current().span.start;
+        let dissolve_head = entry.current().span_start();
         let dissolved_run_items: Vec<(usize, ListType, Vec<Element<'t>>)> = items
             .into_iter()
             .map(|item| match item {
@@ -2261,7 +2261,7 @@ where
     let mut scan = parser.clone();
     let mut visited = Vec::new();
     loop {
-        let token_start = scan.current().span.start;
+        let token_start = scan.current().span_start();
         let start_of_line = scan.start_of_line();
         if let Some(outcome) = scan.lost_owner_scan_outcome((
             close_name,
@@ -2285,7 +2285,7 @@ where
 
         if let Some(literal_end) = scan.lost_owner_literal_range_end(token_start) {
             while scan.current().token != Token::InputEnd
-                && scan.current().span.start < literal_end
+                && scan.current().span_start() < literal_end
             {
                 scan.step()?;
             }
@@ -2381,7 +2381,7 @@ fn append_residual_list_close<'t>(elements: &mut Vec<Element<'t>>, ltype: ListTy
 fn current_line_has_quote_owner(parser: &Parser<'_, '_>, required_depth: usize) -> bool {
     parser.start_of_line()
         && parser.current().token == Token::Quote
-        && parser.current().slice.len() >= required_depth
+        && parser.token_slice(parser.current()).len() >= required_depth
 }
 
 fn consume_matching_close<'r, 't>(
@@ -2423,12 +2423,12 @@ where
                 continue;
             }
             let source = close.full_text().inner();
-            let start = close.current().span.start;
+            let start = close.current().span_start();
             let end = source[start..]
                 .find('\n')
                 .map_or(source.len(), |offset| start + offset);
             *close_tail = Some(Cow::Borrowed(source[start..end].trim_end_matches('\r')));
-            while close.current().span.start < end
+            while close.current().span_start() < end
                 && close.current().token != Token::InputEnd
             {
                 close.step()?;
@@ -2463,7 +2463,7 @@ fn consume_owner_prefix(
     match owner {
         LineOwner::Quote { depth } => {
             if parser.current().token != Token::Quote
-                || parser.current().slice.len() != depth
+                || parser.token_slice(parser.current()).len() != depth
             {
                 return Ok(false);
             }
@@ -2482,7 +2482,7 @@ fn consume_owner_prefix(
         LineOwner::List { depth, ltype } => {
             if depth > 0 {
                 if parser.current().token != Token::Whitespace
-                    || parser.current().slice.len() != depth
+                    || parser.token_slice(parser.current()).len() != depth
                 {
                     return Ok(false);
                 }
@@ -2656,7 +2656,7 @@ mod tests {
 
         let mut openers = 0;
         while parser.current().token != Token::InputEnd {
-            let start = parser.current().span.start;
+            let start = parser.current().span_start();
             if parser.current().token == Token::LeftBlock
                 && source[start..].starts_with("[[div]]")
             {

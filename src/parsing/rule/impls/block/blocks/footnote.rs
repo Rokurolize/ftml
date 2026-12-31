@@ -1197,14 +1197,14 @@ fn wikidot_unclosed_before_bibliography_closer(
 
 fn wikidot_quote_close_tail_at(parser: &Parser<'_, '_>, opener_start: usize) -> bool {
     let source = parser.full_text().inner();
-    let Some(before) = source.get(opener_start..parser.current().span.start) else {
+    let Some(before) = source.get(opener_start..parser.current().span_start()) else {
         return false;
     };
     let Some(closer) = before.rfind("[[/footnote]]") else {
         return false;
     };
     let closer_end = opener_start + closer + "[[/footnote]]".len();
-    let Some(tail) = source.get(closer_end..parser.current().span.end) else {
+    let Some(tail) = source.get(closer_end..parser.current().span_end()) else {
         return false;
     };
     if tail.is_empty()
@@ -1472,7 +1472,7 @@ where
     if !parser.wikidot_footnote_at_enclosing_closer() {
         return Ok(None);
     }
-    let close_start = parser.current().span.start;
+    let close_start = parser.current().span_start();
     let mut probe = parser.clone();
     let Ok(name) = probe.get_end_block() else {
         unreachable!("wikidot_footnote_at_enclosing_closer already validated end block");
@@ -1484,7 +1484,7 @@ where
     if bare.eq_ignore_ascii_case("span") {
         let close_token = format!("[[/{bare}]]");
         let end_byte = close_start + close_token.len();
-        while parser.current().span.start < end_byte {
+        while parser.current().span_start() < end_byte {
             parser.step()?;
         }
         if parser.current().token == Token::LineBreak {
@@ -1495,7 +1495,7 @@ where
     let borrowed_state = parser.clone();
     let close_token = format!("[[/{bare}]]");
     let end_byte = close_start + close_token.len();
-    while parser.current().span.start < end_byte {
+    while parser.current().span_start() < end_byte {
         parser.step()?;
     }
     if parser.current().token == Token::LineBreak {
@@ -1509,7 +1509,7 @@ where
                     .get_end_block()
                     .ok()
                     .is_some_and(|name| name.eq_ignore_ascii_case("footnote"))
-                    .then(|| parser.current().span.start)
+                    .then(|| parser.current().span_start())
             })
             .flatten();
         parser.update(&borrowed_state);
@@ -1680,7 +1680,7 @@ fn wikidot_footnote_closer_line_marker<'r, 't>(
     opener_start: usize,
 ) -> Option<WikidotFootnoteCloserLine<'t>> {
     let source = parser.full_text().inner();
-    let mut end = parser.current().span.start.min(source.len());
+    let mut end = parser.current().span_start().min(source.len());
     while end > 0 && matches!(source.as_bytes()[end - 1], b' ' | b'\t') {
         end -= 1;
     }
@@ -2389,14 +2389,14 @@ fn footnote_block_has_inline_suffix(parser: &Parser<'_, '_>) -> bool {
     }
 
     let source = parser.full_text().inner();
-    if let Some(after_sentinel) = source[current.span.start..]
+    if let Some(after_sentinel) = source[current.span_start()..]
         .strip_prefix(crate::preproc::WIKIDOT_TABLE_SPLIT_FOOTNOTEBLOCK_SENTINEL)
     {
         return after_sentinel
             .strip_prefix('\n')
             .is_some_and(|rest| rest.starts_with("||"));
     }
-    let whitespace_run = source[..current.span.start]
+    let whitespace_run = source[..current.span_start()]
         .bytes()
         .rev()
         .take_while(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
@@ -2405,7 +2405,7 @@ fn footnote_block_has_inline_suffix(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     if matches!(current.token, Token::Whitespace) {
-        return match source[current.span.start..]
+        return match source[current.span_start()..]
             .chars()
             .find(|character| !matches!(character, ' ' | '\t'))
         {
@@ -2425,7 +2425,7 @@ fn footnote_block_tail_attached(parser: &Parser<'_, '_>) -> bool {
         Token::ParagraphBreak | Token::InputEnd => false,
         Token::Whitespace => {
             let source = parser.full_text().inner();
-            source[current.span.start..]
+            source[current.span_start()..]
                 .chars()
                 .find(|character| !matches!(character, ' ' | '\t'))
                 .is_some_and(|character| !matches!(character, '\n' | '\r'))
@@ -2860,7 +2860,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
             Token::InputEnd => return usize::MAX,
             Token::LineBreak | Token::ParagraphBreak => {
                 if !in_comment && line_has_content {
-                    return token.span.end;
+                    return token.span_end();
                 }
             }
             Token::Whitespace => {}
@@ -2896,7 +2896,7 @@ fn wikidot_footnote_zone_end(parser: &Parser<'_, '_>) -> usize {
                                 line.chars().any(|character| !character.is_whitespace());
                             if segments.peek().is_some() {
                                 if line_has_content || line_content {
-                                    return token.span.start + offset + line.len() + 1;
+                                    return token.span_start() + offset + line.len() + 1;
                                 }
                                 offset += line.len() + 1;
                             } else if line_content {
@@ -4106,7 +4106,7 @@ mod targeted_footnote_batch5_tests {
             .tokens()
             .iter()
             .map(|token| {
-                if token.token == Token::RightLink && token.span.end == source.len() {
+                if token.token == Token::RightLink && token.span_end() == source.len() {
                     tok(Token::RightBlock, token.slice, token.span.clone())
                 } else {
                     token.clone()
@@ -4202,7 +4202,7 @@ mod targeted_footnote_batch5_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let close_start = source.find("[[/div]]").unwrap();
-        while parser.current().span.start < close_start {
+        while parser.current().span_start() < close_start {
             parser.step().unwrap();
         }
         let mut wrap = ParserWrap::new(&mut parser);

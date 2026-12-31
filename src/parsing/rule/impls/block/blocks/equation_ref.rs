@@ -96,7 +96,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut attempt = parser.clone();
     let mut depth = 0usize;
     let close_end;
@@ -118,7 +118,7 @@ where
                 if depth != 0 {
                     return None;
                 }
-                close_end = token.span.start;
+                close_end = token.span_start();
                 attempt.step().ok()?;
                 break;
             }
@@ -126,13 +126,13 @@ where
                 if depth != 0 {
                     return None;
                 }
-                let first_end = token.span.end;
+                let first_end = token.span_end();
                 attempt.step().ok()?;
                 let next = attempt.current();
-                if next.token != Token::RightBracket || next.span.start != first_end {
+                if next.token != Token::RightBracket || next.span_start() != first_end {
                     return None;
                 }
-                close_end = token.span.start;
+                close_end = token.span_start();
                 attempt.step().ok()?;
                 break;
             }

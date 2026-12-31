@@ -62,11 +62,11 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
             .set(None);
         return Ok(false);
     }
-    let matches_here = parser.current().span.start == close_start
+    let matches_here = parser.current().span_start() == close_start
         || (parser.current().token == Token::LineBreak
             && parser
                 .look_ahead(0)
-                .is_some_and(|tok| tok.span.start == close_start));
+                .is_some_and(|tok| tok.span_start() == close_start));
     if !matches_here {
         return Ok(false);
     }
@@ -78,7 +78,7 @@ pub(super) fn consume_wikidot_pipe_swallowed_list_close(
         .wikidot_pipe_swallowed_list_close
         .set(None);
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < close_end
+        && parser.current().span_start() < close_end
     {
         parser.step()?;
     }
@@ -151,7 +151,7 @@ pub(super) fn wikidot_explicit_list_joins_following_block(
     scored: bool,
 ) -> bool {
     let source = parser.full_text().inner();
-    let after_start = parser.current().span.start;
+    let after_start = parser.current().span_start();
     let consumed = &source[rule_start..after_start];
     let rest = &source[after_start..];
     let list = consumed.trim_end_matches('\n');
@@ -909,7 +909,11 @@ pub(super) fn wikidot_handle_continued_block_boundary(
 }
 
 pub(super) fn wikidot_continued_div_is_demoted(parser: &Parser<'_, '_>) -> bool {
-    let Some(after) = parser.full_text().inner().get(parser.current().span.end..) else {
+    let Some(after) = parser
+        .full_text()
+        .inner()
+        .get(parser.current().span_end()..)
+    else {
         return false;
     };
     let Some(nl) = after.find('\n') else {

@@ -58,7 +58,39 @@ pub struct ExtractedToken<'a> {
     pub span: Range<usize>,
 }
 
-impl ExtractedToken<'_> {
+impl<'a> ExtractedToken<'a> {
+    #[inline]
+    #[track_caller]
+    pub fn new(token: Token, slice: &'a str, span: Range<usize>) -> Self {
+        assert_eq!(span.end - span.start, slice.len());
+        ExtractedToken { token, slice, span }
+    }
+
+    #[inline]
+    pub fn span_start(&self) -> usize {
+        self.span.start
+    }
+
+    #[inline]
+    pub fn span_end(&self) -> usize {
+        self.span.end
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.span_end() - self.span_start()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn slice_in<'s>(&self, source: &'s str) -> &'s str {
+        &source[self.span.clone()]
+    }
+
     #[must_use]
     pub fn to_utf16_indices(&self, map: &Utf16IndexMap) -> Self {
         let ExtractedToken { token, slice, span } = self.clone();

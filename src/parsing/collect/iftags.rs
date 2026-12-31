@@ -153,7 +153,7 @@ fn head_name(
     while window.get(index)?.token == Token::Whitespace {
         index += 1;
     }
-    let name_start = window.get(index)?.span.start;
+    let name_start = window.get(index)?.span_start();
     let mut name_end = name_start;
     loop {
         let token = window.get(index)?;
@@ -165,7 +165,7 @@ fn head_name(
             | Token::InputEnd => break,
             Token::RightLink if break_at_right_link => break,
             _ => {
-                name_end = token.span.end;
+                name_end = token.span_end();
                 index += 1;
                 // Callers only compare the name against "iftags"; a longer
                 // name cannot match, and scanning an unclosed
@@ -220,7 +220,7 @@ fn scan_segment_ctx<'a, 't>(
     ctx: SegmentCtx<'_, 't>,
     allow_fused_closer: bool,
 ) -> Option<IftagsSegment> {
-    if ctx.legacy && ctx.in_iftags_span_at(window.first().span.start) {
+    if ctx.legacy && ctx.in_iftags_span_at(window.first().span_start()) {
         return None;
     }
 
@@ -228,7 +228,7 @@ fn scan_segment_ctx<'a, 't>(
         return None;
     }
     let source = ctx.source;
-    let segment_start = window.first().span.start;
+    let segment_start = window.first().span_start();
 
     let (name_range, mut index) = head_name(window, 0, false)?;
     #[cfg(test)]
@@ -237,7 +237,7 @@ fn scan_segment_ctx<'a, 't>(
         return None;
     }
 
-    let spec_start = window.get(index)?.span.start;
+    let spec_start = window.get(index)?.span_start();
     let head_end;
     let spec_end;
     loop {
@@ -246,8 +246,8 @@ fn scan_segment_ctx<'a, 't>(
         let token = window.get(index)?;
         match token.token {
             Token::RightBlock => {
-                spec_end = token.span.start;
-                head_end = token.span.end;
+                spec_end = token.span_start();
+                head_end = token.span_end();
                 index += 1;
                 break;
             }
@@ -268,7 +268,9 @@ fn scan_segment_ctx<'a, 't>(
     };
     let include_body = iftags_conditions_match(&conditions, ctx.tags);
 
-    let body_start = window.get(index).map_or(head_end, |token| token.span.start);
+    let body_start = window
+        .get(index)
+        .map_or(head_end, |token| token.span_start());
     let mut depth = 1usize;
     let mut fused_closer = false;
     let (body_end, closer_end) = loop {
@@ -297,17 +299,17 @@ fn scan_segment_ctx<'a, 't>(
                     if source[name_range].eq_ignore_ascii_case("iftags") {
                         depth -= 1;
                         if depth == 0 {
-                            let closer_start = token.span.start;
+                            let closer_start = token.span_start();
                             let mut end_index = index;
                             let closer_end = loop {
                                 #[cfg(test)]
                                 increment_segment_scan_token_visits();
                                 let token = window.get(end_index)?;
                                 match token.token {
-                                    Token::RightBlock => break token.span.end,
+                                    Token::RightBlock => break token.span_end(),
                                     Token::RightLink if allow_fused_closer => {
                                         fused_closer = true;
-                                        break token.span.start + 2;
+                                        break token.span_start() + 2;
                                     }
                                     Token::LineBreak
                                     | Token::ParagraphBreak
@@ -370,7 +372,7 @@ where
     }) else {
         return Ok(None);
     };
-    while parser.current().span.start < segment.range.end
+    while parser.current().span_start() < segment.range.end
         && parser.current().token != Token::InputEnd
     {
         parser.step()?;
@@ -426,7 +428,7 @@ fn segment_token_count(
 ) -> usize {
     let mut count = 0;
     while let Some(token) = window.get(start + count) {
-        if token.span.start >= range_end {
+        if token.span_start() >= range_end {
             break;
         }
         count += 1;
@@ -480,15 +482,15 @@ pub(crate) fn split_delimiter_end<'a, 't>(
     let token = window.get(index)?;
     if delimiter.is_half(token) {
         return Some(SplitDelimiterMatch {
-            consume_end: token.span.end,
+            consume_end: token.span_end(),
             leftover: None,
         });
     }
     if token.token == delimiter.delimiter_token() {
-        let mid = token.span.start + half.len_utf8();
+        let mid = token.span_start() + half.len_utf8();
         return Some(SplitDelimiterMatch {
-            consume_end: token.span.end,
-            leftover: Some(mid..token.span.end),
+            consume_end: token.span_end(),
+            leftover: Some(mid..token.span_end()),
         });
     }
     None

@@ -63,12 +63,12 @@ fn parse_fn<'r, 't>(
             )?;
         }
         let _ = owner.get_body_text(&BLOCK_RAW)?;
-        let owner_end = owner.current().span.start;
+        let owner_end = owner.current().span_start();
         let generated = owner.generated_in_range(opener_start..owner_end);
         if generated.is_empty() {
             let has_runtime = std::iter::once(parser.current())
                 .chain(parser.remaining())
-                .take_while(|token| token.span.start < owner_end)
+                .take_while(|token| token.span_start() < owner_end)
                 .any(|token| token.token == Token::RuntimeText);
             if !has_runtime
                 && let Some(mut elements) = wikidot_literal_with_empty_scored_spans_elided(

@@ -93,10 +93,10 @@ pub(crate) fn parse_wikidot_embed_body<'r: 't, 't>(
 
     parser.get_head_map_with_body_start_wikidot(rule, in_head)?;
 
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let body = parser.get_body_text(rule)?;
     let suppressed_keeps_paragraph = source
-        .get(opener_start..parser.current().span.start)
+        .get(opener_start..parser.current().span_start())
         .is_some_and(|span| !span.contains(['\n', '\r']));
     let body = if parser
         .fused_name_residual()
@@ -217,12 +217,12 @@ fn wikidot_embed_in_discarded_simple_table_suffix<'r: 't, 't>(
                 if probe
                     .look_ahead(0)
                     .is_some_and(|token| token.token == Token::LineBreak)
-                    && probe.current().span.start > 0
+                    && probe.current().span_start() > 0
                     && probe
                         .full_text()
                         .inner()
                         .as_bytes()
-                        .get(probe.current().span.start - 1)
+                        .get(probe.current().span_start() - 1)
                         .is_some_and(|byte| matches!(byte, b' ' | b'\t')) =>
             {
                 if probe.step_n(2).is_err() {

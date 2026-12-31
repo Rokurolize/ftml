@@ -257,7 +257,7 @@ fn parse_note_block<'r, 't>(
 
     let legacy = parser.settings().layout.legacy();
     parser.set_note_flag(legacy);
-    let body_start_byte = parser.current().span.start;
+    let body_start_byte = parser.current().span_start();
     let body = if legacy {
         parser.get_body_elements_with_context(&BLOCK_NOTE, legacy, body_start, None)
     } else {
@@ -265,7 +265,7 @@ fn parse_note_block<'r, 't>(
     };
     parser.set_note_flag(false);
     let (mut elements, errors, paragraph_safe) = body?.into();
-    let body_end_byte = parser.current().span.start;
+    let body_end_byte = parser.current().span_start();
     let crossed_no_li_list = if legacy {
         wikidot_crossed_note_no_li_list(
             parser.full_text().inner(),
@@ -365,11 +365,11 @@ fn parse_note_block<'r, 't>(
                             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                         )
                     {
-                        let before = parser.current().span.start;
+                        let before = parser.current().span_start();
                         let consumed = crate::parsing::consume::consume(parser)?;
                         errors.extend(consumed.errors);
                         output.extend(consumed.item);
-                        progressed = parser.current().span.start != before;
+                        progressed = parser.current().span_start() != before;
                     }
                 } else {
                     // gtr3-ol (REFCORR352 ae05/af11; REFCORR149 i272): a
@@ -421,11 +421,11 @@ fn parse_note_block<'r, 't>(
                             ended_at_block_start = true;
                             break;
                         }
-                        let before = parser.current().span.start;
+                        let before = parser.current().span_start();
                         let consumed = crate::parsing::consume::consume(parser)?;
                         errors.extend(consumed.errors);
                         remainder.extend(consumed.item);
-                        progressed = parser.current().span.start != before;
+                        progressed = parser.current().span_start() != before;
                     }
                     if ended_at_block_start {
                         // A break directly before a following block line is
@@ -550,7 +550,7 @@ fn consume_wikidot_li_open_head(parser: &mut Parser<'_, '_>) -> bool {
     if head.step().is_err() {
         return false;
     }
-    if !head.current().slice.eq_ignore_ascii_case("li") {
+    if !head.token_slice(head.current()).eq_ignore_ascii_case("li") {
         return false;
     }
     if head.step().is_err() {
@@ -662,7 +662,7 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
     // Side-effect-free raw pre-check so non-crossed blocks never speculatively
     // run `consume` on subsequent blocks.
     let source = parser.full_text().inner();
-    let rest = source.get(parser.current().span.start..).unwrap_or("");
+    let rest = source.get(parser.current().span_start()..).unwrap_or("");
     let lower_rest = rest.to_ascii_lowercase();
     let Some(li_close_rel) = lower_rest.find("[[/li]]") else {
         return Ok(None);
@@ -747,11 +747,11 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
                 }
             }
         }
-        let before = probe.current().span.start;
+        let before = probe.current().span_start();
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         current.extend(consumed.item);
-        if !note_consume_made_progress(before, probe.current().span.start) {
+        if !note_consume_made_progress(before, probe.current().span_start()) {
             return Ok(None);
         }
     }
@@ -783,11 +783,11 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
             probe.step()?;
             continue;
         }
-        let before = probe.current().span.start;
+        let before = probe.current().span_start();
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         tail_elements.extend(consumed.item);
-        if !note_consume_made_progress(before, probe.current().span.start) {
+        if !note_consume_made_progress(before, probe.current().span_start()) {
             return Ok(None);
         }
     }
@@ -801,12 +801,12 @@ pub(super) fn try_consume_wikidot_crossed_li_body_tail<'r: 't, 't>(
         had_nl_before_outer_close = true;
         probe.step()?;
     }
-    let closer_start = probe.current().span.start;
-    while probe.current().span.start < closer_start + closer_text.len() {
+    let closer_start = probe.current().span_start();
+    while probe.current().span_start() < closer_start + closer_text.len() {
         probe.step()?;
     }
     let closer_text =
-        &probe.full_text().inner()[closer_start..probe.current().span.start];
+        &probe.full_text().inner()[closer_start..probe.current().span_start()];
 
     parser.update(&probe);
     parser.wikidot_li_cross_clear();
@@ -919,11 +919,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
                 closed_li = true;
                 break;
             }
-            let before = probe.current().span.start;
+            let before = probe.current().span_start();
             let consumed = crate::parsing::consume::consume(&mut probe)?;
             errors.extend(consumed.errors);
             item_elements.extend(consumed.item);
-            if !note_consume_made_progress(before, probe.current().span.start) {
+            if !note_consume_made_progress(before, probe.current().span_start()) {
                 break;
             }
         }
@@ -966,11 +966,11 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r: 't, 't>(
             probe.step()?;
             continue;
         }
-        let before = probe.current().span.start;
+        let before = probe.current().span_start();
         let consumed = crate::parsing::consume::consume(&mut probe)?;
         errors.extend(consumed.errors);
         tail_elements.extend(consumed.item);
-        if !note_consume_made_progress(before, probe.current().span.start) {
+        if !note_consume_made_progress(before, probe.current().span_start()) {
             break;
         }
     }
@@ -1596,7 +1596,7 @@ mod tests {
             parser.step().expect("left block token");
         }
         assert!(super::consume_wikidot_li_open_head(&mut parser));
-        assert_eq!(parser.current().slice, "after");
+        assert_eq!(parser.token_slice(parser.current()), "after");
     }
 
     #[test]
@@ -1719,7 +1719,7 @@ mod targeted_batch4_tests {
         let source = "[[note class=\"x\"]]\nbody\n[[/note]]";
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < 7 {
+        while parser.current().span_start() < 7 {
             parser.step().unwrap();
         }
         assert!(parse_note_block(&mut parser, "note", 0, false, false, true).is_err());
@@ -1964,7 +1964,7 @@ mod targeted_batch5_tests {
         let y_start = source.find('y').unwrap();
         let mut tokens = Vec::new();
         for tok in base.tokens() {
-            if tok.span.start == y_start {
+            if tok.span_start() == y_start {
                 tokens.push(crate::parsing::ExtractedToken {
                     token: Token::LeftBlockEnd,
                     slice: "[[/",
@@ -2008,7 +2008,7 @@ mod targeted_batch5_tests {
             let pos = source.find(marker).unwrap();
             let mut tokens = Vec::new();
             for tok in base.tokens() {
-                if tok.span.start == pos {
+                if tok.span_start() == pos {
                     tokens.push(crate::parsing::ExtractedToken {
                         token: Token::Whitespace,
                         slice: "",

@@ -51,7 +51,7 @@ fn parse_fn<'r, 't>(
 
     if in_head && matches!(parser.current().token, Token::RightBlock | Token::RightLink) {
         let name_end = name_start + name.len();
-        if &source[name_end..parser.current().span.start] == " " {
+        if &source[name_end..parser.current().span_start()] == " " {
             return Err(parser.make_err(ParseErrorKind::RuleFailed));
         }
     }

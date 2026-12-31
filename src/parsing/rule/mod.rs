@@ -57,7 +57,7 @@ impl Rule {
             return Err(parser.make_err(ParseErrorKind::NotStartOfLine));
         }
 
-        let rule_start = parser.current().span.start;
+        let rule_start = parser.current().span_start();
         let parent_rule = parser.rule().name();
         if let Some(error) = parser.partial_rejection(self.name, parent_rule, rule_start)
         {

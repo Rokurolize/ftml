@@ -80,7 +80,7 @@ where
     let (start, mut end) = (parser.current(), None);
     let input_end_key = collect_input_end_key(parser, closes, invalids, 1);
     if let Some(key) = &input_end_key
-        && parser.collect_resolved_reaches_input_end(key, start.span.start)
+        && parser.collect_resolved_reaches_input_end(key, start.span_start())
     {
         parser.jump_to_input_end();
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
@@ -115,7 +115,7 @@ where
 
         if parser.current().token == Token::InputEnd {
             if let Some(key) = &input_end_key {
-                parser.record_collect_resolved_input_end(key, start.span.start);
+                parser.record_collect_resolved_input_end(key, start.span_start());
             }
             return Err(parser.make_err(ParseErrorKind::EndOfInput));
         }
@@ -179,7 +179,7 @@ where
         false,
     )
     .ok()?;
-    (last.span.start == closing_start).then_some(text)
+    (last.span_start() == closing_start).then_some(text)
 }
 
 pub fn collect_text_resolved_fused<'p, 'r, 't>(
@@ -335,7 +335,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let mut copied_until = start;
     let mut output = None::<String>;
     let mut segment_consumed = false;
@@ -361,7 +361,8 @@ where
         let quoted = collect.quote_terminator && in_quote;
         if let Some((bracket_start, segment_end)) = fused_close.take() {
             let current = parser.current();
-            if current.token == Token::RightBracket && current.span.start == bracket_start
+            if current.token == Token::RightBracket
+                && current.span_start() == bracket_start
             {
                 let text = finish_resolved_text(
                     output,
@@ -389,7 +390,7 @@ where
 
         if !quoted && parser.evaluate_any(closes) {
             let last = parser.current();
-            let end = last.span.start;
+            let end = last.span_start();
             let text = finish_resolved_text(output, source, start, copied_until, end);
 
             if last.token != Token::InputEnd {
@@ -422,10 +423,10 @@ where
             })
         {
             let last = parser.current();
-            let end = last.span.start;
+            let end = last.span_start();
             let text = finish_resolved_text(output, source, start, copied_until, end);
 
-            parser.note_fused_name_residual(last.span.end);
+            parser.note_fused_name_residual(last.span_end());
             parser.step()?;
             return Ok(ResolvedText {
                 text,
@@ -470,8 +471,8 @@ where
                 std::iter::once(parser.current())
                     .chain(parser.remaining())
                     .find(|token| {
-                        token.span.start < segment.range.end
-                            && token.span.end > segment.range.end
+                        token.span_start() < segment.range.end
+                            && token.span_end() > segment.range.end
                     })
             } else {
                 None
@@ -622,7 +623,7 @@ mod tests {
         .expect("text should collect until the right block token");
 
         assert_eq!(slice, "alpha");
-        assert_eq!(parser.current().slice, "tail");
+        assert_eq!(parser.token_slice(parser.current()), "tail");
 
         let tokenization = crate::tokenize("]]tail");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -641,7 +642,7 @@ mod tests {
 
         assert_eq!(slice, "");
         assert_eq!(last.token, Token::RightBlock);
-        assert_eq!(parser.current().slice, "tail");
+        assert_eq!(parser.token_slice(parser.current()), "tail");
 
         let tokenization = crate::tokenize("alpha");
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -790,7 +791,7 @@ mod targeted_tests {
         .expect("comment should be elided and block close consumed");
         assert_eq!(text, "alphatail");
         assert_eq!(last.token, Token::RightBlock);
-        assert_eq!(parser.current().slice, "rest");
+        assert_eq!(parser.token_slice(parser.current()), "rest");
     }
 
     #[test]

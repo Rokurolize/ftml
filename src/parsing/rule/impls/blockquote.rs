@@ -333,7 +333,7 @@ fn virtual_gate_quote_leader(parser: &Parser<'_, '_>) -> Option<VirtualGateQuote
         return None;
     }
     let source = parser.full_text().inner();
-    let scan = scan_virtual_gate_line(source, parser.current().span.start);
+    let scan = scan_virtual_gate_line(source, parser.current().span_start());
     if scan.gates == 0 {
         return None;
     }
@@ -522,7 +522,7 @@ where
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd => break,
             Token::LeftBlock => {
                 head_index = Some(index);
-                head_start = token.span.start;
+                head_start = token.span_start();
                 break;
             }
             kind => prefix_kinds.push(kind),
@@ -662,7 +662,7 @@ where
             return false;
         }
     }
-    let start = probe.current().span.start;
+    let start = probe.current().span_start();
     let end = std::iter::once(probe.current())
         .chain(probe.remaining())
         .find(|token| {
@@ -671,7 +671,7 @@ where
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             )
         })
-        .map(|token| token.span.start)
+        .map(|token| token.span_start())
         .unwrap_or(start);
     if end <= start {
         return false;
@@ -1110,7 +1110,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let head_start = parser.current().span.start;
+    let head_start = parser.current().span_start();
     let first_line_end = source[head_start..]
         .find('\n')
         .map_or(source.len(), |idx| head_start + idx);
@@ -1197,7 +1197,7 @@ where
     }
 
     while parser.current().token != Token::InputEnd
-        && parser.current().span.start < end_byte
+        && parser.current().span_start() < end_byte
     {
         parser.step()?;
     }
@@ -1619,18 +1619,18 @@ fn compute_marker_row_flags(
     let marker_next_is_quote = !ends_quote_run && parser.current().token == Token::Quote;
     let marker_deeper_quote = marker_row
         && marker_next_is_quote
-        && parser.current().slice.len() > depth
+        && parser.token_slice(parser.current()).len() > depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_shallower_quote = marker_row
         && marker_next_is_quote
-        && parser.current().slice.len() < depth
+        && parser.token_slice(parser.current()).len() < depth
         && matches!(elements.last(), Some(Element::LineBreak));
     let marker_spaced_before_depth_change = marker_row
         && !ends_quote_run
         && parser.current().token == Token::LineBreak
-        && parser.look_ahead(0).is_some_and(|token| {
-            token.token == Token::Quote && token.slice.len() != depth
-        })
+        && parser
+            .look_ahead(0)
+            .is_some_and(|token| token.token == Token::Quote && token.len() != depth)
         && matches!(elements.last(), Some(Element::LineBreak));
     if marker_deeper_quote && let Some(last) = elements.last_mut() {
         *last = Element::LineBreaks(std::num::NonZeroU32::new(2).unwrap());
@@ -1985,7 +1985,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
     let unquoted_list_close_line =
         quote_end_list_row && parser.current().token == Token::InputEnd && {
             let text = parser.full_text().inner();
-            let mut pos = parser.current().span.start.min(text.len());
+            let mut pos = parser.current().span_start().min(text.len());
             if pos > 0 && text.as_bytes()[pos - 1] == b'\n' {
                 pos -= 1;
             }
@@ -2077,7 +2077,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
         && parser.current().token == Token::Quote
         && {
             let source = parser.full_text().inner();
-            let pos = parser.current().span.start;
+            let pos = parser.current().span_start();
             source[pos..]
                 .lines()
                 .find_map(|line| {
@@ -2321,11 +2321,11 @@ where
         return Ok(false);
     }
     let current = parser.current();
-    let physical_depth = current.slice.len();
+    let physical_depth = current.len();
     let (depth, absolute_depth) = parser.native_blockquote_depths(physical_depth);
     debug_assert!(depth > 0, "residual quote depth must be positive");
     parser.step()?;
-    let single_space_after_marker = parser.current().slice == " ";
+    let single_space_after_marker = parser.token_slice(parser.current()) == " ";
     let spaced_after_marker = parser.current().token == Token::Whitespace;
     let pre_space = parser.clone();
     let leave_indented_whitespace = parser.settings().layout.legacy()
@@ -2346,7 +2346,7 @@ where
     if parser.current().token != Token::Quote {
         parser.mark_virtual_start_of_line();
     }
-    let content_start = parser.current().span.start;
+    let content_start = parser.current().span_start();
     let row_indent = quote_row_indent(parser.full_text().inner(), content_start);
 
     if absolute_depth > MAX_BLOCKQUOTE_DEPTH {
@@ -2408,8 +2408,8 @@ where
             })
             .map(|token| {
                 (
-                    token.span.end,
-                    token.span.start,
+                    token.span_end(),
+                    token.span_start(),
                     token.token == Token::ParagraphBreak,
                 )
             })
@@ -2609,14 +2609,14 @@ where
         return Ok(true);
     }
 
-    let consumed_past_line = parser.current().span.start > physical_line_end;
+    let consumed_past_line = parser.current().span_start() > physical_line_end;
     let escaped_after_deeper_close = parser.settings().layout.legacy()
         && consumed_past_line
         && matches!(elements.first(), Some(Element::Collapsible { .. }))
         && consumed_deeper_collapsible_close(
             parser,
             physical_line_end,
-            parser.current().span.start,
+            parser.current().span_start(),
             absolute_depth,
         );
     state.append_unquoted_close_break |= parser.settings().layout.legacy()
@@ -2625,7 +2625,7 @@ where
         && consumed_unquoted_collapsible_close(
             parser,
             physical_line_end,
-            parser.current().span.start,
+            parser.current().span_start(),
         );
     if parser.settings().layout.legacy()
         && consumed_past_line
@@ -2646,7 +2646,7 @@ where
         )
         && {
             let source = parser.full_text().inner();
-            let position = parser.current().span.start.min(source.len());
+            let position = parser.current().span_start().min(source.len());
             let line_start = source[..position].rfind('\n').map_or(0, |index| index + 1);
             let prefix = &source[line_start..position];
             !prefix.trim().is_empty() && quote_line_marker_count(prefix) == depth
@@ -2797,7 +2797,7 @@ where
         && let Some(raw_span) = parser
             .full_text()
             .inner()
-            .get(content_start..parser.current().span.start)
+            .get(content_start..parser.current().span_start())
         && split_wikidot_unquoted_scored_anchor_void_block(
             &mut elements,
             &mut state.escaped_elements,
@@ -2839,7 +2839,7 @@ where
     let spaced_list_closer = parser.settings().layout.legacy()
         && row_ends_with_spaced_list_closer(
             &elements,
-            &parser.full_text().inner()[content_start..parser.current().span.start],
+            &parser.full_text().inner()[content_start..parser.current().span_start()],
         );
     if spaced_list_closer {
         while elements.last().is_some_and(Element::is_whitespace) {
@@ -2883,7 +2883,7 @@ where
             && parser
                 .full_text()
                 .inner()
-                .get(content_start..parser.current().span.start)
+                .get(content_start..parser.current().span_start())
                 .is_some_and(|raw| raw.to_ascii_lowercase().contains("[[a_"))
             && let Some(pos) = row.elements.iter().position(|el| {
                 matches!(el, Element::Partial(PartialElement::InlineAnchorOpen(..)))
@@ -2975,7 +2975,7 @@ fn try_emit_unquoted_close_tail<'r, 't>(
 ) -> Result<Option<ParseSuccess<'r, 't, Elements<'t>>>, ParseError> {
     let unquoted_ol = {
         let text = parser.full_text().inner();
-        let pos = parser.current().span.start.min(text.len());
+        let pos = parser.current().span_start().min(text.len());
         let before = text[..pos].strip_suffix('\n').unwrap_or("");
         let mut lines = before.rsplit('\n');
         let prev1 = lines.next().unwrap_or("");
@@ -2999,14 +2999,14 @@ fn try_emit_unquoted_close_tail<'r, 't>(
         return Ok(None);
     };
     let text = parser.full_text().inner();
-    let pos = parser.current().span.start.min(text.len());
+    let pos = parser.current().span_start().min(text.len());
     let rest = &text[pos..];
     if rest.contains('\n') {
         return Ok(None);
     }
     let mut tail_elements = Vec::new();
     while parser.current().token != Token::InputEnd {
-        tail_elements.push(Element::Text(cow!(parser.current().slice)));
+        tail_elements.push(Element::Text(cow!(parser.token_slice(parser.current()))));
         parser.step()?;
     }
     if unquoted_ol {
@@ -3160,12 +3160,12 @@ fn try_consume_fn<'r, 't>(
         return ok!(false; Elements::None);
     }
 
-    if parser.wikidot_footnote_zone_blocks(parser.current().span.start)
+    if parser.wikidot_footnote_zone_blocks(parser.current().span_start())
         || parser.quote_body_current_is_literal_residual()
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
-    let quote_start = parser.current().span.start;
+    let quote_start = parser.current().span_start();
     let prev_bare_div_literal = parser.take_wikidot_bare_div_literal();
     let unwrap_list_scored_inline_blockquote = parser.settings().layout.legacy()
         && parser.native_blockquote_depth().is_none()
@@ -3210,7 +3210,7 @@ fn wikidot_unquoted_quote_footnote_tail(
     row_start: usize,
     row_end: usize,
 ) -> bool {
-    let cursor = parser.current().span.start;
+    let cursor = parser.current().span_start();
     if cursor <= row_end
         || matches!(
             parser.current().token,
@@ -3251,7 +3251,8 @@ fn wikidot_unquoted_quote_footnote_tail(
     }
 
     let closer_end = closer + "[[/footnote]]".len();
-    let Some(tail) = source.get(closer_end..parser.current().span.end.min(source.len()))
+    let Some(tail) =
+        source.get(closer_end..parser.current().span_end().min(source.len()))
     else {
         unreachable!("footnote closer span verified above");
     };
@@ -3277,7 +3278,7 @@ where
     }
 
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let Some(close_offset) = source[start..].find("]]") else {
         return false;
     };
@@ -3434,7 +3435,7 @@ fn crossed_row_remainder(
         _ => {}
     }
     let source = parser.full_text().inner();
-    let pos = parser.current().span.start.min(source.len());
+    let pos = parser.current().span_start().min(source.len());
     let line_start = source[..pos].rfind('\n').map_or(0, |offset| offset + 1);
     let rest = &source[line_start..];
     let quotes = rest.bytes().take_while(|byte| *byte == b'>').count();
@@ -3599,14 +3600,14 @@ fn collect_native_blockquote_line<'r, 't>(
         elements.extend(chunk);
         escaped_units.extend(parser.take_quote_escaped_units());
 
-        if parser.current().span.start >= line_end {
+        if parser.current().span_start() >= line_end {
             let at_break = matches!(
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             );
             let row_marker_ahead = parser.current().token == Token::Quote;
             let source = parser.full_text().inner();
-            let here = parser.current().span.start.min(source.len());
+            let here = parser.current().span_start().min(source.len());
             let line_start = source[..here].rfind('\n').map_or(0, |index| index + 1);
             let row_marker_at_line_start = row_marker_ahead && here == line_start;
             // In Wikidot Text_Wiki, inline/token rules (Freelink, Footnote, User)
@@ -5006,7 +5007,7 @@ fn try_consume_wikidot_scored_anchor_literal_row<'r, 't>(
         }
         let keep_break = !ended_at_para
             && parser.current().token == Token::Quote
-            && parser.current().slice.len() == physical_depth;
+            && parser.token_slice(parser.current()).len() == physical_depth;
         if ended_at_para {
             *quote_run_active = false;
         }
@@ -5543,7 +5544,7 @@ fn strip_wikidot_scored_span_bridges(source: &str) -> String {
 
 /// Whether the quote ends with `>` rows that hold no space, which live drops.
 fn only_bare_quote_rows_follow(parser: &Parser<'_, '_>) -> bool {
-    parser.full_text().inner()[parser.current().span.start..]
+    parser.full_text().inner()[parser.current().span_start()..]
         .lines()
         .take_while(|line| line.starts_with('>'))
         .all(|line| line.trim_start_matches('>').is_empty())
@@ -7557,7 +7558,7 @@ mod targeted_blockquote_batch4_tests {
 
         let source = "\u{5b}\u{5b}footnote]] x";
         with_parser(source, |parser, source| {
-            while parser.current().span.start <= 12 {
+            while parser.current().span_start() <= 12 {
                 parser.step().expect("advance");
             }
             assert!(!wikidot_unquoted_quote_footnote_tail(parser, 5, 2));
@@ -7764,7 +7765,7 @@ mod targeted_blockquote_batch4_extra_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser, _| {
                 while parser.current().token != Token::Identifier
-                    || parser.current().slice != "tail"
+                    || parser.token_slice(parser.current()) != "tail"
                 {
                     parser.step().expect("tail token");
                 }
@@ -8299,7 +8300,7 @@ mod targeted_blockquote_batch5_tests {
             "> \u{5b}\u{5b}footnote]]x\n  \u{5b}\u{5b}/footnote]] tail",
             |parser| {
                 while parser.current().token != Token::Identifier
-                    || parser.current().slice != "tail"
+                    || parser.token_slice(parser.current()) != "tail"
                 {
                     parser.step().expect("tail");
                 }

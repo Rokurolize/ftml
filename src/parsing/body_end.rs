@@ -412,7 +412,7 @@ impl<'r, 't> Parser<'r, 't> {
         {
             return false;
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let Some(pair) = self.wikidot_block_pair_at_closer_byte(start) else {
             return false;
         };
@@ -435,7 +435,7 @@ impl<'r, 't> Parser<'r, 't> {
         if self.current().token != Token::LeftBlockEnd {
             return false;
         }
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         let mut probe = self.clone();
         let Ok(name) = probe.get_end_block() else {
             return false;
@@ -454,7 +454,7 @@ impl<'r, 't> Parser<'r, 't> {
             return false;
         }
 
-        let start = self.current().span.start;
+        let start = self.current().span_start();
         {
             let source = self.full_text().inner();
             let Some(close_found) = self.cached_close_marker(source, start) else {
@@ -724,7 +724,7 @@ impl<'r, 't> Parser<'r, 't> {
                     return false;
                 }
                 _ => {
-                    name.push_str(probe.current().slice);
+                    name.push_str(probe.token_slice(probe.current()));
                     if probe.step().is_err() {
                         return false;
                     }
@@ -880,7 +880,7 @@ mod targeted_body_end_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
             loop {
-                let pos = parser.current().span.start;
+                let pos = parser.current().span_start();
                 let _ = parser.wikidot_ancestor_boundary_accepts("div");
                 let _ = parser.wikidot_table_wrapped_by_flat_block();
                 let _ = parser.wikidot_ancestor_boundary_accepts_table_cell_end();

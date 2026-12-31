@@ -168,7 +168,10 @@ pub(super) fn assert_unpadded_open<'r, 't>(
     assert_step(parser, token)?;
     if parser.settings().layout.legacy()
         && parser.current().token == Token::DiscardedControl
-        && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+        && matches!(
+            parser.token_slice(parser.current()),
+            "\u{000b}" | "\u{000c}"
+        )
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
@@ -450,7 +453,7 @@ fn wikidot_extraction_block_boundary(
         return false;
     }
     let source = parser.full_text().inner();
-    let byte = tokens[index].span.start;
+    let byte = tokens[index].span_start();
     block_start_at_line_start(source, byte)
         || wikidot_quoted_own_line_prefix(source, byte)
 }
@@ -481,7 +484,7 @@ pub(super) fn format_body_is_control_only(
         return false;
     }
     let source = parser.full_text().inner();
-    let Some(span) = source.get(opener_end..parser.current().span.start) else {
+    let Some(span) = source.get(opener_end..parser.current().span_start()) else {
         return false;
     };
     let Some(delimiter) = source.as_bytes().get(opener_end.saturating_sub(1)).copied()
@@ -557,7 +560,7 @@ pub(super) fn triple_run_close(
     if parser.current().token != token {
         return None;
     }
-    let open_end = parser.current().span.end;
+    let open_end = parser.current().span_end();
     let (run_start, run_end) = parser.triple_run_close_after(token, delimiter)?;
     Some(TripleRunClose {
         open_end,
@@ -573,10 +576,10 @@ pub(super) fn complete_triple_run_close<'r, 't>(
     close: TripleRunClose,
     delimiter: char,
 ) -> Result<(), ParseError> {
-    if parser.current().span.start < close.run_start + 2 {
+    if parser.current().span_start() < close.run_start + 2 {
         return Ok(());
     }
-    while parser.current().span.start < close.run_end {
+    while parser.current().span_start() < close.run_end {
         parser.step()?;
     }
     if let Elements::Single(Element::Container(container)) = &mut collected.item {
@@ -603,7 +606,7 @@ pub(super) fn validate_reachable_close(
     mode: ReachableCloseMode,
     triple: Option<TripleRunClose>,
 ) -> Result<(), ParseError> {
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     let tokens = parser.remaining();
     let scan_start = parser.ahead_token_index();
     let blocks_can_reject = block_end_can_reject(parser, mode);
@@ -654,19 +657,20 @@ pub(super) fn validate_reachable_close(
         if tokens[index].token == Token::Other
             && tokens[index].slice == "`"
             && let Some(end) =
-                super::wikidot_code_token_end(source, tokens[index].span.start)
+                super::wikidot_code_token_end(source, tokens[index].span_start())
         {
-            while index < tokens.len() && tokens[index].span.start < end {
+            while index < tokens.len() && tokens[index].span_start() < end {
                 index += 1;
             }
             continue;
         }
         if parser.settings().layout.legacy() {
             if matches!(tokens[index].token, Token::Raw | Token::LeftRaw)
-                && let Some(span) = parser.wikidot_raw_span_from(tokens[index].span.start)
-                && span.start == tokens[index].span.start
+                && let Some(span) =
+                    parser.wikidot_raw_span_from(tokens[index].span_start())
+                && span.start == tokens[index].span_start()
             {
-                while index < tokens.len() && tokens[index].span.start < span.end {
+                while index < tokens.len() && tokens[index].span_start() < span.end {
                     index += 1;
                 }
                 continue;
@@ -714,8 +718,8 @@ pub(super) fn validate_reachable_close(
                 && tokens[index - 1].token == Token::Whitespace
                 && !closer_whitespace_is_quote_row_prefix(
                     parser.full_text().inner(),
-                    tokens[index - 1].span.start,
-                    tokens[index - 1].span.end,
+                    tokens[index - 1].span_start(),
+                    tokens[index - 1].span_end(),
                 )
             {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -723,7 +727,7 @@ pub(super) fn validate_reachable_close(
             if forgave_post_list_gap {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            if close_on_vanished_definition_line(parser, tokens[index].span.start) {
+            if close_on_vanished_definition_line(parser, tokens[index].span_start()) {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
             return Ok(());
@@ -827,7 +831,7 @@ pub(super) fn validate_reachable_close(
                     let at_line_start = match mode {
                         ReachableCloseMode::BlockBarrier => block_start_at_line_start(
                             parser.full_text().inner(),
-                            tokens[index].span.start,
+                            tokens[index].span_start(),
                         ),
                         ReachableCloseMode::Standard => {
                             block_start_at_line_start_slice(tokens, index)
@@ -903,12 +907,12 @@ pub(super) fn validate_reachable_close(
                     return Err(error);
                 }
                 let in_close_run = triple.is_some_and(|close| {
-                    tokens[index].span.start >= close.run_start
-                        && tokens[index].span.start <= close.close_byte
+                    tokens[index].span_start() >= close.run_start
+                        && tokens[index].span_start() <= close.close_byte
                 });
                 let entirely_before_close = triple.is_some_and(|close| {
-                    tokens[index].span.start >= close.run_start
-                        && tokens[index].span.end <= close.close_byte
+                    tokens[index].span_start() >= close.run_start
+                        && tokens[index].span_end() <= close.close_byte
                 });
                 if entirely_before_close {
                     index += 1;
@@ -932,8 +936,8 @@ pub(super) fn validate_reachable_close(
                     && tokens[index - 1].token == Token::Whitespace
                     && !closer_whitespace_is_quote_row_prefix(
                         parser.full_text().inner(),
-                        tokens[index - 1].span.start,
-                        tokens[index - 1].span.end,
+                        tokens[index - 1].span_start(),
+                        tokens[index - 1].span_end(),
                     )
                 {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
@@ -941,7 +945,7 @@ pub(super) fn validate_reachable_close(
                 if forgave_post_list_gap && closer_bare_before(tokens, index) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
-                if close_on_vanished_definition_line(parser, tokens[index].span.start) {
+                if close_on_vanished_definition_line(parser, tokens[index].span_start()) {
                     return Err(parser.make_err(ParseErrorKind::RuleFailed));
                 }
                 return Ok(());

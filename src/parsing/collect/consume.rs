@@ -81,8 +81,8 @@ pub fn collect_consume_keep<'r, 't>(
                     close_byte,
                     ..
                 } if parser.current().token == *token
-                    && parser.current().span.start >= *run_start
-                    && parser.current().span.end <= *close_byte
+                    && parser.current().span_start() >= *run_start
+                    && parser.current().span_end() <= *close_byte
             )
         });
         let drop_line_break = comment_line_break_pending;
@@ -91,7 +91,7 @@ pub fn collect_consume_keep<'r, 't>(
             && parser.current().token == Token::LeftComment
             && parser.start_of_line();
         let success = if in_triple_run_preamble {
-            let slice = parser.current().slice;
+            let slice = parser.token_slice(parser.current());
             parser.step()?;
             if let Some(Element::Text(last)) = all_elements.last_mut() {
                 let mut merged = last.to_string();

@@ -71,9 +71,9 @@ fn parse_fn<'r, 't>(
     let conditions = parser.get_head_value_resolved(rule, in_head, parse_conditions)?;
 
     let parser_state = parser.get_mutable_state();
-    let body_start = parser.current().span.start;
+    let body_start = parser.current().span_start();
     let body = parser.get_body_elements(&BLOCK_IFCATEGORY, false)?;
-    let body_end = parser.current().span.start;
+    let body_end = parser.current().span_start();
     let (elements, errors, paragraph_safe) = body.into();
 
     trace!(

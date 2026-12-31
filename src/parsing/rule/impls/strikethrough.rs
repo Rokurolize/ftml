@@ -141,11 +141,11 @@ fn double_dash_crosses_block(parser: &Parser<'_, '_>) -> bool {
             let is_real_div = name.eq_ignore_ascii_case("div")
                 && if current.token == Token::LeftBlock {
                     parser
-                        .wikidot_block_pair_at_head_byte(current.span.start)
+                        .wikidot_block_pair_at_head_byte(current.span_start())
                         .is_some()
                 } else {
                     parser
-                        .wikidot_block_pair_at_closer_byte(current.span.start)
+                        .wikidot_block_pair_at_closer_byte(current.span_start())
                         .is_some()
                 };
             if is_real_div || name.eq_ignore_ascii_case("math") {
@@ -227,14 +227,14 @@ fn vertical_control_dash_run_close(parser: &Parser<'_, '_>) -> Option<VtffDashRu
         return None;
     }
     let run = &tokens[run_index];
-    if run.slice.len() < 5 || !run.slice.bytes().all(|byte| byte == b'-') {
+    if run.len() < 5 || !run.slice.bytes().all(|byte| byte == b'-') {
         return None;
     }
     Some(VtffDashRunClose {
-        open_end: parser.current().span.end,
-        run_start: run.span.start,
-        close_byte: run.span.end - 2,
-        dash_count: run.slice.len(),
+        open_end: parser.current().span_end(),
+        run_start: run.span_start(),
+        close_byte: run.span_end() - 2,
+        dash_count: run.len(),
     })
 }
 
@@ -260,7 +260,7 @@ fn simple_table_has_following_edge_triple_dash(parser: &Parser<'_, '_>) -> bool 
             edge_space = false;
             continue;
         }
-        if tok.token == Token::TripleDash && tok.slice.len() >= 3 {
+        if tok.token == Token::TripleDash && tok.len() >= 3 {
             return true;
         }
         if edge_pending {
@@ -270,7 +270,7 @@ fn simple_table_has_following_edge_triple_dash(parser: &Parser<'_, '_>) -> bool 
             }
             if edge_space && tok.token == Token::DoubleDash {
                 return tokens.get(index + 1).is_some_and(|next| {
-                    next.span.start == tok.span.end && next.slice.starts_with('-')
+                    next.span_start() == tok.span_end() && next.slice.starts_with('-')
                 });
             }
             edge_pending = false;
@@ -301,7 +301,7 @@ fn try_consume_strikethrough<'r, 't>(
         parser.mark_wikidot_simple_table_crossed_closer(Token::DoubleDash);
         return ok!(Elements::None);
     }
-    let opener_end = parser.current().span.end;
+    let opener_end = parser.current().span_end();
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
         && let Some((close_index, literal)) =
@@ -404,7 +404,10 @@ fn try_consume_strikethrough<'r, 't>(
             .elements_mut()
             .push(Element::Text(std::borrow::Cow::Borrowed("-")));
         while parser.current().token == Token::DiscardedControl
-            && matches!(parser.current().slice, "\u{000b}" | "\u{000c}")
+            && matches!(
+                parser.token_slice(parser.current()),
+                "\u{000b}" | "\u{000c}"
+            )
         {
             parser.step()?;
         }
@@ -415,10 +418,10 @@ fn try_consume_strikethrough<'r, 't>(
     if token == Token::DoubleDash
         && parser.settings().layout.legacy()
         && parser.current().token == Token::Other
-        && parser.current().slice == "-"
+        && parser.token_slice(parser.current()) == "-"
     {
         let source = parser.full_text().inner().as_bytes();
-        let close_start = parser.current().span.start.saturating_sub(2);
+        let close_start = parser.current().span_start().saturating_sub(2);
         if close_start > 0
             && matches!(source[close_start - 1], 0x0b | 0x0c)
             && let Elements::Single(Element::Container(container)) = &mut elements
@@ -493,7 +496,7 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     if probe.current().token != Token::LeftBlock {
         return None;
     }
-    let list_start = probe.current().span.start;
+    let list_start = probe.current().span_start();
     let source_after = probe.full_text().inner().get(list_start..)?;
     let lower = source_after.to_ascii_lowercase();
     let tag = if lower.starts_with("[[ul_") {

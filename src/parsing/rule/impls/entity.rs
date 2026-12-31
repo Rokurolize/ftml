@@ -53,7 +53,7 @@ fn try_consume_fn<'r, 't>(
     let adjacent = std::iter::once(ampersand)
         .chain(tokens)
         .zip(tokens)
-        .all(|(left, right)| left.span.end == right.span.start);
+        .all(|(left, right)| left.span_end() == right.span_start());
 
     if !adjacent
         || body[body_len - 1].token != Token::Identifier

@@ -76,7 +76,7 @@ fn wikidot_extra_bracket_complete_block_open(parser: &Parser<'_, '_>) -> bool {
         return false;
     }
     let source = parser.full_text().inner();
-    let rest_start = parser.current().span.end;
+    let rest_start = parser.current().span_end();
     let Some(close) = parser.first_double_close_bracket_after(rest_start) else {
         return false;
     };
@@ -147,7 +147,7 @@ where
     if parser.in_footnote() {
         return false;
     }
-    let scan_start = parser.current().span.start;
+    let scan_start = parser.current().span_start();
     if let Some(cached) = parser.wikidot_footnote_label_scan(scan_start) {
         return cached;
     }
@@ -169,7 +169,7 @@ where
                     )
                     && opener.has_body_end_block(&super::blocks::BLOCK_FOOTNOTE)
                 {
-                    let found = scan.current().span.start;
+                    let found = scan.current().span_start();
                     parser.record_wikidot_footnote_label_scan(
                         scan_start,
                         Some(found),
@@ -187,7 +187,7 @@ where
                 parser.record_wikidot_footnote_label_scan(
                     scan_start,
                     None,
-                    scan.current().span.start,
+                    scan.current().span_start(),
                 );
                 return false;
             }
@@ -197,7 +197,7 @@ where
             parser.record_wikidot_footnote_label_scan(
                 scan_start,
                 None,
-                scan.current().span.start,
+                scan.current().span_start(),
             );
             return false;
         }
@@ -210,7 +210,11 @@ pub(crate) fn wikidot_extra_bracket_block_opener(parser: &Parser<'_, '_>) -> boo
     }
     ["span", "div", "collapsible", "footnote"]
         .iter()
-        .any(|name| parser.current().slice.eq_ignore_ascii_case(name))
+        .any(|name| {
+            parser
+                .token_slice(parser.current())
+                .eq_ignore_ascii_case(name)
+        })
 }
 
 pub(crate) fn wikidot_extra_bracket_single_link<'r, 't>(
@@ -228,7 +232,7 @@ where
         return None;
     }
     let source = parser.full_text().inner();
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     let inner = source.get(start + 1..)?;
     let bytes = inner.as_bytes();
     if bytes.first() != Some(&b'[') {
@@ -257,7 +261,7 @@ where
     }
     let label_abs_start = start + 1 + label_start;
     let mut label_probe = parser.clone();
-    while label_probe.current().span.start < label_abs_start {
+    while label_probe.current().span_start() < label_abs_start {
         if label_probe.current().token == Token::InputEnd {
             break;
         }
@@ -295,7 +299,7 @@ where
         }
         let mut attempt = parser.clone();
         attempt.step().ok()?;
-        while attempt.current().span.start < end {
+        while attempt.current().span_start() < end {
             if attempt.current().token == Token::InputEnd {
                 return None;
             }
@@ -391,7 +395,7 @@ where
 
     let mut attempt = parser.clone();
     attempt.step().ok()?;
-    while attempt.current().span.start < end {
+    while attempt.current().span_start() < end {
         if attempt.current().token == Token::InputEnd {
             return None;
         }
@@ -418,7 +422,7 @@ where
         return None;
     }
     let source = parser.full_text().inner();
-    let rest = source.get(parser.current().span.end..)?;
+    let rest = source.get(parser.current().span_end()..)?;
     if rest.starts_with('[')
         || rest.starts_with('/')
         || rest.starts_with('*')
@@ -588,7 +592,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
         if ![Token::LeftBlock, Token::LeftBlockStar].contains(&parser.current().token) {
             return Ok(false);
         }
-        let head_start = parser.current().span.start;
+        let head_start = parser.current().span_start();
 
         let crate::parsing::rule::impls::block::BlockHeadName {
             name,
@@ -759,7 +763,7 @@ fn wikidot_scored_span_residual_opener(parser: &Parser<'_, '_>) -> bool {
     if !parser.settings().layout.legacy() || parser.current().token != Token::LeftBlock {
         return false;
     }
-    let start = parser.current().span.start;
+    let start = parser.current().span_start();
     parser
         .full_text()
         .inner()
@@ -775,7 +779,7 @@ fn parse_wikidot_scored_span_residual<'r, 't>(
 where
     'r: 't,
 {
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     parser.set_rule(RULE_BLOCK);
     parser.get_optional_space()?;
     let (name, in_head) = parser.get_wikidot_block_name_with_residual_opener()?;
@@ -941,7 +945,7 @@ where
     'r: 't,
 {
     let parent_rule = parser.rule();
-    let opener_start = parser.current().span.start;
+    let opener_start = parser.current().span_start();
     let block_opener_start = match parser.current().token {
         Token::LeftBlock | Token::LeftBlockStar => opener_start,
         _ => opener_start.saturating_sub(2),
@@ -987,7 +991,7 @@ where
         had_segment: segment,
     } = if residual_block_opener {
         let (name, in_head) = parser.get_wikidot_block_name_with_residual_opener()?;
-        parser.note_fused_name_residual(parser.current().span.start);
+        parser.note_fused_name_residual(parser.current().span_start());
         super::BlockHeadName {
             name: Cow::Borrowed(name),
             in_head,
@@ -1068,7 +1072,7 @@ where
                 | BlockKind::AlignJustify
         )
         && parser.fused_name_residual().is_some_and(|position| {
-            position > opener_start && position <= parser.current().span.start
+            position > opener_start && position <= parser.current().span_start()
         })
     {
         parser.clear_fused_name_residual();
@@ -1207,7 +1211,7 @@ where
             BlockKind::Social => !in_head,
             BlockKind::Anchor => {
                 !in_head
-                    && parser.full_text().inner()[parser.current().span.start..]
+                    && parser.full_text().inner()[parser.current().span_start()..]
                         .starts_with(" _\n")
             }
             _ => false,
@@ -1263,7 +1267,7 @@ where
     if result.is_ok()
         && let Some(position) = parser.fused_name_residual()
         && position > opener_start
-        && position <= parser.current().span.start
+        && position <= parser.current().span_start()
     {
         parser.clear_fused_name_residual();
         result = result.map(|parsed| parsed.map(append_fused_residual_bracket));
@@ -1283,7 +1287,7 @@ where
         crate::parsing::parser::block_pairs::record_formed_block(
             block.kind(),
             block_opener_start,
-            parser.current().span.start,
+            parser.current().span_start(),
         );
     }
     result
@@ -1659,7 +1663,7 @@ mod targeted_block_rule_tests {
                 let _ = wikidot_label_opens_attributed_block(
                     &parser,
                     source,
-                    parser.current().span.start,
+                    parser.current().span_start(),
                 );
                 let _ = wikidot_extra_bracket_block_opener(&parser);
                 let _ = wikidot_scored_span_residual_opener(&parser);

@@ -431,7 +431,7 @@ fn wikidot_after_scored_anchor_is_block(parser: &Parser<'_, '_>) -> bool {
     if next.token == Token::InputEnd {
         return true;
     }
-    let rest = &parser.full_text().inner()[next.span.start..];
+    let rest = &parser.full_text().inner()[next.span_start()..];
     let line = rest.split('\n').next().unwrap_or(rest);
     let trimmed = line.trim_start_matches([' ', '\t']);
     if is_wikidot_heading_line(trimmed)
@@ -564,7 +564,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     match kind {
         WikidotScoredAnchorBlockKind::TrailingBlankInline
         | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
-            let body_end = &parser.full_text().inner()[..parser.current().span.start];
+            let body_end = &parser.full_text().inner()[..parser.current().span_start()];
             let authored_closing_break = body_end.rfind("[[/").is_some_and(|closer| {
                 wikidot_preceded_by_underscore_break(body_end, closer, usize::MAX)
             });
@@ -865,7 +865,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                         parser.current().token,
                         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
                     ) {
-                        let before = parser.current().span.start;
+                        let before = parser.current().span_start();
                         let (tail_elems, mut tail_errs, tail_safe) =
                             crate::parsing::consume::consume(parser)?.into();
                         errors.append(&mut tail_errs);
@@ -874,7 +874,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                             break;
                         }
                         p_elems.extend(tail_elems);
-                        if parser.current().span.start <= before {
+                        if parser.current().span_start() <= before {
                             break;
                         }
                     }
@@ -989,7 +989,7 @@ where
                 parser.current().token,
                 Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
             ) {
-                let before = parser.current().span.start;
+                let before = parser.current().span_start();
                 let (tail_elems, mut tail_errs, tail_safe) =
                     crate::parsing::consume::consume(parser)?.into();
                 errors.append(&mut tail_errs);
@@ -998,7 +998,7 @@ where
                     break;
                 }
                 pending_inline.extend(tail_elems);
-                if parser.current().span.start <= before {
+                if parser.current().span_start() <= before {
                     break;
                 }
             }
@@ -1189,7 +1189,7 @@ mod targeted_void_body_tests {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &info, &modern);
             while parser.current().token != Token::InputEnd
-                && parser.current().span.start < body_start
+                && parser.current().span_start() < body_start
             {
                 parser.step().expect("advance to body");
             }
@@ -1237,7 +1237,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }
@@ -1257,7 +1257,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(heading_source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }
@@ -1279,7 +1279,7 @@ mod targeted_void_body_tests {
         let tokenization = crate::tokenize(void_source);
         let mut parser = Parser::new(&tokenization, &info, &legacy);
         while parser.current().token != Token::InputEnd
-            && parser.current().span.start < body_start
+            && parser.current().span_start() < body_start
         {
             parser.step().expect("advance to body");
         }

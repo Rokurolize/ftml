@@ -124,7 +124,7 @@ where
     if contains_ascii_case_insensitive(raw_body, list_close_tag) {
         return Ok(None);
     }
-    let rest = source.get(parser.current().span.start..).unwrap_or("");
+    let rest = source.get(parser.current().span_start()..).unwrap_or("");
     let Some(li_close_pos) = find_ascii_case_insensitive(rest, "[[/li]]") else {
         return Ok(None);
     };
@@ -136,7 +136,7 @@ where
     else {
         return Ok(None);
     };
-    let target_close = parser.current().span.start + li_close_pos + 7 + list_close_pos;
+    let target_close = parser.current().span_start() + li_close_pos + 7 + list_close_pos;
     let mut scan = parser.clone();
     if scan.current().token == Token::LineBreak {
         scan.step()?;
@@ -144,7 +144,7 @@ where
     let mut collected = Vec::new();
     let mut saw_li_close = false;
     while scan.current().token != Token::InputEnd
-        && scan.current().span.start <= target_close
+        && scan.current().span_start() <= target_close
     {
         if scan.current().token == Token::LeftBlockEnd {
             let mut close = scan.clone();
@@ -170,13 +170,13 @@ where
                         collected.pop();
                     }
                     if scan.current().token == Token::LeftBlockEnd {
-                        let closer_start = scan.current().span.start;
+                        let closer_start = scan.current().span_start();
                         let mut trailing_close = scan.clone();
                         if trailing_close
                             .get_end_block()
                             .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
                         {
-                            let closer_end = trailing_close.current().span.start;
+                            let closer_end = trailing_close.current().span_start();
                             let raw_closer = &source[closer_start..closer_end];
                             let closer_element = Element::Text(Cow::Borrowed(raw_closer));
                             if matches!(collected.last(), Some(Element::Table(_))) {
@@ -196,7 +196,7 @@ where
                 }
             }
         }
-        let before = scan.current().span.start;
+        let before = scan.current().span_start();
         match scan.current().token {
             Token::LineBreak => {
                 collected.push(Element::LineBreak);
@@ -207,7 +207,7 @@ where
                 collected.extend(part);
             }
         }
-        if scan.current().span.start <= before {
+        if scan.current().span_start() <= before {
             return Ok(None);
         }
     }
@@ -329,7 +329,7 @@ where
     'r: 't,
 {
     let source = parser.full_text().inner();
-    let effective_end = parser.current().span.start.min(closer_byte);
+    let effective_end = parser.current().span_start().min(closer_byte);
     let Some(raw_body) = source.get(body_start_byte..effective_end) else {
         return Ok(None);
     };
@@ -365,7 +365,7 @@ where
     if contains_ascii_case_insensitive(raw_body, list_close_tag) {
         return Ok(None);
     }
-    let start_pos = parser.current().span.start;
+    let start_pos = parser.current().span_start();
     let rest = source.get(start_pos..).unwrap_or("");
     let trimmed_offset =
         rest.len() - rest.trim_start_matches([' ', '\t', '\r', '\n']).len();
@@ -407,25 +407,25 @@ where
     let mut sibling_li_items: Vec<Vec<Element<'t>>> = Vec::new();
     let mut tail_after_sibling_li: Vec<Element<'t>> = Vec::new();
     while scan.current().token != Token::InputEnd
-        && scan.current().span.start <= target_close
+        && scan.current().span_start() <= target_close
     {
         if collected.is_empty()
             && scan.current().token == Token::LeftBlock
-            && SourceCursor::new(source, scan.current().span.start)
+            && SourceCursor::new(source, scan.current().span_start())
                 .is_some_and(|cursor| cursor.starts_with_ci("[[li]]"))
         {
             let mut li_open = scan.clone();
-            let li_open_end = scan.current().span.start + 6;
+            let li_open_end = scan.current().span_start() + 6;
             while li_open.current().token != Token::InputEnd
-                && li_open.current().span.start < li_open_end
+                && li_open.current().span_start() < li_open_end
             {
                 li_open.step()?;
             }
-            if li_open.current().span.start == li_open_end {
+            if li_open.current().span_start() == li_open_end {
                 let mut item_elems = Vec::new();
                 let mut closed_li = false;
                 while li_open.current().token != Token::InputEnd
-                    && li_open.current().span.start < target_close
+                    && li_open.current().span_start() < target_close
                 {
                     if li_open.current().token == Token::LeftBlockEnd {
                         let mut li_end = li_open.clone();
@@ -438,10 +438,10 @@ where
                             break;
                         }
                     }
-                    let before_li = li_open.current().span.start;
+                    let before_li = li_open.current().span_start();
                     let (part, _, _) = consume(&mut li_open)?.into();
                     item_elems.extend(part);
-                    if li_open.current().span.start <= before_li {
+                    if li_open.current().span_start() <= before_li {
                         break;
                     }
                 }
@@ -460,7 +460,7 @@ where
         }
         if !sibling_li_items.is_empty()
             && scan.current().token == Token::LeftBlock
-            && SourceCursor::new(source, scan.current().span.start).is_some_and(
+            && SourceCursor::new(source, scan.current().span_start()).is_some_and(
                 |cursor| wikidot_li_open_is_attributed_or_scored(cursor.rest()),
             )
         {
@@ -533,13 +533,13 @@ where
                     });
                 }
                 if scan.current().token == Token::LeftBlockEnd {
-                    let closer_start = scan.current().span.start;
+                    let closer_start = scan.current().span_start();
                     let mut trailing_close = scan.clone();
                     if trailing_close
                         .get_end_block()
                         .is_ok_and(|name| name.eq_ignore_ascii_case("div"))
                     {
-                        let closer_end = trailing_close.current().span.start;
+                        let closer_end = trailing_close.current().span_start();
                         let raw_closer = &source[closer_start..closer_end];
                         if list_name == "ol" {
                             let in_cell_close = trailing_close.current().token
@@ -620,7 +620,7 @@ where
                 return Ok(Some(collected));
             }
         }
-        let before = scan.current().span.start;
+        let before = scan.current().span_start();
         match scan.current().token {
             Token::LineBreak | Token::ParagraphBreak => {
                 if sibling_li_items.is_empty() {
@@ -637,7 +637,7 @@ where
                 }
             }
         }
-        if scan.current().span.start <= before {
+        if scan.current().span_start() <= before {
             return Ok(None);
         }
     }
@@ -676,7 +676,7 @@ where
     {
         return Ok(None);
     }
-    let start_pos = parser.current().span.start;
+    let start_pos = parser.current().span_start();
     let rest = source.get(start_pos..).unwrap_or("");
     if !starts_with_ascii_case_insensitive(
         rest.trim_start_matches([' ', '\t', '\r', '\n']),
@@ -713,7 +713,7 @@ where
                 && probe.current().token == Token::LineBreak))
     {
         probe.step()?;
-        if probe.current().span.start < list_close_abs
+        if probe.current().span_start() < list_close_abs
             && (is_ol || probe.current().token != Token::LeftBlock)
         {
             scan.update(&probe);
@@ -724,15 +724,15 @@ where
     let mut suffix: Vec<Element<'t>> = Vec::new();
     let mut after_list_close = false;
     while scan.current().token != Token::InputEnd
-        && scan.current().span.start < div_close_end
+        && scan.current().span_start() < div_close_end
     {
-        let cur_start = scan.current().span.start;
+        let cur_start = scan.current().span_start();
         if !after_list_close && cur_start == list_close_abs {
             while matches!(prefix.last(), Some(Element::LineBreak)) {
                 prefix.pop();
             }
             while scan.current().token != Token::InputEnd
-                && scan.current().span.start < list_close_abs + 7
+                && scan.current().span_start() < list_close_abs + 7
             {
                 scan.step()?;
             }
@@ -760,16 +760,16 @@ where
                 scan.step()?;
             }
             if scan.current().token == Token::RightBlock {
-                let tok_end = scan.current().span.end;
+                let tok_end = scan.current().span_end();
                 scan.step()?;
                 target.push(Element::Text(Cow::Borrowed(&source[tok_start..tok_end])));
             } else {
                 target.push(Element::Text(Cow::Borrowed(
-                    &source[tok_start..scan.current().span.start],
+                    &source[tok_start..scan.current().span_start()],
                 )));
             }
         } else {
-            let tok_end = scan.current().span.end;
+            let tok_end = scan.current().span_end();
             scan.step()?;
             target.push(Element::Text(Cow::Borrowed(&source[cur_start..tok_end])));
         }
@@ -844,7 +844,7 @@ where
             }
         }
         if matches!(scan.current().token, Token::LeftBlock | Token::LeftBlockEnd)
-            && scan.module_body_literal_region_contains(scan.current().span.start)
+            && scan.module_body_literal_region_contains(scan.current().span_start())
         {
             scan.step().expect("missing input end");
             continue;
@@ -855,7 +855,7 @@ where
                 return false;
             }
             Token::LeftBlock => {
-                let start = scan.current().span.start;
+                let start = scan.current().span_start();
                 let tail = &scan.full_text().inner()[start..];
                 if SourceCursor::from_start(tail).starts_with_ci("[[div_")
                     && tail.as_bytes().get(6).is_some_and(|byte| {
@@ -876,10 +876,10 @@ where
                 }
             }
             Token::LeftBlockEnd => {
-                let close_start = scan.current().span.start;
+                let close_start = scan.current().span_start();
                 let mut close = scan.clone();
                 if let Ok(name) = close.get_end_block() {
-                    let close_end = close.current().span.start;
+                    let close_end = close.current().span_start();
                     let raw_close = &scan.full_text().inner()[close_start..close_end];
                     if name.eq_ignore_ascii_case("div")
                         && (matches!(name, Cow::Owned(_))
@@ -951,8 +951,8 @@ where
                     let close_name = close_probe.get_end_block().ok();
                     match close_name.as_deref() {
                         Some(name) if name.eq_ignore_ascii_case("div") => {
-                            let closer_start = scan.current().span.start;
-                            let closer_end = close_probe.current().span.start;
+                            let closer_start = scan.current().span_start();
+                            let closer_end = close_probe.current().span_start();
                             let raw_closer = &source[closer_start..closer_end];
                             tail.push(Element::Text(Cow::Borrowed(raw_closer)));
                             scan.update(&close_probe);
@@ -970,8 +970,8 @@ where
                             let closable =
                                 close_name.is_some() && !scan.at_body_end_boundary();
                             closable.then(|| {
-                                let closer_start = scan.current().span.start;
-                                let closer_end = close_probe.current().span.start;
+                                let closer_start = scan.current().span_start();
+                                let closer_end = close_probe.current().span_start();
                                 let raw_closer = &source[closer_start..closer_end];
                                 tail.push(Element::Text(Cow::Borrowed(raw_closer)));
                                 scan.update(&close_probe);
@@ -988,10 +988,10 @@ where
                     {
                         break;
                     }
-                    let before = scan.current().span.start;
+                    let before = scan.current().span_start();
                     let (part, _, _) = consume(scan)?.into();
                     tail.extend(part);
-                    progressed = scan.current().span.start != before;
+                    progressed = scan.current().span_start() != before;
                 }
             }
         }
@@ -1036,8 +1036,8 @@ where
                 let close_name = close_probe.get_end_block().ok();
                 match close_name.as_deref() {
                     Some(name) if name.eq_ignore_ascii_case("div") => {
-                        let closer_start = scan.current().span.start;
-                        let closer_end = close_probe.current().span.start;
+                        let closer_start = scan.current().span_start();
+                        let closer_end = close_probe.current().span_start();
                         let raw_closer = &source[closer_start..closer_end];
                         remainder.push(Element::Text(Cow::Borrowed(raw_closer)));
                         scan.update(&close_probe);
@@ -1050,10 +1050,10 @@ where
                         return Ok((scored && remainder.is_empty()).then_some(tail));
                     }
                     _ => {
-                        let before = scan.current().span.start;
+                        let before = scan.current().span_start();
                         let (part, _, _) = consume(scan)?.into();
                         remainder.extend(part);
-                        progressed = scan.current().span.start != before;
+                        progressed = scan.current().span_start() != before;
                     }
                 }
             }
@@ -1064,10 +1064,10 @@ where
                     ended_at_block_start = true;
                     break;
                 }
-                let before = scan.current().span.start;
+                let before = scan.current().span_start();
                 let (part, _, _) = consume(scan)?.into();
                 remainder.extend(part);
-                progressed = scan.current().span.start != before;
+                progressed = scan.current().span_start() != before;
             }
         }
     }
@@ -1364,7 +1364,7 @@ mod targeted_list_crossing_tests {
         let item = source.find("item").expect("item text");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < item {
+        while parser.current().span_start() < item {
             parser.step().expect("advance to item");
         }
         assert!(
@@ -1386,7 +1386,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("[[/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
@@ -1412,7 +1412,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("[[/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
@@ -1426,7 +1426,7 @@ mod targeted_list_crossing_tests {
         let li_close = source.find("[[/li]]").expect("li closer");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < li_close {
+        while parser.current().span_start() < li_close {
             parser.step().expect("advance to li closer");
         }
         let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
@@ -1476,7 +1476,7 @@ mod targeted_list_crossing_tests {
             let item = source.find("item").expect("item text");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < item {
+            while parser.current().span_start() < item {
                 parser.step().expect("advance to item");
             }
             let _ = consume_wikidot_crossed_scored_list_tail(&mut parser, 0, closer)
@@ -1494,7 +1494,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
@@ -1515,7 +1515,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("\u{5b}\u{5b}/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
@@ -1556,7 +1556,7 @@ mod targeted_list_crossing_tests {
         let closer = source.find("\u{5b}\u{5b}/ul]]").expect("list closer");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < text_pos {
+        while parser.current().span_start() < text_pos {
             parser.step().expect("advance to tail");
         }
         parser.note_fused_name_residual(text_pos);
@@ -1572,7 +1572,7 @@ mod targeted_list_crossing_tests {
         let tail_pos = source.find("tail").expect("tail");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < target {
+        while parser.current().span_start() < target {
             parser.step().expect("advance to li closer");
         }
         parser.note_fused_name_residual(tail_pos);
@@ -1591,7 +1591,7 @@ mod targeted_list_crossing_tests {
         let tail_pos = source.find("tail").expect("tail");
         let tokenization = crate::tokenize(source);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
-        while parser.current().span.start < target {
+        while parser.current().span_start() < target {
             parser.step().expect("advance to li closer");
         }
         parser.note_fused_name_residual(tail_pos);
@@ -1619,7 +1619,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("[[/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_list_nested_div_tail(
@@ -1642,7 +1642,7 @@ mod targeted_list_crossing_tests {
             let target = source.find("[[/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to tail");
             }
             let _ = consume_wikidot_crossed_scored_div_unscored_list_tail(
@@ -1679,7 +1679,7 @@ mod targeted_list_crossing_tests {
             let closer_byte = source.find("\u{5b}\u{5b}/div]]").expect("div closer");
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
-            while parser.current().span.start < target {
+            while parser.current().span_start() < target {
                 parser.step().expect("advance to li closer");
             }
             assert!(

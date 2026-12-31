@@ -1,0 +1,66 @@
+{
+    "elements": [
+        {
+            "element": "module",
+            "data": {
+                "module": "rate",
+                "data": {
+                    "arguments": [
+                        {
+                            "name": "mode",
+                            "value": "stars"
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "element": "list",
+            "data": {
+                "type": "bullet",
+                "attributes": {},
+                "items": [
+                    {
+                        "item-type": "elements",
+                        "attributes": {},
+                        "elements": [
+                            {
+                                "element": "text",
+                                "data": "star"
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "element": "container",
+            "data": {
+                "type": "paragraph",
+                "attributes": {},
+                "elements": [
+                    {
+                        "element": "text",
+                        "data": "[[/"
+                    },
+                    {
+                        "element": "text",
+                        "data": "module"
+                    },
+                    {
+                        "element": "text",
+                        "data": "]]"
+                    },
+                    {
+                        "element": "text",
+                        "data": " "
+                    },
+                    {
+                        "element": "text",
+                        "data": "trailing"
+                    }
+                ]
+            }
+        }
+    ]
+}

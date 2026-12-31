@@ -37,7 +37,13 @@ mod handle;
 mod messages;
 
 use self::handle::Handle;
-pub use self::handle::{PageExistenceResolver, UserInfoResolver, wikidot_user_slug};
+pub use self::handle::{
+    EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
+    ModuleRenderer, PageExistenceResolver, RenderHandle, ResourcePolicyResolver,
+    UserInfoResolver, wikidot_user_slug,
+};
+#[cfg(feature = "html")]
+pub(crate) use self::handle::{LegacyResolverHandle, RenderHandleRef};
 pub(crate) use self::handle::{SHARED_HANDLE, UserInfoResolverRef};
 use crate::data::PageInfo;
 use crate::settings::WikitextSettings;

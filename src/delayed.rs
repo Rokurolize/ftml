@@ -14,7 +14,10 @@ use crate::parsing::{ParseError, decode_semicolon_entities, parse};
 #[cfg(feature = "html")]
 use crate::render::html::{HtmlOutput, HtmlRender};
 #[cfg(feature = "html")]
-use crate::render::{PageExistenceResolver, Render, SHARED_HANDLE, UserInfoResolver};
+use crate::render::{
+    LegacyResolverHandle, PageExistenceResolver, RenderHandle, SHARED_HANDLE,
+    UserInfoResolver,
+};
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tokenizer::{Tokenization, tokenize_delayed_segments};
 use crate::tree::{
@@ -704,16 +707,25 @@ impl BoundDelayedSyntaxTree {
         page_info: &PageInfo,
         settings: &WikitextSettings,
     ) -> SealedFragment {
+        self.render_html_with_handle(page_info, settings, &SHARED_HANDLE)
+    }
+
+    pub fn render_html_with_handle(
+        &self,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        handle: &dyn RenderHandle,
+    ) -> SealedFragment {
         let mut tree = self.tree.clone();
         toc::bind_labels(
             &mut tree,
             &self.delayed_toc_entries,
             page_info,
             settings,
-            &SHARED_HANDLE,
+            handle,
         );
         SealedFragment {
-            output: HtmlRender.render(&tree, page_info, settings),
+            output: HtmlRender.render_with_handle(&tree, page_info, settings, handle),
             html_blocks: tree.html_blocks,
         }
     }
@@ -748,24 +760,8 @@ impl BoundDelayedSyntaxTree {
         page_existence: &dyn PageExistenceResolver,
         user_info: &dyn UserInfoResolver,
     ) -> SealedFragment {
-        let mut tree = self.tree.clone();
-        toc::bind_labels(
-            &mut tree,
-            &self.delayed_toc_entries,
-            page_info,
-            settings,
-            user_info,
-        );
-        SealedFragment {
-            output: HtmlRender.render_with_resolvers(
-                &tree,
-                page_info,
-                settings,
-                page_existence,
-                user_info,
-            ),
-            html_blocks: tree.html_blocks,
-        }
+        let handle = LegacyResolverHandle::new(page_existence, user_info);
+        self.render_html_with_handle(page_info, settings, &handle)
     }
 }
 
@@ -1887,5 +1883,66 @@ mod targeted_delayed_core_tests {
         assert!(elements_contain_delayed(std::slice::from_ref(
             &nested_include
         )));
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn bound_delayed_tree_renders_modules_through_render_handle() {
+        use crate::render::{
+            ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
+            ResourcePolicyResolver,
+        };
+        use crate::tree::Module;
+
+        struct DelayedRateHandle;
+
+        impl PageExistenceResolver for DelayedRateHandle {
+            fn page_exists(&self, _site: &str, _page: &str) -> bool {
+                true
+            }
+        }
+
+        impl UserInfoResolver for DelayedRateHandle {
+            fn user_info(&self, _name: &str) -> Option<crate::data::UserInfo<'static>> {
+                None
+            }
+        }
+
+        impl ResourcePolicyResolver for DelayedRateHandle {}
+
+        impl ModuleRenderer for DelayedRateHandle {
+            fn render_module(
+                &self,
+                module: &Module<'_>,
+                ctx: &mut ModuleRenderContext<'_>,
+            ) -> ModuleRenderOutcome {
+                match module {
+                    Module::Rate { .. } => ModuleRenderOutcome::Html(format!(
+                        "<div class=\"delayed-rate\" data-id=\"{}\"></div>",
+                        ctx.invocation_id().0
+                    )),
+                    _ => ModuleRenderOutcome::Unhandled,
+                }
+            }
+        }
+
+        let bound = BoundDelayedSyntaxTree {
+            tree: SyntaxTree {
+                elements: vec![Element::Module(Box::new(Module::rate()))],
+                ..SyntaxTree::default()
+            },
+            delayed_toc_entries: Vec::new(),
+        };
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            WikitextMode::List,
+            crate::layout::Layout::Wikidot,
+        );
+        let fragment =
+            bound.render_html_with_handle(&page_info, &settings, &DelayedRateHandle);
+        assert_eq!(
+            fragment.body(),
+            r#"<div class="delayed-rate" data-id="0"></div>"#,
+        );
     }
 }

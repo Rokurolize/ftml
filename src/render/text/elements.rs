@@ -495,7 +495,7 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
                 vec![Element::Text(cow!("hidden"))],
                 AttributeMap::new(),
             ))),
-            Element::Module(Box::new(Module::Rate)),
+            Element::Module(Box::new(Module::rate())),
             Element::Include(Box::new(IncludeElement {
                 paragraph_safe: true,
                 variables,

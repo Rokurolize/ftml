@@ -11,30 +11,38 @@
  */
 
 use super::prelude::*;
+use crate::render::ModuleRenderOutcome;
 use crate::tree::Module;
 
 pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
-    match (ctx.layout(), module) {
-        (Layout::Wikidot, Module::Runtime { name, .. })
-            if !Module::is_wikidot_standard_runtime_name(name) =>
-        {
-            ctx.html()
-                .div()
-                .attr(attr!("class" => "error-block"))
-                .inner(|ctx| {
-                    ctx.push_escaped_text("[[module ");
-                    ctx.html().em().contents(name);
-                    ctx.push_escaped_text("]] No such module, please ");
-                    ctx.html()
-                        .a()
-                        .attr(attr!(
-                            "href" => "https://www.wikidot.com/doc:modules",
-                            "target" => "_blank",
-                        ))
-                        .contents("check available modules");
-                    ctx.push_escaped_text(" and fix this page.");
-                });
-        }
-        _ => ctx.handle().render_module(ctx.buffer(), module),
+    let outcome = ctx.with_module_render_context(|handle, module_ctx| {
+        handle.render_module(module, module_ctx)
+    });
+    match outcome {
+        ModuleRenderOutcome::Html(html) => ctx.push_raw_str(&html),
+        ModuleRenderOutcome::Empty => {}
+        ModuleRenderOutcome::Unhandled => match (ctx.layout(), module) {
+            (Layout::Wikidot, Module::Runtime { name, .. })
+                if !Module::is_wikidot_standard_runtime_name(name) =>
+            {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "error-block"))
+                    .inner(|ctx| {
+                        ctx.push_escaped_text("[[module ");
+                        ctx.html().em().contents(name);
+                        ctx.push_escaped_text("]] No such module, please ");
+                        ctx.html()
+                            .a()
+                            .attr(attr!(
+                                "href" => "https://www.wikidot.com/doc:modules",
+                                "target" => "_blank",
+                            ))
+                            .contents("check available modules");
+                        ctx.push_escaped_text(" and fix this page.");
+                    });
+            }
+            _ => ctx.handle().render_module(ctx.buffer(), module),
+        },
     }
 }

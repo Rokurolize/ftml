@@ -455,6 +455,15 @@ impl<'t> Clone for SyntaxTree<'t> {
     }
 }
 
+/// One [`Element::Module`] occurrence returned by [`SyntaxTree::module_invocations`].
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub struct ModuleInvocationRef<'a> {
+    pub id: crate::render::ModuleInvocationId,
+    pub module: &'a Module<'a>,
+    pub inside_footnote: bool,
+    pub inside_bibliography: bool,
+}
+
 impl<'t> SyntaxTree<'t> {
     fn clone_on_current_stack(&self) -> Self {
         Self {
@@ -581,6 +590,86 @@ impl<'t> SyntaxTree<'t> {
         }
 
         references
+    }
+
+    /// Collects every [`Element::Module`] invocation in exact HTML render
+    /// traversal order with deterministic [`crate::render::ModuleInvocationId`]
+    /// indices and enclosing footnote/bibliography flags.
+    pub fn module_invocations(&self) -> Vec<ModuleInvocationRef<'_>> {
+        if tree_requires_bounded_tree_stack(self) {
+            return run_on_bounded_tree_stack("ftml-module-invocations", || {
+                self.module_invocations_on_current_stack()
+            });
+        }
+        self.module_invocations_on_current_stack()
+    }
+
+    fn module_invocations_on_current_stack(&self) -> Vec<ModuleInvocationRef<'_>> {
+        let mut invocations = Vec::new();
+        self.collect_module_invocations(&self.elements, false, false, &mut invocations);
+        if self.needs_footnote_block && !self.footnotes.is_empty() {
+            for footnote in &self.footnotes {
+                self.collect_module_invocations(footnote, true, false, &mut invocations);
+            }
+        }
+        invocations
+    }
+
+    fn collect_module_invocations<'a>(
+        &'a self,
+        elements: &'a [Element<'t>],
+        inside_footnote: bool,
+        inside_bibliography: bool,
+        invocations: &mut Vec<ModuleInvocationRef<'a>>,
+    ) {
+        for element in elements {
+            match element {
+                Element::Module(module) => {
+                    invocations.push(ModuleInvocationRef {
+                        id: crate::render::ModuleInvocationId(invocations.len()),
+                        module: module.as_ref(),
+                        inside_footnote,
+                        inside_bibliography,
+                    });
+                }
+                Element::FootnoteBlock { .. } if !self.footnotes.is_empty() => {
+                    for footnote in &self.footnotes {
+                        self.collect_module_invocations(
+                            footnote,
+                            true,
+                            inside_bibliography,
+                            invocations,
+                        );
+                    }
+                }
+                Element::BibliographyBlock { index, .. } => {
+                    if let Some(bibliography) =
+                        self.bibliographies.get_bibliography_opt(*index)
+                    {
+                        for (label, children) in bibliography.slice() {
+                            if !Bibliography::is_nested(label) {
+                                self.collect_module_invocations(
+                                    children,
+                                    inside_footnote,
+                                    true,
+                                    invocations,
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    element.visit_child_slices(|children| {
+                        self.collect_module_invocations(
+                            children,
+                            inside_footnote,
+                            inside_bibliography,
+                            invocations,
+                        );
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -885,5 +974,86 @@ mod targeted_tests {
             ..SyntaxTree::default()
         };
         assert_eq!(tree.user_references(), vec!["ResolvedUser".to_owned()]);
+    }
+
+    #[test]
+    fn module_invocations_traverse_elements_footnotes_bibliographies_and_deep_trees() {
+        use crate::render::ModuleInvocationId;
+
+        let mut bib = Bibliography::new();
+        bib.add(
+            cow!("item1"),
+            vec![Element::Module(Box::new(Module::Backlinks { page: None }))],
+        );
+        let _ = bib.add_nested(cow!("nested-item"));
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(bib);
+
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::Module(Box::new(Module::rate())),
+                Element::FootnoteBlock {
+                    title: None,
+                    hide: false,
+                    wikidot_wrappers: Box::new(Vec::new()),
+                    wikidot_inline_suffix: false,
+                    wikidot_inline_prefix: false,
+                    wikidot_tail_attached: false,
+                    wikidot_head_attached: false,
+                },
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+                Element::Container(Box::new(Container::new(
+                    ContainerType::Div,
+                    vec![Element::Module(Box::new(Module::Categories {
+                        include_hidden: false,
+                    }))],
+                    AttributeMap::new(),
+                ))),
+            ],
+            footnotes: vec![vec![Element::Module(Box::new(Module::Redirect {
+                destination: Some(cow!("fn-dest")),
+            }))]],
+            needs_footnote_block: true,
+            bibliographies,
+            ..SyntaxTree::default()
+        };
+
+        let invocations = tree.module_invocations();
+        assert_eq!(invocations.len(), 5);
+        assert_eq!(invocations[0].id, ModuleInvocationId(0));
+        assert!(!invocations[0].inside_footnote);
+        assert!(!invocations[0].inside_bibliography);
+        assert_eq!(invocations[1].id, ModuleInvocationId(1));
+        assert!(invocations[1].inside_footnote);
+        assert!(!invocations[1].inside_bibliography);
+        assert_eq!(invocations[2].id, ModuleInvocationId(2));
+        assert!(!invocations[2].inside_footnote);
+        assert!(invocations[2].inside_bibliography);
+        assert_eq!(invocations[3].id, ModuleInvocationId(3));
+        assert!(!invocations[3].inside_footnote);
+        assert!(!invocations[3].inside_bibliography);
+        assert_eq!(invocations[4].id, ModuleInvocationId(4));
+        assert!(invocations[4].inside_footnote);
+        assert!(!invocations[4].inside_bibliography);
+
+        let mut deep = Element::Module(Box::new(Module::rate()));
+        for _ in 0..80 {
+            deep = Element::Container(Box::new(Container::new(
+                ContainerType::Div,
+                vec![deep],
+                AttributeMap::new(),
+            )));
+        }
+        let deep_tree = SyntaxTree {
+            elements: vec![deep],
+            ..SyntaxTree::default()
+        };
+        let deep_invocations = deep_tree.module_invocations();
+        assert_eq!(deep_invocations.len(), 1);
+        assert_eq!(deep_invocations[0].id, ModuleInvocationId(0));
     }
 }

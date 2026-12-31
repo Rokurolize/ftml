@@ -164,13 +164,17 @@ pub mod prelude {
     };
     pub use super::layout::Layout;
     pub use super::parsing::{ParseError, ParseResult, parse, parse_owned};
-    pub use super::render::Render;
+    pub use super::render::{
+        EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
+        ModuleRenderer, PageExistenceResolver, Render, RenderHandle,
+        ResourcePolicyResolver, UserInfoResolver,
+    };
     pub use super::settings::{
         DEFAULT_INTERWIKI, EMPTY_INTERWIKI, InterwikiSettings, WIKIDOT_INTERWIKI,
         WikitextMode, WikitextSettings,
     };
     pub use super::tokenizer::{Tokenization, tokenize};
-    pub use super::tree::{Element, SyntaxTree};
+    pub use super::tree::{Element, ModuleInvocationRef, SyntaxTree};
     pub use super::{
         WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
         resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,

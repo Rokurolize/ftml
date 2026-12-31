@@ -849,7 +849,7 @@ mod tests {
         );
         assert!(tree.elements.iter().any(|element| matches!(
             element,
-            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate)
+            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate { .. })
         )));
         assert!(output.body.contains("TAIL"));
     }
@@ -1031,7 +1031,7 @@ mod tests {
         assert!(output.styles.is_empty(), "{:?}", output.styles);
         assert!(tree.elements.iter().any(|element| matches!(
             element,
-            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate)
+            Element::Module(module) if matches!(module.as_ref(), crate::tree::Module::Rate { .. })
         )));
         assert!(tree.elements.iter().any(|element| matches!(
             element,

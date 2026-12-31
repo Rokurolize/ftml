@@ -458,6 +458,40 @@ fn module_scope_paragraph_edges_split_out() {
     split_module_scope_paragraphs(&mut elements);
     assert_eq!(elements.len(), 2);
     assert!(is_span(&elements[0]));
+
+    let mut elements = vec![paragraph(vec![
+        text!("prefix"),
+        text!("  "),
+        module_scope(),
+    ])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(is_span(&elements[1]));
+
+    let mut elements = vec![paragraph(vec![text!("prefix "), module_scope()])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(is_span(&elements[1]));
+
+    let mut elements = vec![module_scope(), text!(" "), text!("  suffix")];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(
+        &elements[1],
+        Element::Container(p) if p.ctype() == ContainerType::Paragraph
+    ));
+
+    let mut elements = vec![
+        module_scope(),
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![Element::Partial(PartialElement::WikidotEmptyInlineOwner)],
+            AttributeMap::new(),
+        ))),
+    ];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 2);
+    assert!(is_span(&elements[1]));
 }
 
 #[test]

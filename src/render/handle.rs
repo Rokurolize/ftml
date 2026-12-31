@@ -18,10 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::data::{KarmaLevel, PageInfo, UserInfo};
+use crate::data::{Backlinks, KarmaLevel, PageInfo, UserInfo};
+use crate::layout::Layout;
+#[cfg(feature = "html")]
+use crate::render::html::{HtmlMeta, HtmlResourceRequirement};
 use crate::render::messages;
 use crate::settings::WikitextSettings;
-use crate::tree::{FileSource, ImageSize, LinkLabel, LinkLocation, Module};
+use crate::tree::{
+    CodeBlock, Embed, EmbedVideo, FileSource, Gallery, ImageSize, LinkLabel,
+    LinkLocation, Module, SocialButtons,
+};
 #[cfg(any(feature = "html", test))]
 use crate::url::BuildSiteUrl;
 use sha1::{Digest, Sha1};
@@ -68,6 +74,319 @@ impl fmt::Debug for UserInfoResolverRef<'_> {
     }
 }
 
+/// Deterministic per-render occurrence index of an `Element::Module` in document traversal order.
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ModuleInvocationId(pub usize);
+
+/// Controlled synchronous context exposed to `ModuleRenderer::render_module`.
+#[derive(Debug)]
+pub struct ModuleRenderContext<'a> {
+    invocation_id: ModuleInvocationId,
+    page_info: &'a PageInfo<'a>,
+    settings: &'a WikitextSettings,
+    styles: &'a mut Vec<String>,
+    #[cfg(feature = "html")]
+    meta: &'a mut Vec<HtmlMeta>,
+    backlinks: &'a mut Backlinks<'static>,
+    #[cfg(feature = "html")]
+    resource_requirements: &'a mut Vec<HtmlResourceRequirement>,
+    inside_footnote: bool,
+    inside_bibliography: bool,
+}
+
+impl<'a> ModuleRenderContext<'a> {
+    #[cfg(feature = "html")]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        invocation_id: ModuleInvocationId,
+        page_info: &'a PageInfo<'a>,
+        settings: &'a WikitextSettings,
+        styles: &'a mut Vec<String>,
+        meta: &'a mut Vec<HtmlMeta>,
+        backlinks: &'a mut Backlinks<'static>,
+        resource_requirements: &'a mut Vec<HtmlResourceRequirement>,
+        inside_footnote: bool,
+        inside_bibliography: bool,
+    ) -> Self {
+        Self {
+            invocation_id,
+            page_info,
+            settings,
+            styles,
+            meta,
+            backlinks,
+            resource_requirements,
+            inside_footnote,
+            inside_bibliography,
+        }
+    }
+
+    pub fn invocation_id(&self) -> ModuleInvocationId {
+        self.invocation_id
+    }
+
+    pub fn page_info(&self) -> &PageInfo<'_> {
+        self.page_info
+    }
+
+    pub fn settings(&self) -> &WikitextSettings {
+        self.settings
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.settings.layout
+    }
+
+    pub fn inside_footnote(&self) -> bool {
+        self.inside_footnote
+    }
+
+    pub fn inside_bibliography(&self) -> bool {
+        self.inside_bibliography
+    }
+
+    /// Appends a stylesheet at the module's exact document cascade position.
+    pub fn push_style(&mut self, css: String) {
+        self.styles.push(css);
+    }
+
+    #[cfg(feature = "html")]
+    pub fn push_meta(&mut self, meta: HtmlMeta) {
+        self.meta.push(meta);
+    }
+
+    pub fn extend_backlinks(&mut self, other: &Backlinks<'_>) {
+        self.backlinks
+            .included_pages
+            .extend(other.included_pages.iter().cloned());
+        self.backlinks
+            .internal_links
+            .extend(other.internal_links.iter().cloned());
+        self.backlinks.external_links.extend(
+            other
+                .external_links
+                .iter()
+                .map(|link| Cow::Owned(link.to_string())),
+        );
+    }
+
+    #[cfg(feature = "html")]
+    pub fn require_resource(&mut self, req: HtmlResourceRequirement) {
+        self.resource_requirements.push(req);
+    }
+}
+
+/// Result returned by a host `ModuleRenderer` for one `Element::Module` node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModuleRenderOutcome {
+    /// Emit trusted host-produced HTML at the module's exact AST position.
+    Html(String),
+    /// Emit no visible body HTML.
+    Empty,
+    /// Defer to FTML's built-in fallback.
+    Unhandled,
+}
+
+/// Synchronous host renderer for `Element::Module` nodes.
+pub trait ModuleRenderer: Send + Sync {
+    fn render_module(
+        &self,
+        module: &Module<'_>,
+        ctx: &mut ModuleRenderContext<'_>,
+    ) -> ModuleRenderOutcome {
+        let _ = (module, ctx);
+        ModuleRenderOutcome::Unhandled
+    }
+}
+
+/// Policy disposition returned by `ResourcePolicyResolver::resolve_embed` and `resolve_embed_video`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmbedPolicyOutcome {
+    /// Emit this allowlisted or rewritten HTML verbatim.
+    AllowHtml(String),
+    /// Emit Wikidot's standard no-match error block.
+    NoMatch,
+    /// Suppress output completely.
+    Suppress,
+    /// Fall back to FTML's default layout rendering.
+    Default,
+}
+
+/// Synchronous host policy and snapshot resolver for files, hosted code links, embeds, galleries, social buttons, mailto policy, and tabview scripts.
+pub trait ResourcePolicyResolver: Send + Sync {
+    fn file_url(
+        &self,
+        _source: &FileSource<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> Option<String> {
+        None
+    }
+
+    fn code_block_link_url(
+        &self,
+        _block: &CodeBlock<'_>,
+        _index: NonZeroUsize,
+        _info: &PageInfo<'_>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn html_block_url(
+        &self,
+        _index: usize,
+        _html: &str,
+        _info: &PageInfo<'_>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn resolve_embed(
+        &self,
+        _embed: &Embed<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        EmbedPolicyOutcome::Default
+    }
+
+    fn resolve_embed_video(
+        &self,
+        _video: &EmbedVideo<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        EmbedPolicyOutcome::Default
+    }
+
+    fn render_gallery(
+        &self,
+        _gallery: &Gallery<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> Option<String> {
+        None
+    }
+
+    fn render_social(
+        &self,
+        _social: &SocialButtons,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> Option<String> {
+        None
+    }
+
+    fn mailto_enabled(&self) -> bool {
+        true
+    }
+
+    fn wikidot_tabview_init_script(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// Unified synchronous handle consumed by `HtmlRender::render_with_handle`.
+pub trait RenderHandle:
+    PageExistenceResolver
+    + UserInfoResolver
+    + ModuleRenderer
+    + ResourcePolicyResolver
+    + Send
+    + Sync
+{
+}
+
+impl<T> RenderHandle for T where
+    T: PageExistenceResolver
+        + UserInfoResolver
+        + ModuleRenderer
+        + ResourcePolicyResolver
+        + Send
+        + Sync
+{
+}
+
+#[cfg(feature = "html")]
+#[derive(Copy, Clone)]
+pub(crate) struct RenderHandleRef<'h> {
+    handle: &'h dyn RenderHandle,
+}
+
+#[cfg(feature = "html")]
+impl<'h> RenderHandleRef<'h> {
+    pub(crate) fn new(handle: &'h dyn RenderHandle) -> Self {
+        Self { handle }
+    }
+
+    pub(crate) fn get(self) -> &'h dyn RenderHandle {
+        self.handle
+    }
+}
+
+#[cfg(feature = "html")]
+impl fmt::Debug for RenderHandleRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RenderHandleRef").finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "html")]
+#[derive(Copy, Clone)]
+pub(crate) struct LegacyResolverHandle<'r> {
+    page_existence: &'r dyn PageExistenceResolver,
+    user_info: &'r dyn UserInfoResolver,
+}
+
+#[cfg(feature = "html")]
+impl<'r> LegacyResolverHandle<'r> {
+    pub(crate) fn new(
+        page_existence: &'r dyn PageExistenceResolver,
+        user_info: &'r dyn UserInfoResolver,
+    ) -> Self {
+        Self {
+            page_existence,
+            user_info,
+        }
+    }
+}
+
+#[cfg(feature = "html")]
+impl fmt::Debug for LegacyResolverHandle<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LegacyResolverHandle")
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "html")]
+impl PageExistenceResolver for LegacyResolverHandle<'_> {
+    fn current_page_images(&self) -> Option<&[String]> {
+        self.page_existence.current_page_images()
+    }
+
+    fn page_exists(&self, site: &str, page: &str) -> bool {
+        self.page_existence.page_exists(site, page)
+    }
+
+    fn page_title(&self, site: &str, page: &str) -> Option<String> {
+        self.page_existence.page_title(site, page)
+    }
+}
+
+#[cfg(feature = "html")]
+impl UserInfoResolver for LegacyResolverHandle<'_> {
+    fn user_info(&self, name: &str) -> Option<UserInfo<'static>> {
+        self.user_info.user_info(name)
+    }
+}
+
+#[cfg(feature = "html")]
+impl ModuleRenderer for LegacyResolverHandle<'_> {}
+
+#[cfg(feature = "html")]
+impl ResourcePolicyResolver for LegacyResolverHandle<'_> {}
+
 /// Resolves whether an internal page reference names an existing page.
 ///
 /// FTML performs this lookup synchronously while rendering. Callers backed by
@@ -107,6 +426,10 @@ impl UserInfoResolver for Handle {
         self.get_user_info(name)
     }
 }
+
+impl ModuleRenderer for Handle {}
+
+impl ResourcePolicyResolver for Handle {}
 
 pub fn wikidot_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());
@@ -481,7 +804,7 @@ fn handle_fallbacks_cover_rendering_helpers() {
     let mut settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
 
     let mut module_output = String::new();
-    let module = Module::Rate;
+    let module = Module::rate();
     handle.render_module(&mut module_output, &module);
     assert_eq!(
         module_output,
@@ -890,7 +1213,7 @@ mod targeted_residual_tests {
         assert!(debug.contains("UserInfoResolverRef"));
 
         let mut module_output = String::new();
-        handle.render_module(&mut module_output, &Module::Rate);
+        handle.render_module(&mut module_output, &Module::rate());
         let _ = handle.get_page_title("sandbox", "page");
         let _ = handle.get_page_exists("sandbox", "missing");
         let _ = handle.get_user_info("ExampleUser");
@@ -1020,5 +1343,162 @@ mod targeted_residual_tests {
             handle.post_html_wikidot(&info, "abc", &[100, 0, 0]),
             handle.post_html_bytes(&info, &expected),
         );
+    }
+
+    #[test]
+    fn render_handle_traits_defaults_and_adapters_are_covered() {
+        use crate::data::PageRef;
+        use crate::tree::{CodeBlock, Embed, EmbedVideo, Gallery, GallerySelection};
+
+        let handle = Handle;
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+
+        assert!(ModuleInvocationId(0) < ModuleInvocationId(1));
+
+        let code = CodeBlock::default();
+        let embed = Embed::Youtube {
+            video_id: cow!("dQw4w9WgXcQ"),
+        };
+        let video: EmbedVideo<'static> = serde_json::from_value(serde_json::json!({
+            "source": "[[embedvideo]]x[[/embedvideo]]",
+            "payload": "x",
+            "source-sha256": "3fae258c60bdff17d63e002c4c8850beca83f7294c721c0ffa3a0ca201e241e3",
+        }))
+        .unwrap();
+        let gallery = Gallery::new_cow(
+            Cow::Borrowed("[[gallery]]"),
+            Vec::new(),
+            GallerySelection::CurrentPageFiles,
+        );
+        let social = SocialButtons::parse("reddit");
+
+        assert!(
+            handle
+                .file_url(
+                    &FileSource::Url(cow!("https://example.com")),
+                    &info,
+                    &settings
+                )
+                .is_none()
+        );
+        assert!(
+            handle
+                .code_block_link_url(&code, NonZeroUsize::new(1).unwrap(), &info)
+                .is_none()
+        );
+        assert!(handle.html_block_url(0, "<p>x</p>", &info).is_none());
+        assert_eq!(
+            handle.resolve_embed(&embed, &info, &settings),
+            EmbedPolicyOutcome::Default,
+        );
+        assert_eq!(
+            handle.resolve_embed_video(&video, &info, &settings),
+            EmbedPolicyOutcome::Default,
+        );
+        assert!(handle.render_gallery(&gallery, &info, &settings).is_none());
+        assert!(handle.render_social(&social, &info, &settings).is_none());
+        assert!(handle.mailto_enabled());
+        assert!(handle.wikidot_tabview_init_script().is_none());
+
+        #[cfg(feature = "html")]
+        {
+            struct StaticResolver {
+                images: Vec<String>,
+            }
+            impl PageExistenceResolver for StaticResolver {
+                fn current_page_images(&self) -> Option<&[String]> {
+                    Some(&self.images)
+                }
+
+                fn page_exists(&self, _site: &str, page: &str) -> bool {
+                    page == "exists"
+                }
+
+                fn page_title(&self, _site: &str, page: &str) -> Option<String> {
+                    (page == "exists").then(|| "Exists Title".to_owned())
+                }
+            }
+            impl UserInfoResolver for StaticResolver {
+                fn user_info(&self, name: &str) -> Option<UserInfo<'static>> {
+                    (name == "alice").then(UserInfo::dummy)
+                }
+            }
+
+            let resolver = StaticResolver {
+                images: vec!["one.png".to_owned()],
+            };
+            let legacy = LegacyResolverHandle::new(&resolver, &resolver);
+            assert!(format!("{legacy:?}").contains("LegacyResolverHandle"));
+            assert_eq!(
+                legacy.current_page_images(),
+                Some(resolver.images.as_slice())
+            );
+            assert!(legacy.page_exists("site", "exists"));
+            assert!(!legacy.page_exists("site", "missing"));
+            assert_eq!(
+                legacy.page_title("site", "exists").as_deref(),
+                Some("Exists Title"),
+            );
+            assert!(legacy.user_info("alice").is_some());
+            assert!(legacy.user_info("bob").is_none());
+
+            let handle_ref = RenderHandleRef::new(&legacy);
+            assert!(format!("{handle_ref:?}").contains("RenderHandleRef"));
+            assert!(handle_ref.get().mailto_enabled());
+
+            let mut styles = Vec::new();
+            let mut meta = Vec::new();
+            let mut backlinks = Backlinks::new();
+            let mut reqs = Vec::new();
+            let mut module_ctx = ModuleRenderContext::new(
+                ModuleInvocationId(3),
+                &info,
+                &settings,
+                &mut styles,
+                &mut meta,
+                &mut backlinks,
+                &mut reqs,
+                true,
+                false,
+            );
+            assert!(format!("{module_ctx:?}").contains("ModuleRenderContext"));
+            assert_eq!(module_ctx.invocation_id(), ModuleInvocationId(3));
+            assert_eq!(module_ctx.page_info().page, info.page);
+            assert_eq!(module_ctx.settings().layout, Layout::Wikidot);
+            assert_eq!(module_ctx.layout(), Layout::Wikidot);
+            assert!(module_ctx.inside_footnote());
+            assert!(!module_ctx.inside_bibliography());
+            module_ctx.push_style(".x{color:red}".to_owned());
+            module_ctx.push_meta(HtmlMeta {
+                tag_type: crate::render::html::HtmlMetaType::Name,
+                name: "x".to_owned(),
+                value: "y".to_owned(),
+            });
+            let mut extra_backlinks = Backlinks::new();
+            extra_backlinks
+                .included_pages
+                .push(PageRef::page_only("inc"));
+            extra_backlinks
+                .internal_links
+                .push(PageRef::page_only("target"));
+            extra_backlinks
+                .external_links
+                .push(Cow::Borrowed("https://example.com"));
+            module_ctx.extend_backlinks(&extra_backlinks);
+            module_ctx.require_resource(HtmlResourceRequirement::wikidot_tab_view(
+                "wiki-tabview-0123456789abcdef0123456789abcdef".to_owned(),
+            ));
+            assert_eq!(
+                ModuleRenderer::render_module(&handle, &Module::rate(), &mut module_ctx),
+                ModuleRenderOutcome::Unhandled,
+            );
+            assert_eq!(styles, vec![".x{color:red}".to_owned()]);
+            assert_eq!(meta.len(), 1);
+            assert_eq!(backlinks.included_pages.len(), 1);
+            assert_eq!(backlinks.internal_links.len(), 1);
+            assert_eq!(backlinks.external_links.len(), 1);
+            assert_eq!(reqs.len(), 1);
+        }
     }
 }

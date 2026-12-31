@@ -46,7 +46,10 @@ use self::element::{
     render_elements,
 };
 use crate::data::PageInfo;
-use crate::render::{Handle, PageExistenceResolver, Render, UserInfoResolver};
+use crate::render::{
+    Handle, LegacyResolverHandle, PageExistenceResolver, Render, RenderHandle,
+    UserInfoResolver,
+};
 use crate::settings::WikitextSettings;
 use crate::tree::{
     Element, SyntaxTree, run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
@@ -161,6 +164,19 @@ impl HtmlRender {
         )
     }
 
+    /// Renders HTML using a unified synchronous [`RenderHandle`].
+    pub fn render_with_handle(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        handle: &dyn RenderHandle,
+    ) -> HtmlOutput {
+        self.render_with_handle_and_code_link_allowlist(
+            tree, page_info, settings, handle, None,
+        )
+    }
+
     /// Renders HTML with caller-supplied resolvers and an allowlist of
     /// normalized code-link names.
     ///
@@ -179,36 +195,51 @@ impl HtmlRender {
         user_info: &dyn UserInfoResolver,
         allowed_code_link_names: Option<&HashSet<String>>,
     ) -> HtmlOutput {
+        let handle = LegacyResolverHandle::new(page_existence, user_info);
+        self.render_with_handle_and_code_link_allowlist(
+            tree,
+            page_info,
+            settings,
+            &handle,
+            allowed_code_link_names,
+        )
+    }
+
+    fn render_with_handle_and_code_link_allowlist(
+        &self,
+        tree: &SyntaxTree,
+        page_info: &PageInfo,
+        settings: &WikitextSettings,
+        handle: &dyn RenderHandle,
+        allowed_code_link_names: Option<&HashSet<String>>,
+    ) -> HtmlOutput {
         if tree_requires_bounded_tree_stack(tree) {
             run_on_bounded_tree_stack("ftml-html-render", || {
-                self.render_with_resolvers_on_current_stack(
+                self.render_with_handle_on_current_stack(
                     tree,
                     page_info,
                     settings,
-                    page_existence,
-                    user_info,
+                    handle,
                     allowed_code_link_names,
                 )
             })
         } else {
-            self.render_with_resolvers_on_current_stack(
+            self.render_with_handle_on_current_stack(
                 tree,
                 page_info,
                 settings,
-                page_existence,
-                user_info,
+                handle,
                 allowed_code_link_names,
             )
         }
     }
 
-    fn render_with_resolvers_on_current_stack(
+    fn render_with_handle_on_current_stack(
         &self,
         tree: &SyntaxTree,
         page_info: &PageInfo,
         settings: &WikitextSettings,
-        page_existence: &dyn PageExistenceResolver,
-        user_info: &dyn UserInfoResolver,
+        handle: &dyn RenderHandle,
         allowed_code_link_names: Option<&HashSet<String>>,
     ) -> HtmlOutput {
         debug!(
@@ -221,9 +252,9 @@ impl HtmlRender {
             },
         );
 
-        let mut ctx = HtmlContext::with_resolvers_and_code_link_allowlist(
+        let mut ctx = HtmlContext::with_handle_and_code_link_allowlist(
             page_info,
-            (page_existence, user_info),
+            handle,
             settings,
             &tree.table_of_contents,
             &tree.footnotes,
@@ -251,7 +282,7 @@ impl Render for HtmlRender {
         page_info: &PageInfo,
         settings: &WikitextSettings,
     ) -> HtmlOutput {
-        self.render_with_page_existence(tree, page_info, settings, &Handle)
+        self.render_with_handle(tree, page_info, settings, &Handle)
     }
 }
 
@@ -260,6 +291,7 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
 
     if tree.needs_footnote_block {
         info!("Page needs footnote but one was not manually included, adding");
+        ctx.set_inside_footnote_block(true);
         render_element(
             ctx,
             &Element::FootnoteBlock {
@@ -272,6 +304,7 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
                 wikidot_head_attached: false,
             },
         );
+        ctx.set_inside_footnote_block(false);
     }
 }
 
@@ -548,6 +581,156 @@ mod targeted_tests {
             &page_info,
             &settings,
             Some(&allowed),
+        );
+    }
+
+    #[test]
+    fn render_with_handle_dispatches_module_outcomes_and_context_metadata() {
+        use crate::data::{Backlinks, PageRef, UserInfo};
+        use crate::render::{
+            ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
+            PageExistenceResolver, ResourcePolicyResolver, UserInfoResolver,
+        };
+        use crate::tree::{
+            AttributeMap, Bibliography, BibliographyList, Container, ContainerType,
+            Module,
+        };
+        use std::sync::Mutex;
+
+        struct RecordingHandle {
+            seen: Mutex<Vec<(ModuleInvocationId, &'static str, bool, bool)>>,
+        }
+
+        impl PageExistenceResolver for RecordingHandle {
+            fn page_exists(&self, _site: &str, _page: &str) -> bool {
+                true
+            }
+        }
+
+        impl UserInfoResolver for RecordingHandle {
+            fn user_info(&self, _name: &str) -> Option<UserInfo<'static>> {
+                None
+            }
+        }
+
+        impl ResourcePolicyResolver for RecordingHandle {}
+
+        impl ModuleRenderer for RecordingHandle {
+            fn render_module(
+                &self,
+                module: &Module<'_>,
+                ctx: &mut ModuleRenderContext<'_>,
+            ) -> ModuleRenderOutcome {
+                self.seen.lock().unwrap().push((
+                    ctx.invocation_id(),
+                    module.name(),
+                    ctx.inside_footnote(),
+                    ctx.inside_bibliography(),
+                ));
+                match module {
+                    Module::Rate { .. } => {
+                        ctx.push_style(".rate{display:block}".to_owned());
+                        ctx.push_meta(HtmlMeta {
+                            tag_type: HtmlMetaType::Name,
+                            name: "rate".to_owned(),
+                            value: "enabled".to_owned(),
+                        });
+                        let mut links = Backlinks::new();
+                        links.internal_links.push(PageRef::page_only("rate-target"));
+                        ctx.extend_backlinks(&links);
+                        ModuleRenderOutcome::Html(
+                            r#"<div class="page-rate-widget-box"></div>"#.to_owned(),
+                        )
+                    }
+                    Module::Redirect { .. } => ModuleRenderOutcome::Empty,
+                    _ => ModuleRenderOutcome::Unhandled,
+                }
+            }
+        }
+
+        let mut bib = Bibliography::new();
+        bib.add(
+            cow!("ref1"),
+            vec![Element::Module(Box::new(Module::Redirect {
+                destination: Some(cow!("dest")),
+            }))],
+        );
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(bib);
+
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::Container(Box::new(Container::new(
+                    ContainerType::Span,
+                    vec![Element::Module(Box::new(Module::rate()))],
+                    AttributeMap::new(),
+                ))),
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+                Element::Module(Box::new(Module::Runtime {
+                    name: cow!("NoSuchCustom"),
+                    arguments: Vec::new(),
+                    body: cow!(""),
+                })),
+                Element::Module(Box::new(Module::Backlinks { page: None })),
+            ],
+            footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+            needs_footnote_block: true,
+            bibliographies,
+            ..SyntaxTree::default()
+        };
+
+        let expected_invocations: Vec<_> = tree
+            .module_invocations()
+            .into_iter()
+            .map(|item| {
+                (
+                    item.id,
+                    item.module.name(),
+                    item.inside_footnote,
+                    item.inside_bibliography,
+                )
+            })
+            .collect();
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let handle = RecordingHandle {
+            seen: Mutex::new(Vec::new()),
+        };
+
+        let output = HtmlRender.render_with_handle(&tree, &page_info, &settings, &handle);
+        assert_eq!(*handle.seen.lock().unwrap(), expected_invocations);
+        assert!(
+            output
+                .body
+                .contains(r#"<span><div class="page-rate-widget-box"></div></span>"#)
+        );
+        assert!(output.body.contains("No such module"));
+        assert!(output.body.contains("<p>TODO: module Backlinks</p>"));
+        assert!(!output.body.contains("TODO: module Redirect"));
+        assert_eq!(
+            output.styles,
+            vec![
+                ".rate{display:block}".to_owned(),
+                ".rate{display:block}".to_owned(),
+            ]
+        );
+        assert!(
+            output
+                .meta
+                .iter()
+                .any(|m| m.name == "rate" && m.value == "enabled")
+        );
+        assert_eq!(
+            output.backlinks.internal_links,
+            vec![
+                PageRef::page_only("rate-target"),
+                PageRef::page_only("rate-target"),
+            ]
         );
     }
 }

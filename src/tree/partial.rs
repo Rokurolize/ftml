@@ -31,7 +31,7 @@ pub(crate) fn byte_index_u32(byte: usize) -> u32 {
     u32::try_from(byte).unwrap_or(u32::MAX)
 }
 
-pub type InlineSizeOpenData<'t> = (Box<Cow<'t, str>>, Box<Cow<'t, str>>, Option<u32>);
+pub type InlineSizeOpenData<'t> = (Cow<'t, str>, Cow<'t, str>, Option<u32>);
 
 #[derive(Serialize, Deserialize, Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum InlineFormatKind {
@@ -490,8 +490,8 @@ impl PartialElement<'_> {
             PartialElement::InlineSizeOpen(data) => {
                 let (value, head, empty_raw_units) = data.as_ref();
                 PartialElement::InlineSizeOpen(Box::new((
-                    Box::new(Cow::Owned(value.to_string())),
-                    Box::new(Cow::Owned(head.to_string())),
+                    Cow::Owned(value.to_string()),
+                    Cow::Owned(head.to_string()),
                     *empty_raw_units,
                 )))
             }
@@ -675,8 +675,8 @@ mod tests {
         }
         for partial in [
             PartialElement::InlineSizeOpen(Box::new((
-                Box::new(cow!("font-size: larger;")),
-                Box::new(cow!("")),
+                cow!("font-size: larger;"),
+                cow!(""),
                 None,
             ))),
             PartialElement::InlineSizeClose(Box::new(cow!("[[/SiZe]]"))),
@@ -752,8 +752,8 @@ mod targeted_tests {
     #[test]
     fn boxed_partial_variants_preserve_serde_shape() {
         let size = PartialElement::InlineSizeOpen(Box::new((
-            Box::new(cow!("font-size: larger;")),
-            Box::new(cow!("[[size larger]]")),
+            cow!("font-size: larger;"),
+            cow!("[[size larger]]"),
             Some(7),
         )));
         let size_val = serde_json::to_value(&size).unwrap();

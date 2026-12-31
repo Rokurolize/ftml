@@ -1822,8 +1822,8 @@ impl<'t> FootnoteInlineScope<'t> {
             }
             FootnoteInlineScope::Size(value, head, empty_raw_units) => {
                 Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-                    Box::new(value),
-                    Box::new(head),
+                    value,
+                    head,
                     empty_raw_units.and_then(|u| u32::try_from(u).ok()),
                 ))))
             }
@@ -1848,8 +1848,8 @@ fn collect_unclosed_footnote_inline_scopes<'t>(
                 if kind == FootnoteInlineScopeKind::Size =>
             {
                 let (value, head, empty_raw_units) = data.as_ref();
-                let value = value.as_ref().clone();
-                let head = head.as_ref().clone();
+                let value = value.clone();
+                let head = head.clone();
                 let empty_raw_units = empty_raw_units.map(|u| u as usize);
                 unclosed.push((
                     footnote_idx,
@@ -2544,7 +2544,7 @@ mod targeted_footnote_helpers_tests {
         assert!(!element_contains_footnoteblock(&Element::LineBreak));
 
         let mut footnotes = vec![vec![Element::Partial(PartialElement::InlineSizeOpen(
-            Box::new((Box::new(cow!("[[size]]")), Box::new(cow!("120%")), None)),
+            Box::new((cow!("[[size]]"), cow!("120%"), None)),
         ))]];
         let mut elements = vec![Element::Text(cow!("no footer"))];
         resolve_wikidot_footnote_trailing_inline_scopes(

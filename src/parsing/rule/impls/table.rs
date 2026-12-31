@@ -5476,8 +5476,8 @@ mod coverage_tests {
 
         let mut elements = vec![
             Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-                Box::new(cow!("1em")),
-                Box::new(cow!("")),
+                cow!("1em"),
+                cow!(""),
                 None,
             )))),
             Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),

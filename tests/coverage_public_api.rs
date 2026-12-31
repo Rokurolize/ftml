@@ -415,6 +415,14 @@ fn parse_owned_matches_borrowed_parse_after_recursion_retry() {
         (Layout::Wikijump, ""),
         (Layout::Wikidot, ""),
         (Layout::Wikidot, "http://example.com[[footnoteblock]]x"),
+        (
+            Layout::Wikidot,
+            "[http://example.com[[footnoteblock]] label]",
+        ),
+        (
+            Layout::Wikijump,
+            "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]",
+        ),
     ] {
         let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
         let source = format!(

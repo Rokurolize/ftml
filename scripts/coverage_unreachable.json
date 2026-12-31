@@ -883,13 +883,13 @@
   ],
   "src/parsing/mod.rs": [
     [
-      4649,
+      5448,
       "unwrap_wikidot_bare_div_definition_paragraph",
       "2ad635940df877b2",
       "elements.len() == 1 and is_paragraph confirmed the single Element::Container before pop()."
     ],
     [
-      4757,
+      5556,
       "restore_wikidot_quoted_div_residuals_in_elements",
       "fc983cfc917d10b0",
       "is_div verified children.get(index) is Container(Div) before inserting before it."

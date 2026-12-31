@@ -323,44 +323,47 @@ fn parse_borrowed_with_depth_retry<'r, 't>(
     }
 }
 
-fn parse_borrowed_inner_with_depth_retry<'r, 't>(
-    tokenization: &'r Tokenization<'t>,
-    page_info: &'r PageInfo<'t>,
-    settings: &'r WikitextSettings,
-    user_info: &'r dyn UserInfoResolver,
+enum OwnedParseAttempt<'t> {
+    Complete(ParseOutcome<SyntaxTree<'t>>),
+    Retry(Tokenization<'t>),
+}
+
+fn parse_owned_with_depth_retry<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
     retry_on_recursion_depth: bool,
-    wikidot_pre_iftags_source: Option<&'r str>,
+    wikidot_pre_iftags_source: Option<&str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    let ordinary = parse_on_current_stack_inner(
+    if !retry_on_recursion_depth {
+        return parse_owned_final(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            DEFAULT_MAX_RECURSION_DEPTH,
+            wikidot_pre_iftags_source,
+        );
+    }
+    match parse_owned_attempt(
         tokenization,
         page_info,
         settings,
         user_info,
         DEFAULT_MAX_RECURSION_DEPTH,
         wikidot_pre_iftags_source,
-    );
-    if !retry_on_recursion_depth
-        || !ordinary
-            .errors()
-            .iter()
-            .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded)
-    {
-        ordinary
-    } else {
-        parse_on_current_stack_inner(
+    ) {
+        OwnedParseAttempt::Complete(outcome) => outcome,
+        OwnedParseAttempt::Retry(tokenization) => parse_owned_final(
             tokenization,
             page_info,
             settings,
             user_info,
             DEEP_MAX_RECURSION_DEPTH,
             wikidot_pre_iftags_source,
-        )
+        ),
     }
-}
-
-enum OwnedParseAttempt<'t> {
-    Complete(ParseOutcome<SyntaxTree<'t>>),
-    Retry(Tokenization<'t>),
 }
 
 fn result_has_recursion_depth_error(
@@ -381,7 +384,7 @@ fn parse_owned_attempt<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_pre_iftags_source: Option<&'t str>,
+    wikidot_pre_iftags_source: Option<&str>,
 ) -> OwnedParseAttempt<'t> {
     let parsed = parse_internal_with_recursion_limit_and_user_info(
         page_info,
@@ -415,7 +418,7 @@ fn parse_owned_final<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
     max_recursion_depth: usize,
-    wikidot_pre_iftags_source: Option<&'t str>,
+    wikidot_pre_iftags_source: Option<&str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
     let parsed = parse_internal_with_recursion_limit_and_user_info(
         page_info,
@@ -491,14 +494,12 @@ fn parse_owned_inner<'t>(
     retry_on_recursion_depth: bool,
     wikidot_pre_iftags_source: Option<&'t str>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    let needs_borrowed_rewrite =
-        repair_bracket_run_tokenization(&tokenization, page_info, settings).is_some()
-            || (settings.layout.legacy()
-                && (inline_footnoteblock_strip_range(&tokenization).is_some()
-                    || single_bracket_url_footnoteblock_range(&tokenization).is_some()));
-    if needs_borrowed_rewrite {
-        return parse_borrowed_inner_with_depth_retry(
-            &tokenization,
+    if let Some(repaired) =
+        repair_bracket_run_tokenization(&tokenization, page_info, settings)
+    {
+        drop(tokenization);
+        return parse_owned_with_depth_retry(
+            repaired,
             page_info,
             settings,
             user_info,
@@ -506,34 +507,54 @@ fn parse_owned_inner<'t>(
             wikidot_pre_iftags_source,
         );
     }
-    if !retry_on_recursion_depth {
-        return parse_owned_final(
-            tokenization,
+    if settings.layout.legacy()
+        && let Some((start, end)) = inline_footnoteblock_strip_range(&tokenization)
+    {
+        let (stripped, remapped) =
+            strip_footnoteblock_source_and_tokens(&tokenization, start..end);
+        drop(tokenization);
+        let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
+        owned.set_footnote_block_consumed();
+        let (tree, errors) = parse_owned_with_depth_retry(
+            owned,
             page_info,
             settings,
             user_info,
-            DEFAULT_MAX_RECURSION_DEPTH,
+            retry_on_recursion_depth,
             wikidot_pre_iftags_source,
-        );
+        )
+        .into();
+        return ParseOutcome::new(tree.to_owned(), errors);
     }
-    match parse_owned_attempt(
+    if settings.layout.legacy()
+        && let Some((start, end)) = single_bracket_url_footnoteblock_range(&tokenization)
+    {
+        let stripped = {
+            let source = tokenization.full_text().inner();
+            format!("{}{}", &source[..start], &source[end..])
+        };
+        drop(tokenization);
+        let mut owned = crate::tokenize(&stripped);
+        owned.set_footnote_block_consumed();
+        let (tree, errors) = parse_owned_with_depth_retry(
+            owned,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        )
+        .into();
+        return ParseOutcome::new(tree.to_owned(), errors);
+    }
+    parse_owned_with_depth_retry(
         tokenization,
         page_info,
         settings,
         user_info,
-        DEFAULT_MAX_RECURSION_DEPTH,
+        retry_on_recursion_depth,
         wikidot_pre_iftags_source,
-    ) {
-        OwnedParseAttempt::Complete(outcome) => outcome,
-        OwnedParseAttempt::Retry(tokenization) => parse_owned_final(
-            tokenization,
-            page_info,
-            settings,
-            user_info,
-            DEEP_MAX_RECURSION_DEPTH,
-            wikidot_pre_iftags_source,
-        ),
-    }
+    )
 }
 
 fn finish_worker_or_fallback<'r, 't>(
@@ -3189,15 +3210,10 @@ fn wikidot_bracket_list_opener(inner: &str) -> Option<bool> {
     }
 }
 
-fn parse_with_stripped_footnoteblock<'r, 't>(
-    tokenization: &'r Tokenization<'t>,
+fn strip_footnoteblock_source_and_tokens(
+    tokenization: &Tokenization<'_>,
     span: std::ops::Range<usize>,
-    page_info: &'r PageInfo<'t>,
-    settings: &'r WikitextSettings,
-    user_info: &'r dyn UserInfoResolver,
-    max_recursion_depth: usize,
-    wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (String, Vec<ExtractedToken>) {
     let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
     let stripped = format!("{}{}", &source[..start], &source[end..]);
@@ -3221,6 +3237,19 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
             ))
         })
         .collect();
+    (stripped, remapped)
+}
+
+fn parse_with_stripped_footnoteblock<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    span: std::ops::Range<usize>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    max_recursion_depth: usize,
+    wikidot_pre_iftags_source: Option<&'r str>,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    let (stripped, remapped) = strip_footnoteblock_source_and_tokens(tokenization, span);
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
     owned.set_footnote_block_consumed();
     let (tree, errors) = parse_and_convert(
@@ -6564,12 +6593,9 @@ mod deflist_span_tests {
 
     #[test]
     fn crossed_element_offset_and_end_shapes() {
-        let size_open =
-            Element::Partial(crate::tree::PartialElement::InlineSizeOpen(Box::new((
-                Box::new(Cow::Borrowed("[[size]]")),
-                Box::new(Cow::Borrowed("120%")),
-                None,
-            ))));
+        let size_open = Element::Partial(crate::tree::PartialElement::InlineSizeOpen(
+            Box::new((Cow::Borrowed("[[size]]"), Cow::Borrowed("120%"), None)),
+        ));
         assert_eq!(wikidot_crossed_text_source(&size_open), Some("[[size]]"));
         assert_eq!(wikidot_crossed_text_source(&Element::HorizontalRule), None);
         assert_eq!(
@@ -8839,5 +8865,47 @@ mod targeted_batch3d_tests {
         assert_eq!(elements[2], Element::Text(Cow::Borrowed("]]")));
         assert_eq!(elements[3], Element::LineBreak);
         assert!(matches!(elements[4], Element::List { .. }));
+    }
+
+    #[test]
+    fn parse_owned_executes_all_three_rewrite_and_strip_paths() {
+        let tagged = PageInfo {
+            tags: vec![Cow::Borrowed("a")],
+            ..PageInfo::dummy()
+        };
+        let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let wikidot = legacy_settings();
+
+        let repair_src = "[[[[iftags +a]]div[[/iftags]]]]\nbody\n[[/div]]";
+        let repair_tokens = crate::tokenize(repair_src);
+        assert!(
+            repair_bracket_run_tokenization(&repair_tokens, &tagged, &wikijump).is_some()
+        );
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&repair_tokens, &tagged, &wikijump).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(repair_tokens, &tagged, &wikijump).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
+
+        let inline_fn_src = "http://example.com[[footnoteblock]]x";
+        let inline_fn_tokens = crate::tokenize(inline_fn_src);
+        assert!(inline_footnoteblock_strip_range(&inline_fn_tokens).is_some());
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&inline_fn_tokens, &tagged, &wikidot).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(inline_fn_tokens, &tagged, &wikidot).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
+
+        let url_fn_src = "[http://example.com[[footnoteblock]] label]";
+        let url_fn_tokens = crate::tokenize(url_fn_src);
+        assert!(single_bracket_url_footnoteblock_range(&url_fn_tokens).is_some());
+        let (borrowed_tree, borrowed_errors) =
+            crate::parse(&url_fn_tokens, &tagged, &wikidot).into();
+        let (owned_tree, owned_errors) =
+            crate::parse_owned(url_fn_tokens, &tagged, &wikidot).into();
+        assert_eq!(owned_tree, borrowed_tree);
+        assert_eq!(owned_errors, borrowed_errors);
     }
 }

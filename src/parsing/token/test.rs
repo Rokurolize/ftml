@@ -519,3 +519,34 @@ fn bracket_star_before_bold_is_not_a_new_tab_opener() {
         Token::LeftBracketStar,
     );
 }
+
+#[test]
+fn extracted_token_size_and_span_helpers() {
+    assert_eq!(std::mem::size_of::<ExtractedToken>(), 9);
+    let mut token = ExtractedToken::new(Token::Identifier, "abc", 2..5);
+    token.set_span(10..13);
+    assert_eq!(token.span(), 10..13);
+    token.shift_span(5);
+    assert_eq!(token.span(), 15..18);
+}
+
+#[test]
+#[should_panic]
+fn extracted_token_new_rejects_inverted_span() {
+    let _ =
+        ExtractedToken::new(Token::Identifier, "", std::ops::Range { start: 5, end: 4 });
+}
+
+#[test]
+#[should_panic]
+fn extracted_token_set_span_rejects_inverted_span() {
+    let mut token = ExtractedToken::new(Token::Identifier, "a", 0..1);
+    token.set_span(std::ops::Range { start: 5, end: 4 });
+}
+
+#[test]
+#[should_panic(expected = "token span exceeds 4 GiB")]
+fn extracted_token_shift_span_rejects_overflow() {
+    let mut token = ExtractedToken::new(Token::Identifier, "a", 1..2);
+    token.shift_span(usize::MAX);
+}

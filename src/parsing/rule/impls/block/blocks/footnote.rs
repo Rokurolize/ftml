@@ -3496,8 +3496,8 @@ mod targeted_footnote_batch4_tests {
                 "\u{5b}\u{5b}/span]]",
             )))),
             Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-                Box::new(Cow::Borrowed("\u{5b}\u{5b}size 1]]")),
-                Box::new(Cow::Borrowed("1")),
+                Cow::Borrowed("\u{5b}\u{5b}size 1]]"),
+                Cow::Borrowed("1"),
                 None,
             )))),
             Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(

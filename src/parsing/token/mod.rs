@@ -78,7 +78,7 @@ impl ExtractedToken {
     #[inline]
     #[track_caller]
     pub fn new(token: Token, slice: &str, span: Range<usize>) -> Self {
-        assert_eq!(span.end - span.start, slice.len());
+        assert_eq!(span.end.checked_sub(span.start), Some(slice.len()));
         ExtractedToken {
             token,
             span_start: u32::try_from(span.start)
@@ -127,16 +127,20 @@ impl ExtractedToken {
 
     #[cfg(test)]
     pub(crate) fn set_span(&mut self, span: Range<usize>) {
-        assert_eq!(span.end - span.start, self.len());
+        assert_eq!(span.end.checked_sub(span.start), Some(self.len()));
         self.set_span_start(span.start);
         self.set_span_end(span.end);
     }
 
     pub(crate) fn shift_span(&mut self, offset: usize) {
         let length = self.len();
-        let start = self.span_start() + offset;
+        let start = self
+            .span_start()
+            .checked_add(offset)
+            .expect("token span exceeds 4 GiB");
+        let end = start.checked_add(length).expect("token span exceeds 4 GiB");
         self.set_span_start(start);
-        self.set_span_end(start + length);
+        self.set_span_end(end);
     }
 
     fn set_span_start(&mut self, start: usize) {

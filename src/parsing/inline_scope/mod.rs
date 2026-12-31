@@ -8560,8 +8560,8 @@ fn lower_sequence<'t>(
                 valid,
                 ordinal,
                 active,
-                *style,
-                *head_source,
+                style,
+                head_source,
                 empty_raw_units.map(|u| u as usize),
             );
             continue;
@@ -16111,8 +16111,8 @@ mod targeted_inline_scope_tests {
         assert!(!chunk_has_blank_break(&[Element::LineBreak]));
 
         let size_open = Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-            Box::new(cow!("font-size: 100%;")),
-            Box::new(cow!("")),
+            cow!("font-size: 100%;"),
+            cow!(""),
             None,
         ))));
         let size_close = Element::Partial(PartialElement::InlineSizeClose(Box::new(

@@ -1154,6 +1154,7 @@ mod tests {
         assert!(size_of::<PartialElement<'static>>() <= 24);
         assert!(size_of::<AttributeMap<'static>>() <= 8);
         assert!(size_of::<DelayedElement<'static>>() <= 24);
+        assert_eq!(size_of::<crate::parsing::ExtractedToken>(), 9);
     }
 
     #[test]

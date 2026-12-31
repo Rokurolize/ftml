@@ -7562,8 +7562,8 @@ mod tests {
                 "[[/span]]",
             )))),
             Element::Partial(PartialElement::InlineSizeOpen(Box::new((
-                Box::new(Cow::Borrowed("[[size]]")),
-                Box::new(Cow::Borrowed("120%")),
+                Cow::Borrowed("[[size]]"),
+                Cow::Borrowed("120%"),
                 None,
             )))),
             Element::Partial(PartialElement::InlineSizeClose(Box::new(Cow::Borrowed(

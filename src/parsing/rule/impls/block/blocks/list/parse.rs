@@ -362,11 +362,13 @@ fn collect_explicit_list_body<'r: 't, 't>(
     let never_close = ctx.never_close;
     let opener_start = ctx.opener_start;
 
+    let body_starts_on_opener_line = !parser.full_text().inner()
+        [opener_start..parser.current().span.start]
+        .contains('\n');
     let inline_quote_unquoted_list = wikidot
         && is_list_container
         && parser.native_blockquote_depth().is_some()
-        && !parser.full_text().inner()[opener_start..parser.current().span.start]
-            .contains('\n')
+        && body_starts_on_opener_line
         && !matches!(
             parser.current().token,
             Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
@@ -385,7 +387,9 @@ fn collect_explicit_list_body<'r: 't, 't>(
                         && parser.has_shallower_quote_evaporation(block_rule, depth))
                     || (is_list_container
                         && parser.has_li_close_before_list_close(depth).is_some())
-            }));
+            })
+            && !(body_starts_on_opener_line
+                && parser.has_body_end_block_on_line(block_rule)));
     let _scored_list_guard =
         wikidot.then(|| WikidotExplicitListScoredGuard::push(parser, ctx.flag_score));
     let _upper_list_guard =

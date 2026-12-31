@@ -3512,6 +3512,7 @@ where
                     if restrict_quote_close {
                         parser.get_optional_space()?;
                         if !allow_inline_quote_close
+                            && !block_rule.is_list_container()
                             && !token_is_body_boundary(parser.current().token)
                         {
                             return Ok(false);
@@ -12252,7 +12253,7 @@ where
                     true
                 } else if matching_close && absolute_depth == required_depth {
                     let _ = end.get_optional_space();
-                    token_is_body_boundary(end.current().token)
+                    block_rule.is_list_container() || token_is_body_boundary(end.current().token)
                 } else {
                     false
                 };

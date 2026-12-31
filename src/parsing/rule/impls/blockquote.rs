@@ -1922,6 +1922,7 @@ fn apply_boundary_list_and_line_break_rules<'r, 't>(
             || collapsible_row
             || wikidot_block_close_line
             || wikidot_tabview_line
+            || row_has_text_after_explicit_list(elements)
             || span_owns_div_break
     } else {
         !consumed_past_line || paragraph_safe
@@ -5522,6 +5523,26 @@ fn quote_row_explicit_list_leaves_residue_bare(
                     ..
                 }
             )
+        })
+}
+
+fn row_has_text_after_explicit_list(elements: &[Element<'_>]) -> bool {
+    elements
+        .iter()
+        .rposition(|element| {
+            matches!(
+                element,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            )
+        })
+        .is_some_and(|list| {
+            let tail = &elements[list + 1..];
+            tail.iter().any(|element| !element.is_whitespace())
+                && tail.iter().all(Element::paragraph_safe)
+                && !matches!(tail.last(), Some(Element::LineBreak))
         })
 }
 

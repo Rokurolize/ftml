@@ -20,6 +20,7 @@
 
 mod blank_head;
 mod crossed_tail;
+mod last_run;
 mod parse;
 mod row_tail;
 mod scored;
@@ -43,6 +44,7 @@ use std::borrow::Cow;
 
 use self::blank_head::*;
 use self::crossed_tail::*;
+use self::last_run::wikidot_last_run_is_paragraph;
 pub(crate) use self::parse::parse_wikidot_implicit_list_block;
 use self::parse::*;
 pub(crate) use self::row_tail::WikidotListRowTail;

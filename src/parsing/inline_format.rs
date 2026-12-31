@@ -632,7 +632,7 @@ fn segment_has_literal_marker(elements: &[Element<'_>]) -> bool {
     found
 }
 
-fn segment_partials_balanced(elements: &[Element<'_>]) -> bool {
+pub(crate) fn segment_partials_balanced(elements: &[Element<'_>]) -> bool {
     let mut format_open = [0usize; 7];
     let mut format_close = [0usize; 7];
     let (mut color_open, mut color_close) = (0usize, 0usize);

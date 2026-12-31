@@ -1,0 +1,94 @@
+{
+    "elements": [
+        {
+            "element": "container",
+            "data": {
+                "type": "div",
+                "attributes": {
+                    "class": "page"
+                },
+                "elements": [
+                    {
+                        "element": "container",
+                        "data": {
+                            "type": "paragraph",
+                            "attributes": {},
+                            "elements": [
+                                {
+                                    "element": "color",
+                                    "data": {
+                                        "color": "#0b5369",
+                                        "background": false,
+                                        "elements": [
+                                            {
+                                                "element": "text",
+                                                "data": "line"
+                                            },
+                                            {
+                                                "element": "text",
+                                                "data": " "
+                                            },
+                                            {
+                                                "element": "text",
+                                                "data": "one"
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "container",
+                                                "data": {
+                                                    "type": "bold",
+                                                    "attributes": {},
+                                                    "elements": [
+                                                        {
+                                                            "element": "text",
+                                                            "data": "["
+                                                        },
+                                                        {
+                                                            "element": "text",
+                                                            "data": "x"
+                                                        },
+                                                        {
+                                                            "element": "text",
+                                                            "data": "]"
+                                                        }
+                                                    ]
+                                                }
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            },
+                                            {
+                                                "element": "text",
+                                                "data": "line"
+                                            },
+                                            {
+                                                "element": "text",
+                                                "data": " "
+                                            },
+                                            {
+                                                "element": "text",
+                                                "data": "two"
+                                            },
+                                            {
+                                                "element": "line-break"
+                                            }
+                                        ],
+                                        "attributes": {}
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

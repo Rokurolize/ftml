@@ -1648,10 +1648,12 @@ fn pair_color(scan: &mut ChunkScan<'_>) {
             index += 1;
             continue;
         };
-        if scan
-            .tokens
-            .get(pipe + 1)
-            .is_some_and(|token| token.token == Token::Color)
+        let has_body_prefix = is_table_column_token(scan.tokens[pipe].token);
+        if !has_body_prefix
+            && scan
+                .tokens
+                .get(pipe + 1)
+                .is_some_and(|token| token.token == Token::Color)
             && scan.tokens.get(pipe + 2).is_some_and(|token| {
                 token.span_start() == scan.tokens[pipe + 1].span_end()
                     && token.slice_in(scan.source).starts_with('#')
@@ -1670,7 +1672,8 @@ fn pair_color(scan: &mut ChunkScan<'_>) {
             index = end;
             continue;
         }
-        let close = (pipe + 2..scan.range.end).find(|&candidate| {
+        let body_start = if has_body_prefix { pipe + 1 } else { pipe + 2 };
+        let close = (body_start..scan.range.end).find(|&candidate| {
             scan.tokens[candidate].token == Token::Color && !scan.is_removed(candidate)
         });
         let Some(close) = close else {
@@ -1711,6 +1714,7 @@ fn color_head(
             | Token::Other
             | Token::Whitespace
             | Token::Color
+            | Token::NumberedItem
             | Token::DoubleDash
             | Token::RightParentheses => {
                 text.push_str(token.slice_in(source));

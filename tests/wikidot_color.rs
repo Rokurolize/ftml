@@ -84,6 +84,46 @@ fn residual_color_matrix_matches_live_wikidot_dom() {
 }
 
 #[test]
+fn triple_hash_and_double_pipe_colors_match_live_wikidot_dom() {
+    for (source, expected) in [
+        (
+            "**###fff|a##**",
+            "<p><strong><span style=\"color: #fff\">a</span></strong></p>",
+        ),
+        (
+            "###fff|**a**##",
+            "<p><span style=\"color: #fff\"><strong>a</strong></span></p>",
+        ),
+        (
+            "**###ffda49|**x**##**",
+            "<p><span style=\"color: #ffda49\">x</span></p>",
+        ),
+        (
+            "###red|triple hash##",
+            "<p><span style=\"color: #red\">triple hash</span></p>",
+        ),
+        (
+            "####red|quad hash####",
+            "<p><span style=\"color: ##red\">quad hash</span>##</p>",
+        ),
+        (
+            "a(##red||##)b",
+            "<p>a(<span style=\"color: red\">|</span>)b</p>",
+        ),
+        (
+            "**a(##red||##)b**",
+            "<p><strong>a(<span style=\"color: red\">|</span>)b</strong></p>",
+        ),
+        (
+            "[[div class=\"page\"]]\n###0b5369|line one\n@@@@\n**[x]**\n@@@@\nline two\n##\n[[/div]]",
+            "<div class=\"page\"><p><span style=\"color: #0b5369\">line one<br />\n<br />\n<strong>[x]</strong><br />\n<br />\nline two<br /></span></p></div>",
+        ),
+    ] {
+        assert_eq!(render(source), expected, "{source:?}");
+    }
+}
+
+#[test]
 fn foreground_admits_only_live_color_values() {
     for (source, expected_style) in [
         ("##red|A##", "color: red"),

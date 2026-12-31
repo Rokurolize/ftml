@@ -31,6 +31,8 @@ use self::parser::*;
 use super::IncludeRef;
 use ftml_core::VariableMap;
 use ftml_core::data::{PageRef, PageRefParseError};
+use ftml_core::layout::Layout;
+use ftml_core::settings::WikitextSettings;
 use pest::Parser;
 use pest::iterators::Pairs;
 use std::borrow::Cow;
@@ -56,9 +58,28 @@ struct RawIncludeArgument<'t> {
 /// Returns a tuple of an [`IncludeRef`] that represents the included text and a usize that
 /// represents the end index of the include block, such that start..end covers the full include
 /// block (before the include goes through).
+#[cfg(test)]
 pub fn parse_include_block<'t>(
     text: &'t str,
     start: usize,
+) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
+    parse_include_block_inner(text, start, false)
+}
+
+pub(crate) fn parse_include_block_with_settings<'t>(
+    text: &'t str,
+    start: usize,
+    settings: &WikitextSettings,
+) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
+    let allow_revision =
+        settings.layout == Layout::Wikijump && !settings.mode.is_nav_content();
+    parse_include_block_inner(text, start, allow_revision)
+}
+
+fn parse_include_block_inner<'t>(
+    text: &'t str,
+    start: usize,
+    allow_revision: bool,
 ) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
     ftml_core::work::observe_input(text.len());
     match IncludeParser::parse(Rule::include, &text[start..]) {
@@ -68,7 +89,7 @@ pub fn parse_include_block<'t>(
 
             debug!("Parsed include block");
 
-            let include = process_pairs(first.into_inner())?;
+            let include = process_pairs(first.into_inner(), allow_revision)?;
 
             Ok((include, start + span.end()))
         }
@@ -79,13 +100,27 @@ pub fn parse_include_block<'t>(
     }
 }
 
-fn process_pairs(mut pairs: Pairs<Rule>) -> Result<IncludeRef, IncludeParseError> {
+fn process_pairs(
+    mut pairs: Pairs<Rule>,
+    allow_revision: bool,
+) -> Result<IncludeRef, IncludeParseError> {
     let target = pairs.next().ok_or(IncludeParseError)?;
     let page_raw = target.as_str();
+    let (base_target, revision, section) = if target.as_rule() == Rule::empty_target {
+        ("", None, None)
+    } else if allow_revision
+        && let Some((base, number)) = split_include_revision(page_raw)
+    {
+        (base, Some(number), None)
+    } else if let Some((base, section)) = split_include_section(page_raw) {
+        (base, None, Some(section))
+    } else {
+        (page_raw, None, None)
+    };
     let page_ref = if target.as_rule() == Rule::empty_target {
         PageRef::page_only("")
     } else {
-        PageRef::parse_include(page_raw)?
+        PageRef::parse_include(base_target)?
     };
 
     trace!("Got page for include {page_ref:?}");
@@ -116,7 +151,52 @@ fn process_pairs(mut pairs: Pairs<Rule>) -> Result<IncludeRef, IncludeParseError
     }
 
     Ok(IncludeRef::with_arguments(page_ref, variables, arguments)
-        .with_spaced_empty_separator(spaced_empty_separator))
+        .with_spaced_empty_separator(spaced_empty_separator)
+        .with_revision(revision)
+        .with_section(section))
+}
+
+fn split_include_revision(target: &str) -> Option<(&str, u32)> {
+    const SUFFIX: &str = "@rev=";
+    let (base, number) = target.split_once(SUFFIX)?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let value = number.parse::<i32>().ok()?;
+    let page = PageRef::parse_include(base).ok()?;
+    if page.page().is_empty() {
+        return None;
+    }
+    Some((base, value as u32))
+}
+
+fn split_include_section(target: &str) -> Option<(&str, Cow<'_, str>)> {
+    let with_brace = target.strip_suffix('}')?;
+    let (base, raw) = with_brace.rsplit_once('{')?;
+    if base.is_empty() {
+        return None;
+    }
+    PageRef::parse_include(base).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+        trimmed.parse::<usize>().ok()?;
+        return Some((base, Cow::Borrowed(trimmed)));
+    }
+    if trimmed
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        let selector = if trimmed.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            Cow::Owned(trimmed.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(trimmed)
+        };
+        return Some((base, selector));
+    }
+    None
 }
 
 fn scan_include_arguments<'t>(
@@ -622,5 +702,133 @@ mod tests {
         assert_eq!(include_argument_key_end("a{$"), 1);
         assert_eq!(include_argument_key_end("a{$name}"), 8);
         assert_eq!(include_argument_key_end("{$name"), 0);
+    }
+
+    #[test]
+    fn wikijump_revision_suffixes_parse_into_typed_revision() {
+        let wikijump = WikitextSettings::from_mode(
+            ftml_core::settings::WikitextMode::Page,
+            Layout::Wikijump,
+        );
+        let wikidot = WikitextSettings::from_mode(
+            ftml_core::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        let source = concat!(
+            "[[include :site.wikidot.com:cat:box@rev=10 |rev=abc|revision=123]]\n",
+            "[[include box |rev=10|revision=@rev=11]]\n",
+            "[[include box@rev=0]]\n",
+            "[[include box{2}]]\n",
+        );
+        let lines: Vec<&str> = source.lines().collect();
+        let first = parse_include_block_with_settings(lines[0], 0, &wikijump)
+            .expect("pinned include should parse");
+        assert_eq!(
+            first.0.page_ref(),
+            &PageRef::page_and_site("site", "cat:box")
+        );
+        assert_eq!(first.0.revision(), Some(10));
+        assert_eq!(first.0.section(), None);
+        assert_eq!(first.0.variables().get("rev").map(Cow::as_ref), Some("abc"));
+        assert_eq!(
+            first.0.variables().get("revision").map(Cow::as_ref),
+            Some("123")
+        );
+        let second = parse_include_block_with_settings(lines[1], 0, &wikijump)
+            .expect("argument-only include should parse");
+        assert_eq!(second.0.revision(), None);
+        assert_eq!(second.0.variables().get("rev").map(Cow::as_ref), Some("10"));
+        assert_eq!(
+            second.0.variables().get("revision").map(Cow::as_ref),
+            Some("@rev=11")
+        );
+        let third = parse_include_block_with_settings(lines[2], 0, &wikijump)
+            .expect("zero revision should parse");
+        assert_eq!(third.0.page_ref(), &PageRef::page_only("box"));
+        assert_eq!(third.0.revision(), Some(0));
+        let fourth = parse_include_block_with_settings(lines[3], 0, &wikijump)
+            .expect("section include should parse");
+        assert_eq!(fourth.0.section(), Some("2"));
+        assert_eq!(
+            parse_include_block_with_settings(lines[0], 0, &wikidot).unwrap_err(),
+            IncludeParseError
+        );
+        assert_eq!(
+            parse_include_block_with_settings(lines[3], 0, &wikidot)
+                .expect("section include should parse in wikidot layout")
+                .0
+                .section(),
+            Some("2")
+        );
+        let nav = WikitextSettings::from_mode(
+            ftml_core::settings::WikitextMode::PageNav,
+            Layout::Wikijump,
+        );
+        assert_eq!(
+            parse_include_block_with_settings("[[include box@rev=0]]", 0, &nav)
+                .unwrap_err(),
+            IncludeParseError
+        );
+    }
+
+    #[test]
+    fn revision_selectors_reject_malformed_suffixes() {
+        let wikijump = WikitextSettings::from_mode(
+            ftml_core::settings::WikitextMode::Page,
+            Layout::Wikijump,
+        );
+        for source in [
+            "[[include x@rev=]]",
+            "[[include x@rev=-1]]",
+            "[[include x@rev=+1]]",
+            "[[include x@rev=2147483648]]",
+            "[[include x@rev=1.0]]",
+            "[[include x@rev=1@rev=2]]",
+            "[[include @rev=1]]",
+            "[[include ---@rev=1]]",
+        ] {
+            assert_eq!(
+                parse_include_block_with_settings(source, 0, &wikijump).unwrap_err(),
+                IncludeParseError,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn section_selectors_are_validated_and_normalized() {
+        let wikidot = WikitextSettings::from_mode(
+            ftml_core::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        for (source, expected) in [
+            ("[[include box{2}]]", "2"),
+            ("[[include :site:cat:box{License}]]", "license"),
+            ("[[include box{intro-1_a}]]", "intro-1_a"),
+        ] {
+            let (include, _) = parse_include_block_with_settings(source, 0, &wikidot)
+                .expect("valid section selector should parse");
+            assert_eq!(include.section(), Some(expected), "{source}");
+        }
+        for source in [
+            "[[include box{}]]",
+            "[[include box{   }]]",
+            "[[include box{ 2 }]]",
+            "[[include box{999999999999999999999999999999}]]",
+            "[[include box{a b}]]",
+            "[[include box{a.b}]]",
+            "[[include a!b{1}]]",
+            "[[include {2}]]",
+            "[[include :site:box{1}]]",
+        ] {
+            let result = parse_include_block_with_settings(source, 0, &wikidot);
+            if source == "[[include :site:box{1}]]" {
+                let (include, _) = result.expect("site pair with section should parse");
+                assert_eq!(include.page_ref(), &PageRef::page_and_site("site", "box"));
+                assert_eq!(include.section(), Some("1"));
+            } else {
+                assert_eq!(result.unwrap_err(), IncludeParseError, "{source}");
+            }
+        }
     }
 }

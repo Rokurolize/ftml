@@ -199,7 +199,10 @@ fn try_consume_after_open<'r, 't>(
     let swallowed_url_close = (legacy && !table_owned && body_pipe_prefix.is_none())
         .then(|| swallowed_color_close_url_start(parser))
         .flatten();
-    if !table_owned && swallowed_url_close.is_none() {
+    if !table_owned
+        && swallowed_url_close.is_none()
+        && !(body_pipe_prefix.is_some() && parser.current().token == Token::Color)
+    {
         validate_reachable_close(
             parser,
             Token::Color,
@@ -235,7 +238,11 @@ fn try_consume_after_open<'r, 't>(
                 &mut swallowed_tail,
             ),
             None => collect_color_body_skipping_empty_close(
-                parser, RULE_COLOR, close, &invalid,
+                parser,
+                RULE_COLOR,
+                close,
+                &invalid,
+                body_pipe_prefix.is_some(),
             ),
         }
     } else {
@@ -424,6 +431,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
     rule: Rule,
     close: &[ParseCondition],
     invalid: &[ParseCondition],
+    has_body_prefix: bool,
 ) -> ParseResult<'r, 't, (Vec<Element<'t>>, &'r ExtractedToken)> {
     let mut elements = Vec::new();
     let mut errors = Vec::new();
@@ -436,6 +444,7 @@ fn collect_color_body_skipping_empty_close<'r, 't>(
         paragraph_safe &= new_safe;
         if term.token == Token::Color
             && elements.is_empty()
+            && !has_body_prefix
             && term.span_start() == body_start
         {
             elements.push(text!("##"));
@@ -1080,6 +1089,40 @@ mod tests {
 
         assert!(errors.is_empty(), "{errors:#?}");
         assert_eq!(html, "<p><span style=\"color:\">gold|A</span></p>");
+    }
+
+    #[test]
+    fn wikidot_triple_hash_and_double_pipe_color_matches_live() {
+        for (source, expected) in [
+            (
+                "**###fff|a##**",
+                "<p><strong><span style=\"color: #fff\">a</span></strong></p>",
+            ),
+            (
+                "###fff|**a**##",
+                "<p><span style=\"color: #fff\"><strong>a</strong></span></p>",
+            ),
+            (
+                "**###ffda49|**x**##**",
+                "<p><span style=\"color: #ffda49\">x</span></p>",
+            ),
+            (
+                "a(##red||##)b",
+                "<p>a(<span style=\"color: red\">|</span>)b</p>",
+            ),
+            (
+                "**a(##red||##)b**",
+                "<p><strong>a(<span style=\"color: red\">|</span>)b</strong></p>",
+            ),
+            (
+                "[[div class=\"page\"]]\n###0b5369|line one\n@@@@\n**[x]**\n@@@@\nline two\n##\n[[/div]]",
+                "<div class=\"page\"><p><span style=\"color: #0b5369\">line one<br />\n<br />\n<strong>[x]</strong><br />\n<br />\nline two<br /></span></p></div>",
+            ),
+        ] {
+            let (html, errors) = render_wikidot(source);
+            assert!(errors.is_empty(), "{source:?}: {errors:?}");
+            assert_eq!(html, expected, "{source:?}");
+        }
     }
 
     #[test]

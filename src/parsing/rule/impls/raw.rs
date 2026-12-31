@@ -197,7 +197,7 @@ fn push_wikidot_raw_span<'t>(
         .and_then(|rest| rest.strip_suffix("@@").or_else(|| rest.strip_suffix(">@")))
         .expect("raw spans keep their two-byte delimiters");
     if body.is_empty() || span.kind == (RawSpanKind::DoubledAt { nests_angle: true }) {
-        elements.push(Element::Partial(PartialElement::WikidotEmptyInlineOwner));
+        elements.push(Element::Partial(PartialElement::WikidotEmptyRawSpan));
         return;
     }
     let body = body.replace('\u{001f}', "").replace('\t', "    ");
@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn wikidot_raw_spans_follow_the_angle_pass_then_the_double_at_pass() {
-        let empty = Element::Partial(PartialElement::WikidotEmptyInlineOwner);
+        let empty = Element::Partial(PartialElement::WikidotEmptyRawSpan);
         for (source, expected) in [
             ("@@foo @< >@ bar@@", vec![empty.clone()]),
             ("@@a @<x>@ b@@", vec![empty.clone()]),
@@ -855,9 +855,7 @@ mod tests {
         with_raw_elements("@<>@", |result| {
             assert_eq!(
                 result.unwrap(),
-                Elements::Single(Element::Partial(
-                    PartialElement::WikidotEmptyInlineOwner,
-                )),
+                Elements::Single(Element::Partial(PartialElement::WikidotEmptyRawSpan,)),
             );
         });
     }
@@ -1606,7 +1604,7 @@ mod targeted_tests {
             try_consume_fn(&mut parser)
                 .map(|success| success.item)
                 .unwrap(),
-            Elements::Single(Element::Partial(PartialElement::WikidotEmptyInlineOwner)),
+            Elements::Single(Element::Partial(PartialElement::WikidotEmptyRawSpan)),
         );
 
         let source = "@@>@@@";

@@ -394,6 +394,7 @@ fn exercise_partial_element_helpers(partial: &PartialElement<'_>) -> usize {
 
     match partial {
         PartialElement::WikidotEmptyInlineOwner
+        | PartialElement::WikidotEmptyRawSpan
         | PartialElement::WikidotBlockOpen(_)
         | PartialElement::WikidotBlockClose(_)
         | PartialElement::InlineSizeOpen(..)

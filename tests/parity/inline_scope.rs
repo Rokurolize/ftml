@@ -227,23 +227,15 @@ fn wikidot_empty_construct_retention_shapes() {
         ("2_space_backslash", " \\", "<br />\n"),
         ("3_empty_span", "[[span class=\"foo\"]][[/span]]", ""),
         ("4_space_comment", " [!-- --]", ""),
-        (
-            "5_quote_commas",
-            "> ,,,,",
-            "<blockquote><p></p></blockquote>",
-        ),
+        ("5_quote_commas", "> ,,,,", ""),
         ("6_list_empty_interp", "* {{ }}", "<ul>\n<li></li>\n</ul>"),
         ("7_quote_empty_list", "> * ", "<blockquote></blockquote>"),
-        ("quote_raw", "> @@@@", "<blockquote><p></p></blockquote>"),
-        (
-            "quote_commas_then_text",
-            "> ,,,,\n\nafter",
-            "<blockquote><p></p></blockquote><p>after</p>",
-        ),
+        ("quote_raw", "> @@@@", ""),
+        ("quote_commas_then_text", "> ,,,,\n\nafter", "<p>after</p>"),
         (
             "quote_commas_then_unquoted_comment",
             "> ,,,,\n\n[!-- --]",
-            "<blockquote><p></p></blockquote>",
+            "",
         ),
         (
             "quote_empty_list_then_text",
@@ -2459,4 +2451,183 @@ fn wikidot_control_only_format_pairs_vanish() {
     assert_eq!(render_wikidot_lenient("a**\u{8}**b"), "<p>ab</p>");
     assert_eq!(render_wikidot_lenient("__\u{8}__x"), "<p>x</p>");
     assert_eq!(render_wikidot_lenient("--\u{8}--x"), "<p>x</p>");
+}
+
+#[test]
+fn wikidot_empty_raw_span_pops_inline_span_scope() {
+    let cases = [
+        (
+            "s1_span_raw",
+            "[[span class=\"x\"]]a\n\n@@@@\n\nb[[/span]]",
+            "<p><span class=\"x\">a</span></p><p>b</p>",
+        ),
+        (
+            "s1_size_raw",
+            "[[size 125%]]a\n\n@@@@\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p>b</p>",
+        ),
+        (
+            "s1_size_angle",
+            "[[size 125%]]a\n\n@<>@\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p>b</p>",
+        ),
+        (
+            "s1_size_strong_raw",
+            "[[size 125%]]\n**a@@@@b**\n\nc\n[[/size]]",
+            "<p><span style=\"font-size:125%;\"><br />\n<strong>ab</strong></span></p><p>c<br /></p>",
+        ),
+        (
+            "s1_size_anchor_raw",
+            "[[size 125%]][[a href=\"#x\"]]a\n\n@@@@\n\nb[[/a]][[/size]]",
+            "<p><span style=\"font-size:125%;\"><a href=\"#x\">a</a></span></p><p><a href=\"#x\"></a></p><p><span style=\"font-size:125%;\">b</span></p>",
+        ),
+        (
+            "s1_anchor_size_raw",
+            "[[a href=\"#x\"]][[size 125%]]a\n\n@@@@\n\nb[[/size]][[/a]]",
+            "<p><a href=\"#x\"><span style=\"font-size:125%;\">a</span></a></p><p><a href=\"#x\"></a></p><p><a href=\"#x\">b</a></p>",
+        ),
+        (
+            "s1_size_div_raw",
+            "[[div]]\n[[size 125%]]a\n\n@@@@\n\nb[[/size]]\n[[/div]]",
+            "<div><p><span style=\"font-size:125%;\">a</span></p><p>b</p></div>",
+        ),
+        (
+            "s1_size_cell_raw",
+            "[[table]][[row]][[cell]]\n[[size 125%]]a\n\n@@@@\n\nb[[/size]]\n[[/cell]][[/row]][[/table]]",
+            "<table>\n<tr>\n<td><p><span style=\"font-size:125%;\">a</span></p><p>b</p></td>\n</tr>\n</table>",
+        ),
+        (
+            "s1_double_raw_in_size",
+            "[[size 125%]]a\n\n@@@@\n\n@@@@\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p>b</p>",
+        ),
+        (
+            "s1_neg_commas",
+            "[[size 125%]]a\n\n,,,,\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p><span style=\"font-size:125%;\">b</span></p>",
+        ),
+        (
+            "s1_neg_sup",
+            "[[size 125%]]a\n\n^^^^\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p><span style=\"font-size:125%;\">b</span></p>",
+        ),
+        (
+            "s1_neg_tt",
+            "[[size 125%]]a\n\n{{}}\n\nb[[/size]]",
+            "<p><span style=\"font-size:125%;\">a</span></p><p><span style=\"font-size:125%;\">b</span></p>",
+        ),
+        (
+            "s1_neg_only_raw",
+            "[[size 125%]]\n@@@@\n[[/size]]",
+            "<p><span style=\"font-size:125%;\"><br />\n<br /></span></p>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{id}");
+    }
+}
+
+#[test]
+fn wikidot_sync_chain_for_div_header_and_cell_local() {
+    let cases = [
+        (
+            "s2_cell_size_color",
+            "[[table]][[row]][[cell]]\n[[size large]][[=image https://example.com/a.png]]\n= ##red|line 1##\n= ##red|line 2##[[/size]]\n[[/cell]][[/row]][[/table]]",
+            "<table>\n<tr>\n<td><div class=\"image-container aligncenter\"><span style=\"font-size:large;\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></span></div><p style=\"text-align: center;\"><span style=\"font-size:large;\"><span style=\"color: red\">line 1</span></span></p><p style=\"text-align: center;\"><span style=\"color: red\">line 2</span></p></td>\n</tr>\n</table>",
+        ),
+        (
+            "s2_cell_size_color_noimg",
+            "[[table]][[row]][[cell]]\n[[size large]]\n= ##red|line 1##\n= ##red|line 2##[[/size]]\n[[/cell]][[/row]][[/table]]",
+            "<table>\n<tr>\n<td><span style=\"font-size:large;\">\n</span><p style=\"text-align: center;\"><span style=\"font-size:large;\"><span style=\"color: red\">line 1</span></span></p><p style=\"text-align: center;\"><span style=\"color: red\">line 2</span></p></td>\n</tr>\n</table>",
+        ),
+        (
+            "s3_nested_span_eqimg",
+            "[[span style=\"color:red\"]]\n[[span class=\"inner\"]][[=image https://example.com/a.png]][[/span]]\n[[/span]]",
+            "<p><span style=\"color:red\"><br /></span></p><div class=\"image-container aligncenter\"><span style=\"color:red\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></span></div><p><br /></p>",
+        ),
+        (
+            "s3_nested_span_div_img",
+            "[[span style=\"color:red\"]]\n[[div]]\n[[image https://example.com/a.png]]\n[[/div]]\n[[/span]]",
+            "<div><span style=\"color:red\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></span></div><span style=\"color:red\"><br /></span>",
+        ),
+        (
+            "s3_size_raw_fimage",
+            "[[size large]]\na\n@@ @@\n\n[[f=image https://example.com/a.png]]\n\n**b**[[/size]]",
+            "<p><span style=\"font-size:large;\"><br />\na<br />\n<span style=\"white-space: pre-wrap;\">&#32;</span></span></p><div class=\"image-container\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></div><p><strong>b</strong></p>",
+        ),
+        (
+            "s4_size_color_h",
+            "[[size 180%]]\n##b01|warn##\n+ ##b01|5##[[/size]]",
+            "<p><span style=\"font-size:180%;\"><br />\n<span style=\"color: #b01\">warn</span></span></p><h1 id=\"toc0\"><span><span style=\"color: #b01\">5</span></span></h1>",
+        ),
+        (
+            "s4_size_color_plain_h",
+            "[[size 180%]]\n##b01|warn##\n+ 5[[/size]]",
+            "<p><span style=\"font-size:180%;\"><br />\n<span style=\"color: #b01\">warn</span></span></p><h1 id=\"toc0\"><span>5</span></h1>",
+        ),
+        (
+            "s4_h_no_color",
+            "[[size 180%]]\nwarn\n+ 5[[/size]]",
+            "<p><span style=\"font-size:180%;\"><br />\nwarn</span></p><h1 id=\"toc0\"><span style=\"font-size:180%;\"><span>5</span></span></h1>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{id}");
+    }
+    assert_eq!(
+        render_wikidot_lenient(
+            "[[div]]\n[[ul]]\n[[li]]\nx\n[[size 90%]]\n\n[[size 90%]]\n+ h[[/div]\n[[/size]]\n[[/size]]\n[[/li]]\n[[/ul]]\n[[/div]]",
+        ),
+        "<div><ul>\n<li>x<br />\n<span style=\"font-size:90%;\"><br />\n<br /></span><h1 id=\"toc0\"><span style=\"font-size:90%;\"><span>h[[/div]</span></span></h1>\n<p><br />\n<br /></p>\n</li>\n</ul></div>",
+        "s4_li_nested_size_heading",
+    );
+}
+
+#[test]
+fn wikidot_drops_empty_raw_paragraphs_in_quote_and_cell_and_resets_raw_pair() {
+    let cases = [
+        (
+            "p3_q_list_raw",
+            "> * a\n> @@@@\n> * b",
+            "<blockquote><ul>\n<li>a</li>\n</ul><ul>\n<li>b</li>\n</ul></blockquote>",
+        ),
+        (
+            "p3_nested_q_raw",
+            ">> a\n>> @@@@\n>> b\n> @@@@",
+            "<blockquote><blockquote><p>a<br />\n<br />\nb</p></blockquote></blockquote>",
+        ),
+        (
+            "p3_q_raw_img",
+            "> @@@@\n> [[=image https://example.com/a.png]]\n> hi",
+            "<blockquote><div class=\"image-container aligncenter\"><img src=\"https://example.com/a.png\" alt=\"a.png\" class=\"image\"></div><p>hi</p></blockquote>",
+        ),
+        (
+            "p3_q_center_raw",
+            "> = a\n> @@@@\n> = b",
+            "<blockquote><p style=\"text-align: center;\">a</p><p style=\"text-align: center;\">b</p></blockquote>",
+        ),
+        (
+            "p3_cell_raw",
+            "[[table]][[row]][[cell]]\na\n\n@@@@\n\nb\n[[/cell]][[/row]][[/table]]",
+            "<table>\n<tr>\n<td><p>a</p><p>b</p></td>\n</tr>\n</table>",
+        ),
+        (
+            "p3_div_double_raw",
+            "[[div]]\na\n[[/div]]\n@@@@ @@@@\n[[div]]\nb\n[[/div]]",
+            "<div><p>a</p></div><br />\n<div><p>b</p></div>",
+        ),
+        (
+            "p3_neg_p_double_raw",
+            "a\n\n@@@@ @@@@\n\nb",
+            "<p>a</p><p></p><p>b</p>",
+        ),
+        (
+            "p3_neg_q_double_raw",
+            "> @@@@ @@@@",
+            "<blockquote><p></p></blockquote>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{id}");
+    }
 }

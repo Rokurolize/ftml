@@ -1064,6 +1064,7 @@ where
             let math_image_occupied = parser.take_wikidot_math_image_occupied();
             let empty_list_marker_boundary =
                 parser.take_wikidot_empty_list_marker_boundary();
+            let empty_heading_boundary = parser.take_wikidot_empty_heading_boundary();
             let div_literal_recovered = parser.take_wikidot_div_literal_recovered();
             if parser.take_wikidot_vanished_pair_line() {
                 stack.mark_wikidot_invisible_line_occupancy();
@@ -1702,6 +1703,9 @@ where
             }
             if empty_list_marker_boundary {
                 stack.end_paragraph_at_break();
+            }
+            if empty_heading_boundary {
+                stack.mark_wikidot_empty_heading_boundary();
             }
             if quote_boundary_break_leads_paragraph {
                 stack.set_wikidot_quote_boundary_next_paragraph_leads_with_br(true);

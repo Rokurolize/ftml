@@ -299,6 +299,8 @@ pub enum Element<'t> {
         wikidot_inline_prefix: bool,
         #[serde(skip)]
         wikidot_tail_attached: bool,
+        #[serde(skip)]
+        wikidot_head_attached: bool,
     },
 
     /// A citation of a bibliography element, invoked via `((bibcite ...))`.
@@ -643,6 +645,7 @@ impl<'t> Element<'t> {
                 PartialElement::RubyText(ruby_text) => visit(&ruby_text.elements),
                 PartialElement::WikidotCollapsibleHeadingEnd
                 | PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan
                 | PartialElement::WikidotBlockOpen(_)
                 | PartialElement::WikidotBlockClose(_)
                 | PartialElement::InlineSizeOpen(..)
@@ -719,6 +722,7 @@ impl<'t> Element<'t> {
                 PartialElement::RubyText(ruby_text) => visit(&mut ruby_text.elements),
                 PartialElement::WikidotCollapsibleHeadingEnd
                 | PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan
                 | PartialElement::WikidotBlockOpen(_)
                 | PartialElement::WikidotBlockClose(_)
                 | PartialElement::InlineSizeOpen(..)
@@ -1008,6 +1012,7 @@ impl<'t> Element<'t> {
                 wikidot_inline_suffix,
                 wikidot_inline_prefix,
                 wikidot_tail_attached,
+                wikidot_head_attached,
             } => Element::FootnoteBlock {
                 title: title.as_ref().map(|title| Box::new(string_to_owned(title))),
                 hide: *hide,
@@ -1020,6 +1025,7 @@ impl<'t> Element<'t> {
                 wikidot_inline_suffix: *wikidot_inline_suffix,
                 wikidot_inline_prefix: *wikidot_inline_prefix,
                 wikidot_tail_attached: *wikidot_tail_attached,
+                wikidot_head_attached: *wikidot_head_attached,
             },
             Element::BibliographyCite {
                 label,
@@ -1306,6 +1312,7 @@ mod tests {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             Element::BibliographyCite {
                 label: Box::new(cow!("ref1")),

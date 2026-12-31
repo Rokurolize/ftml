@@ -1290,3 +1290,119 @@ fn wikidot_email_placeholder_counter_footnotes() {
         7,
     );
 }
+
+#[test]
+fn wikidot_footnoteblock_head_attachment_and_container_recursion() {
+    let footer = "<div class=\"footnotes-footer\"><div class=\"title\">Footnotes</div><div class=\"footnote-footer\" id=\"footnote-1\"><a href=\"javascript:;\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnoteref-1')\">1</a>. n</div></div>";
+    let sup = "<sup class=\"footnoteref\"><a id=\"footnoteref-1\" href=\"javascript:;\" class=\"footnoteref\" onclick=\"WIKIDOT.page.utils.scrollToReference('footnote-1')\">1</a></sup>";
+    let cases = [
+        (
+            "p1a_space",
+            "hi[[footnote]]n[[/footnote]]\n [[footnoteblock]]",
+            format!("hi{sup}<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1a_tab",
+            "hi[[footnote]]n[[/footnote]]\n\t[[footnoteblock]]",
+            format!("hi{sup}<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1a_multiline",
+            "a\nb[[footnote]]n[[/footnote]]\n [[footnoteblock]]",
+            format!("a<br />\nb{sup}<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1b_us_fn",
+            "hi[[footnote]]n[[/footnote]] _\n[[footnoteblock]]",
+            format!("hi{sup}<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1b_us_blank_us",
+            "hi[[footnote]]n[[/footnote]] _\n\n _\n[[footnoteblock]]",
+            format!("hi{sup}<br />\n<br />\n<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1b_us_blank_space",
+            "hi[[footnote]]n[[/footnote]] _\n\n [[footnoteblock]]",
+            format!("hi{sup}<br />\n<br />\n<br />\n{footer}"),
+        ),
+        (
+            "p1c_col",
+            "hi[[footnote]]n[[/footnote]]\n[[collapsible show=\"a\" hide=\"b\"]]\n[[footnoteblock]]\n[[/collapsible]]",
+            format!(
+                "<p>hi{sup}</p><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">a</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">b</a></div><div class=\"collapsible-block-content\">{footer}</div></div></div>"
+            ),
+        ),
+        (
+            "p1c_col_text",
+            "hi[[footnote]]n[[/footnote]]\n[[collapsible show=\"a\" hide=\"b\"]]\npre [[footnoteblock]] post\n[[/collapsible]]",
+            format!(
+                "<p>hi{sup}</p><div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">a</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">b</a></div><div class=\"collapsible-block-content\">pre<br />\n{footer}<br />\npost</div></div></div>"
+            ),
+        ),
+        (
+            "p1_neg_blank_space",
+            "hi[[footnote]]n[[/footnote]]\n\n [[footnoteblock]]",
+            format!("<p>hi{sup}</p><br />\n{footer}"),
+        ),
+        (
+            "p1_neg_nofn",
+            "hello\n [[footnoteblock]]",
+            "<p>hello<br /></p>".to_string(),
+        ),
+        (
+            "p1_neg_center",
+            "= hi[[footnote]]n[[/footnote]]\n [[footnoteblock]]",
+            format!("<p style=\"text-align: center;\">hi{sup}</p><br />\n{footer}"),
+        ),
+        ("p1_bof_space", " [[footnoteblock]]", String::new()),
+        ("p1_line2_space", "\n [[footnoteblock]]", String::new()),
+        (
+            "p1_blank_line2_space",
+            "\n\n [[footnoteblock]]",
+            String::new(),
+        ),
+        (
+            "p5_align_rate_fn",
+            "[[>]]\n[[module Rate]]\n[[footnote]]n[[/footnote]]\n[[/>]]",
+            format!(
+                "<div style=\"text-align: right;\"><p>TODO: module Rate</p>{sup}</div>{footer}"
+            ),
+        ),
+        (
+            "p5_root_rate_blank_fn",
+            "[[module Rate]]\n\n[[footnote]]n[[/footnote]]",
+            format!("<p>TODO: module Rate</p>{sup}{footer}"),
+        ),
+        (
+            "p5_neg_rate_word",
+            "[[module Rate]]\nword",
+            "<p>TODO: module Rate</p><p>word</p>".to_string(),
+        ),
+    ];
+    for (id, source, expected) in cases {
+        let (html, errors) = render_wikidot(source);
+        assert!(errors.is_empty(), "{id}: {errors:#?}");
+        assert_eq!(html, expected, "{id}");
+    }
+    let (tab_html, tab_errors) = render_wikidot(
+        "hi[[footnote]]n[[/footnote]]\n[[tabview]]\n[[tab t]]\n[[footnoteblock]]\n[[/tab]]\n[[/tabview]]",
+    );
+    assert!(tab_errors.is_empty(), "{tab_errors:#?}");
+    assert!(
+        tab_html.contains(&format!("<div id=\"wiki-tab-0-0\">{footer}</div>")),
+        "p1c_tab: {tab_html}",
+    );
+    assert!(
+        !tab_html.contains(&format!("<p>{footer}</p>")),
+        "p1c_tab: {tab_html}"
+    );
+
+    let page_info = dummy_page_info();
+    let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let tokens = ftml::tokenize("hi[[footnote]]n[[/footnote]]\n [[footnoteblock]]");
+    let (tree, errors) = ftml::parse(&tokens, &page_info, &wikijump).into();
+    assert!(errors.is_empty(), "{errors:#?}");
+    let wj_html = HtmlRender.render(&tree, &page_info, &wikijump).body;
+    assert!(wj_html.contains("<p>hi"), "{wj_html}");
+}

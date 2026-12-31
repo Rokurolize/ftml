@@ -360,6 +360,8 @@ impl WikidotBlockCloseKind<'_> {
 pub enum PartialElement<'t> {
     WikidotEmptyInlineOwner,
 
+    WikidotEmptyRawSpan,
+
     WikidotBlockOpen(WikidotBlockShell<'t>),
 
     WikidotBlockClose(WikidotBlockCloseKind<'t>),
@@ -412,6 +414,7 @@ impl PartialElement<'_> {
     pub fn name(&self) -> &'static str {
         match self {
             PartialElement::WikidotEmptyInlineOwner => "WikidotEmptyInlineOwner",
+            PartialElement::WikidotEmptyRawSpan => "WikidotEmptyRawSpan",
             PartialElement::WikidotBlockOpen(_) => "WikidotBlockOpen",
             PartialElement::WikidotBlockClose(_) => "WikidotBlockClose",
             PartialElement::WikidotFoster(_) => "WikidotFoster",
@@ -441,6 +444,7 @@ impl PartialElement<'_> {
     pub fn parse_error_kind(&self) -> ParseErrorKind {
         match self {
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::WikidotBlockOpen(_)
             | PartialElement::WikidotBlockClose(_)
             | PartialElement::WikidotFoster(_)
@@ -470,6 +474,7 @@ impl PartialElement<'_> {
             PartialElement::WikidotEmptyInlineOwner => {
                 PartialElement::WikidotEmptyInlineOwner
             }
+            PartialElement::WikidotEmptyRawSpan => PartialElement::WikidotEmptyRawSpan,
             PartialElement::WikidotBlockOpen(shell) => {
                 PartialElement::WikidotBlockOpen(shell.to_owned())
             }
@@ -570,6 +575,7 @@ impl PartialElement<'_> {
         matches!(
             self,
             PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan
                 | PartialElement::InlineSizeOpen(..)
                 | PartialElement::InlineSizeClose(_)
                 | PartialElement::InlineSpanOpen(..)
@@ -923,6 +929,7 @@ mod targeted_tests {
         let size = std::num::NonZeroUsize::new(2).unwrap();
         let partials = [
             PartialElement::WikidotEmptyInlineOwner,
+            PartialElement::WikidotEmptyRawSpan,
             PartialElement::WikidotBlockOpen(WikidotBlockShell::Note {
                 head: 1,
                 outer_close_eof: false,
@@ -938,6 +945,7 @@ mod targeted_tests {
         ];
         let names = [
             "WikidotEmptyInlineOwner",
+            "WikidotEmptyRawSpan",
             "WikidotBlockOpen",
             "WikidotBlockClose",
             "WikidotFoster",

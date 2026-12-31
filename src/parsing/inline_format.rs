@@ -660,7 +660,10 @@ pub(crate) fn segment_partials_balanced(elements: &[Element<'_>]) -> bool {
             Element::Partial(PartialElement::InlineSizeClose(_)) => size_close += 1,
             Element::Partial(PartialElement::InlineAnchorOpen(..)) => anchor_open += 1,
             Element::Partial(PartialElement::InlineAnchorClose(_)) => anchor_close += 1,
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {}
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan,
+            ) => {}
             Element::Partial(_) => bail = true,
             Element::List { .. } | Element::Table(_) | Element::DefinitionList(_) => {
                 bail = true;
@@ -2541,7 +2544,10 @@ fn repair_strike_empty_raw_at_residue_pass<'t>(elements: &mut Vec<Element<'t>>) 
                 if container.ctype() == ContainerType::Strikethrough
                     && matches!(
                         container.elements().last(),
-                        Some(Element::Partial(PartialElement::WikidotEmptyInlineOwner))
+                        Some(Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner
+                                | PartialElement::WikidotEmptyRawSpan
+                        ))
                     )
         );
         if !ends_with_empty_owner {
@@ -5349,6 +5355,7 @@ fn dash_unit(element: &Element<'_>, admit_link: bool) -> DashUnit {
         Element::LineBreak => DashUnit::Atom('\n'),
         Element::Partial(partial) => match partial {
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::InlineSizeOpen(..)
             | PartialElement::InlineSizeClose(_)
             | PartialElement::InlineSpanOpen(..)

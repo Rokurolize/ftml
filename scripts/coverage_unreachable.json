@@ -701,9 +701,9 @@
       "lowered inline scope is guaranteed container or color."
     ],
     [
-      7832,
+      8104,
       "lower_block_or_container_in_sequence",
-      "37613d0f1ccee631",
+      "15a5b04b3a5a4c52",
       "Immediately guarded by active.has_anchor_scope()."
     ],
     [
@@ -743,9 +743,9 @@
       "Guarded by next_starts_space matching Element::Text starting with space."
     ],
     [
-      10696,
+      11134,
       "flush_run_wrapped",
-      "3ef4e1c68fcb7b21",
+      "c3500927f3b84fc1",
       "ScopeWrapSuppression has only Inactive and BeforeOrdinal; Inactive was excluded above."
     ],
     [
@@ -767,15 +767,15 @@
       "Both empty_anchor_only and scored_anchor_killed_outer require container.elements().first() to be Element::Anchor."
     ],
     [
-      11922,
+      12486,
       "lower_children",
-      "e1cb5cfe432770cf",
+      "2204adef50fb2b68",
       "children[1] inner blockquote matched above."
     ],
     [
-      11926,
+      12490,
       "lower_children",
-      "bd354fc9afe0ff47",
+      "910f8f3e650e9033",
       "children[0] paragraph matched above."
     ],
     [

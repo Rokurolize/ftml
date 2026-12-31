@@ -902,7 +902,10 @@ pub(super) fn is_empty_wikidot_anchor(element: &Element<'_>) -> bool {
             if elements.iter().all(|item| {
                 matches!(
                     item,
-                    Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner
+                            | PartialElement::WikidotEmptyRawSpan
+                    )
                 )
             })
     )

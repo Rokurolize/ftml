@@ -555,7 +555,10 @@ fn wikidot_nested_empty_id_span<'a, 't>(
         && span.elements().iter().all(|el| {
             matches!(
                 el,
-                Element::Partial(crate::tree::PartialElement::WikidotEmptyInlineOwner)
+                Element::Partial(
+                    crate::tree::PartialElement::WikidotEmptyInlineOwner
+                        | crate::tree::PartialElement::WikidotEmptyRawSpan
+                )
             )
         })
         && span.attributes().get().contains_key("id")

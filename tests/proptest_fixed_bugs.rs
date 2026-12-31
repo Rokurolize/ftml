@@ -1225,7 +1225,7 @@ proptest! {
                 format!("{}[!--{}--]", " ".repeat(variation + 1), ["", "x", " x "][variation]),
                 String::new(),
             ),
-            4 => ("> ,,,,".to_owned(), "<blockquote><p></p></blockquote>".to_owned()),
+            4 => ("> ,,,,".to_owned(), String::new()),
             5 => {
                 let ordered = variation == 2;
                 let marker = if ordered { '#' } else { '*' };

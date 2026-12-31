@@ -2160,3 +2160,112 @@ fn wikidot_div_keeps_space_padded_quote_line_break_before_close() {
     assert_eq!(render_wikidot("[[div]]\n>  \n[[/div]]"), "");
     assert_eq!(render_wikidot("[[div]]\n>  [[/div]]"), "");
 }
+
+#[test]
+fn wikidot_scored_span_stays_bare_after_heading_hr_or_clear_float() {
+    let cases = [
+        (
+            "p2_div_eh",
+            "[[div class=\"c\"]]\n+* [!-- k --]\n[[span_ class=\"o\"]]Target[[/span]]\n[[/div]]",
+            "<div class=\"c\"><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_div_h",
+            "[[div class=\"c\"]]\n+* Head\n[[span_ class=\"o\"]]Target[[/span]]\n[[/div]]",
+            "<div class=\"c\"><h1><span>Head</span></h1><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_div_hr",
+            "[[div class=\"c\"]]\n----\n[[span_ class=\"o\"]]Target[[/span]]\n[[/div]]",
+            "<div class=\"c\"><hr><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_div_cf",
+            "[[div class=\"c\"]]\n~~~~\n[[span_ class=\"o\"]]Target[[/span]]\n[[/div]]",
+            "<div class=\"c\"><div style=\"clear:both; height: 0px; font-size: 1px\"></div><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_col_eh",
+            "[[collapsible show=\"a\" hide=\"b\"]]\n+* [!-- k --]\n[[span_ class=\"o\"]]Target[[/span]]\n[[/collapsible]]",
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">a</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">b</a></div><div class=\"collapsible-block-content\"><span class=\"o\">Target</span></div></div></div>",
+        ),
+        (
+            "p2_align_eh",
+            "[[=]]\n+* [!-- k --]\n[[span_ class=\"o\"]]Target[[/span]]\n[[/=]]",
+            "<div style=\"text-align: center;\"><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_note_eh",
+            "[[note]]\n+* [!-- k --]\n[[span_ class=\"o\"]]Target[[/span]]\n[[/note]]",
+            "<div class=\"wiki-note\"><span class=\"o\">Target</span></div>",
+        ),
+        (
+            "p2_div_eh_a_",
+            "[[div class=\"c\"]]\n+* [!-- k --]\n[[a_ href=\"#x\"]]Target[[/a]]\n[[/div]]",
+            "<div class=\"c\"><a href=\"#x\">Target</a></div>",
+        ),
+        (
+            "p2_div_eh_span_tail",
+            "[[div class=\"c\"]]\n+* [!-- k --]\n[[span_ class=\"o\"]]Target[[/span]] tail\n[[/div]]",
+            "<div class=\"c\"><span class=\"o\">Target</span> tail</div>",
+        ),
+        (
+            "p2_col_blank_span_",
+            "[[collapsible show=\"a\" hide=\"b\"]]\n\n[[span_ class=\"o\"]]Target[[/span]]\n[[/collapsible]]",
+            "<div class=\"collapsible-block\"><div class=\"collapsible-block-folded\"><a class=\"collapsible-block-link\" href=\"javascript:;\">a</a></div><div class=\"collapsible-block-unfolded\" style=\"display:none\"><div class=\"collapsible-block-unfolded-link\"><a class=\"collapsible-block-link\" href=\"javascript:;\">b</a></div><div class=\"collapsible-block-content\"><p><span class=\"o\">Target</span></p></div></div></div>",
+        ),
+        (
+            "p2_neg_plain_span",
+            "[[div class=\"c\"]]\n+* [!-- k --]\n[[span class=\"o\"]]\nTarget\n[[/span]]\n[[/div]]",
+            "<div class=\"c\"><p><span class=\"o\"><br />\nTarget<br /></span></p></div>",
+        ),
+        (
+            "p2_div_eh_after_p",
+            "[[div]]\nhi\n+* [!-- k --]\n[[span_]]Target[[/span]]\n[[/div]]",
+            "<div><p>hi</p><span>Target</span></div>",
+        ),
+        (
+            "p2_div_eh_plain_text",
+            "[[div]]\n+* [!-- k --]\nTarget\n[[/div]]",
+            "<div><p>Target</p></div>",
+        ),
+        (
+            "l2_root_blank",
+            "----\n\n[[span_]]L2x[[/span]] \n  L2post",
+            "<hr><span>L2x</span><br />\nL2post",
+        ),
+        (
+            "l2_div_noblank",
+            "[[div]]\n----\n[[span_]]L2x[[/span]] \n  L2post\n[[/div]]",
+            "<div><hr><span>L2x</span><br />\nL2post</div>",
+        ),
+        (
+            "l2_eof_nl",
+            "----\n\n[[span_]]L2x[[/span]] \n",
+            "<hr><span>L2x</span>",
+        ),
+        (
+            "l2_div_eof_nl",
+            "[[div]]\n----\n[[span_]]L2x[[/span]] \n[[/div]]",
+            "<div><hr><span>L2x</span></div>",
+        ),
+        (
+            "l2_div_eof_sp",
+            "[[div]]\n----\n[[span_]]L2x[[/span]] [[/div]]",
+            "<div><hr><span>L2x</span></div>",
+        ),
+        (
+            "l2_anchor_root_blank",
+            "----\n\n[[a_ href=\"#x\"]]L2x[[/a]] \n  L2post",
+            "<hr><a href=\"#x\">L2x</a><br />\nL2post",
+        ),
+        (
+            "l2_anchor_div_blank",
+            "[[div]]\n----\n\n[[a_ href=\"#x\"]]L2x[[/a]] \n  L2post\n[[/div]]",
+            "<div><hr><a href=\"#x\">L2x</a><br />\nL2post</div>",
+        ),
+    ];
+    for (id, source, expected) in cases {
+        assert_eq!(render_wikidot(source), expected, "{id}");
+    }
+}

@@ -1009,6 +1009,7 @@ fn resolve_elements(
                     resolve_elements(&mut text.elements, bindings, resolved_occurrences)?;
                 }
                 PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan
                 | PartialElement::WikidotBlockOpen(_)
                 | PartialElement::WikidotBlockClose(_)
                 | PartialElement::InlineSizeOpen(..)
@@ -1100,6 +1101,7 @@ fn element_contains_delayed(element: &Element<'_>) -> bool {
             PartialElement::Tab(tab) => elements_contain_delayed(&tab.elements),
             PartialElement::RubyText(text) => elements_contain_delayed(&text.elements),
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::WikidotBlockOpen(_)
             | PartialElement::WikidotBlockClose(_)
             | PartialElement::InlineSizeOpen(..)

@@ -27,7 +27,9 @@ fn render(source: &str) -> String {
 
 fn contains_empty_owner(elements: &[Element<'_>]) -> bool {
     elements.iter().any(|element| match element {
-        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => true,
+        Element::Partial(
+            PartialElement::WikidotEmptyInlineOwner | PartialElement::WikidotEmptyRawSpan,
+        ) => true,
         Element::Container(container) => contains_empty_owner(container.elements()),
         Element::Table(table) => table.rows.iter().any(|row| {
             row.cells

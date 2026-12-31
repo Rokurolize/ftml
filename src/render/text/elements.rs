@@ -408,6 +408,7 @@ fn render_partial(ctx: &mut TextContext, partial: &PartialElement) {
 
     match partial {
         PartialElement::WikidotEmptyInlineOwner
+        | PartialElement::WikidotEmptyRawSpan
         | PartialElement::WikidotBlockOpen(_)
         | PartialElement::WikidotBlockClose(_)
         | PartialElement::InlineSizeOpen(..)
@@ -540,6 +541,7 @@ fn text_render_skips_non_textual_elements_and_expands_include_variables() {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             Element::BibliographyCite {
                 label: Box::new(cow!("ref")),

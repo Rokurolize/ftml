@@ -156,7 +156,10 @@ fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
     let mut saw_owner = false;
     for element in elements {
         match element {
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner) => saw_owner = true,
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan,
+            ) => saw_owner = true,
             Element::LineBreak => {}
             Element::Delayed(delayed) if delayed.is_discarded_control_boundary() => {}
             _ => return false,
@@ -167,7 +170,9 @@ fn wikidot_empty_raw_projection(elements: &[Element<'_>]) -> bool {
 
 fn wikidot_no_visible_content(elements: &[Element<'_>]) -> bool {
     elements.iter().all(|element| match element {
-        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => true,
+        Element::Partial(
+            PartialElement::WikidotEmptyInlineOwner | PartialElement::WikidotEmptyRawSpan,
+        ) => true,
         Element::Text(text) => text.trim().is_empty(),
         Element::LineBreak => true,
         Element::Delayed(delayed) => delayed.is_discarded_control_boundary(),
@@ -239,9 +244,9 @@ fn wikidot_empty_inline_unit(
     idx: usize,
 ) -> Option<(usize, bool)> {
     match &elements[idx] {
-        Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
-            Some((idx + 1, false))
-        }
+        Element::Partial(
+            PartialElement::WikidotEmptyInlineOwner | PartialElement::WikidotEmptyRawSpan,
+        ) => Some((idx + 1, false)),
         Element::Raw(text) | Element::AngleRaw(text) if text.trim().is_empty() => {
             Some((idx + 1, false))
         }
@@ -377,6 +382,7 @@ pub struct ParagraphStack<'t> {
     wikidot_bare_after_explicit_list: bool,
     wikidot_bare_after_scored_span_block: bool,
     wikidot_bare_after_scored_span_finished_len: usize,
+    wikidot_after_empty_heading_finished_len: Option<usize>,
     wikidot_deflist_break_at: Option<usize>,
     wikidot_scored_post_list_break: bool,
     wikidot_scored_list_lead: (u32, u32),
@@ -424,6 +430,13 @@ impl<'t> ParagraphStack<'t> {
     pub(crate) fn mark_wikidot_row_suffix_break(&mut self) {
         if self.wikidot {
             self.wikidot_row_suffix_break = true;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn mark_wikidot_empty_heading_boundary(&mut self) {
+        if self.wikidot {
+            self.wikidot_after_empty_heading_finished_len = Some(self.finished.len());
         }
     }
 
@@ -2932,7 +2945,9 @@ impl<'t> ParagraphStack<'t> {
             {
                 return;
             }
-            if element == Element::LineBreak {
+            if element == Element::LineBreak
+                && !(self.wikidot && self.wikidot_trailing_space_after_scored_alias())
+            {
                 self.trim_trailing_ascii_space();
             }
             if Self::wikidot_element_has_run_content(&element)
@@ -2953,37 +2968,49 @@ impl<'t> ParagraphStack<'t> {
             if self.wikidot
                 && self.current.is_empty()
                 && matches!(element, Element::Footnote(_))
-                && matches!(self.finished.last(), Some(Element::Style(_)))
+                && matches!(
+                    self.finished.last(),
+                    Some(Element::Style(_) | Element::Module(_))
+                )
             {
                 self.mark_next_unwrapped_after_block();
             }
             // REFCORR322 (#940) + REFCORR321 (#938): a scored `[[a_]]` starting
             // a run after `----`, `~~~~`, a heading, or a blockquote stays bare
             // even inside scoped containers and table cells.
+            let after_empty_heading = self.wikidot_after_empty_heading_finished_len
+                == Some(self.finished.len());
             if self.wikidot
                 && !self.current_run.unwrapped
                 && !self.wikidot_current_has_run_content()
-                && matches!(
-                    &element,
-                    Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..))
-                        if attributes.get().contains_key(
-                            crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE,
-                        )
-                )
-                && self.finished.last().is_some_and(|last| {
-                    matches!(last, Element::HorizontalRule | Element::ClearFloat(_))
-                        || matches!(
-                            last,
-                            Element::Container(container)
-                                if matches!(
-                                    container.ctype(),
-                                    ContainerType::Header(_) | ContainerType::Blockquote
-                                )
-                        )
-                })
+                && Self::wikidot_element_is_scored_alias_open(&element)
+                && (after_empty_heading
+                    || self.finished.last().is_some_and(|last| {
+                        matches!(last, Element::HorizontalRule | Element::ClearFloat(_))
+                            || matches!(
+                                last,
+                                Element::Container(container)
+                                    if matches!(
+                                        container.ctype(),
+                                        ContainerType::Header(_)
+                                            | ContainerType::Blockquote
+                                    )
+                            )
+                    }))
             {
                 self.current_run.unwrapped = true;
                 self.current_run.complete_raw_run_after_block = true;
+                if after_empty_heading
+                    && let Element::Partial(
+                        PartialElement::InlineSpanOpen(attributes, ..)
+                        | PartialElement::InlineAnchorOpen(attributes, ..),
+                    ) = &mut element
+                {
+                    attributes.insert(
+                        crate::parsing::inline_scope::WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE,
+                        cow!(""),
+                    );
+                }
             }
             self.current.push(element);
         } else {
@@ -4058,6 +4085,7 @@ impl<'t> ParagraphStack<'t> {
         }
         let flush_start = self.finished.len();
         if self.current_run.unwrapped {
+            self.wikidot_empty_raw_pair_paragraph = false;
             if self.current_run.embed_error_residual {
                 self.trim_trailing_ascii_space();
             }
@@ -4078,6 +4106,7 @@ impl<'t> ParagraphStack<'t> {
         self.literal_div_run.clear_line();
         if self.finished.len() != finished_before {
             self.wikidot_reopen_for_footnote = false;
+            self.wikidot_after_empty_heading_finished_len = None;
         }
     }
 
@@ -5348,5 +5377,12 @@ mod tests {
         let mut shallow = vec![text!("x")];
         super::super::lower_scored_depth_drop_chain(&mut shallow, 2, &attrs, None);
         assert_eq!(shallow.len(), 1);
+    }
+
+    #[test]
+    fn mark_wikidot_empty_heading_boundary_ignores_non_wikidot_stack() {
+        let mut stack = ParagraphStack::new();
+        stack.mark_wikidot_empty_heading_boundary();
+        assert_eq!(stack.wikidot_after_empty_heading_finished_len, None);
     }
 }

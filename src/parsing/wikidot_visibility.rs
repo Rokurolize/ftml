@@ -69,7 +69,8 @@ pub(crate) fn wikidot_element_has_no_visible_output(element: &Element<'_>) -> bo
             | PartialElement::InlineSpanClose(_)
             | PartialElement::InlineSizeOpen(..)
             | PartialElement::InlineSizeClose(_)
-            | PartialElement::WikidotEmptyInlineOwner,
+            | PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan,
         ) => true,
         Element::Container(container)
             if matches!(

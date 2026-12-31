@@ -8,6 +8,9 @@ pub(super) const WIKIDOT_PRESERVE_TRAILING_SPACE_MARKER: &str =
 
 pub(crate) const WIKIDOT_SCORE_ANCHOR_ATTRIBUTE: &str = "data-ftml-score-anchor";
 
+pub(crate) const WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE: &str =
+    "data-ftml-score-bare-after-block";
+
 pub(crate) const WIKIDOT_SCORE_ANCHOR_AFTER_LIST_ATTRIBUTE: &str =
     "data-ftml-score-anchor-after-list";
 

@@ -172,7 +172,7 @@ def run_php_batch(
         detail = _result_text(proc, "stderr").strip() or _result_text(proc, "stdout").strip()
         raise RuntimeError(f"frozen PHP harness failed: {detail}")
     out: dict[str, str] = {}
-    for line in _result_text(proc, "stdout").splitlines():
+    for line in _result_text(proc, "stdout").split("\n"):
         if not line.strip():
             continue
         row = json.loads(line)

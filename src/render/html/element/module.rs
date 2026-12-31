@@ -15,7 +15,7 @@ use crate::render::ModuleRenderOutcome;
 use crate::tree::Module;
 
 pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
-    let outcome = ctx.with_module_render_context(|handle, module_ctx| {
+    let outcome = ctx.with_module_render_context(module, |handle, module_ctx| {
         handle.render_module(module, module_ctx)
     });
     match outcome {

@@ -33,13 +33,12 @@ use crate::data::{Backlinks, PageInfo};
 use crate::info;
 use crate::layout::Layout;
 use crate::next_index::{Incrementer, NextIndex, TableOfContentsIndex};
-use crate::render::{
-    Handle, ModuleInvocationId, ModuleRenderContext, RenderHandle, RenderHandleRef,
-};
+use crate::render::{Handle, ModuleRenderContext, RenderHandle, RenderHandleRef};
 use crate::settings::WikitextSettings;
 use crate::tree::{
     AttributeMap, Bibliography, BibliographyList, CodeBlock, Element, EmbedVideo,
-    Gallery, LinkLocation, SocialButtons, StandaloneButtonAction, VariableScopes,
+    Gallery, LinkLocation, ModuleInvocationRef, SocialButtons, StandaloneButtonAction,
+    VariableScopes,
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
@@ -124,7 +123,9 @@ where
     bibliography_render_stack: Vec<String>,
     footnote_render_stack: Vec<usize>,
     inside_footnote_block: bool,
-    module_invocation_counter: usize,
+    inside_direct_bibliography: bool,
+    module_invocations: Vec<ModuleInvocationRef<'e>>,
+    module_invocation_index: usize,
     wikidot_prev_sibling_is_table: bool,
 }
 
@@ -223,7 +224,9 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             bibliography_render_stack: Vec::new(),
             footnote_render_stack: Vec::new(),
             inside_footnote_block: false,
-            module_invocation_counter: 0,
+            inside_direct_bibliography: false,
+            module_invocations: Vec::new(),
+            module_invocation_index: 0,
             wikidot_prev_sibling_is_table: false,
         }
     }
@@ -294,8 +297,23 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     }
 
     #[inline]
+    pub(crate) fn inside_footnote_block(&self) -> bool {
+        self.inside_footnote_block
+    }
+
+    #[inline]
     pub(crate) fn set_inside_footnote_block(&mut self, value: bool) {
         self.inside_footnote_block = value;
+    }
+
+    #[inline]
+    pub(crate) fn inside_direct_bibliography(&self) -> bool {
+        self.inside_direct_bibliography
+    }
+
+    #[inline]
+    pub(crate) fn set_inside_direct_bibliography(&mut self, value: bool) {
+        self.inside_direct_bibliography = value;
     }
 
     #[inline]
@@ -305,28 +323,43 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
 
     #[inline]
     pub(crate) fn inside_bibliography(&self) -> bool {
-        self.rendering_wikidot_bibliography || !self.bibliography_render_stack.is_empty()
+        self.rendering_wikidot_bibliography
+            || self.inside_direct_bibliography
+            || !self.bibliography_render_stack.is_empty()
+    }
+
+    pub(crate) fn set_module_invocations(
+        &mut self,
+        invocations: Vec<ModuleInvocationRef<'e>>,
+    ) {
+        self.module_invocations = invocations;
+        self.module_invocation_index = 0;
     }
 
     pub(crate) fn with_module_render_context<R>(
         &mut self,
+        module: &crate::tree::Module<'_>,
         f: impl FnOnce(&'h dyn RenderHandle, &mut ModuleRenderContext<'_>) -> R,
     ) -> R {
-        let invocation_id = ModuleInvocationId(self.module_invocation_counter);
-        self.module_invocation_counter += 1;
+        let planned = &self.module_invocations[self.module_invocation_index];
+        self.module_invocation_index += 1;
+        debug_assert!(std::ptr::eq(
+            module as *const _ as *const (),
+            planned.module as *const _ as *const (),
+        ));
+        debug_assert_eq!(planned.inside_footnote, self.inside_footnote());
+        debug_assert_eq!(planned.inside_bibliography, self.inside_bibliography());
         let handle = self.render_handle.get();
-        let inside_footnote = self.inside_footnote();
-        let inside_bibliography = self.inside_bibliography();
         let mut module_ctx = ModuleRenderContext::new(
-            invocation_id,
+            planned.id,
             self.info,
             self.settings,
             &mut self.styles,
             &mut self.meta,
             &mut self.backlinks,
             &mut self.resource_requirements,
-            inside_footnote,
-            inside_bibliography,
+            planned.inside_footnote,
+            planned.inside_bibliography,
         );
         f(handle, &mut module_ctx)
     }

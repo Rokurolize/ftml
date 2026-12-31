@@ -20,134 +20,17 @@
 
 use super::prelude::*;
 use crate::tree::{
-    Bibliography, BibliographyScopeWrapper, ColorElement, Container, Element, ListItem,
-    PartialElement,
+    Bibliography, BibliographyScopeWrapper, ColorElement, Container, Element,
+};
+pub(crate) use crate::tree::{
+    WikidotBibliographyResidualCrossing, wikidot_bibliography_residual_crossing,
 };
 use std::borrow::Cow;
-
-fn element_contains_outer_table(element: &Element<'_>) -> bool {
-    match element {
-        Element::Table(_) => true,
-        Element::List { .. } => false,
-        Element::Container(container) => {
-            elements_contain_outer_table(container.elements())
-        }
-        Element::Collapsible(collapsible) => {
-            elements_contain_outer_table(&collapsible.elements)
-        }
-        Element::Anchor { elements, .. } => elements_contain_outer_table(elements),
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_ref();
-            elements_contain_outer_table(elements)
-        }
-        Element::DefinitionList(items) => items.iter().any(|item| {
-            elements_contain_outer_table(&item.key_elements)
-                || elements_contain_outer_table(&item.value_elements)
-        }),
-        Element::Partial(PartialElement::TableRow(row)) => row
-            .cells
-            .iter()
-            .any(|cell| elements_contain_outer_table(&cell.elements)),
-        Element::Partial(PartialElement::TableCell(cell)) => {
-            elements_contain_outer_table(&cell.elements)
-        }
-        Element::Partial(PartialElement::ListItem(ListItem::Elements {
-            elements,
-            ..
-        })) => elements_contain_outer_table(elements),
-        Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
-            element_contains_outer_table(element)
-        }
-        Element::Partial(PartialElement::WikidotFoster(elements)) => {
-            elements_contain_outer_table(elements)
-        }
-        Element::Partial(PartialElement::Tab(tab)) => {
-            elements_contain_outer_table(&tab.elements)
-        }
-        _ => false,
-    }
-}
-
-fn element_contains_outer_list(element: &Element<'_>) -> bool {
-    match element {
-        Element::List { .. } => true,
-        Element::Table(_) => false,
-        Element::Container(container) => {
-            elements_contain_outer_list(container.elements())
-        }
-        Element::Collapsible(collapsible) => {
-            elements_contain_outer_list(&collapsible.elements)
-        }
-        Element::Anchor { elements, .. } => elements_contain_outer_list(elements),
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_ref();
-            elements_contain_outer_list(elements)
-        }
-        Element::DefinitionList(items) => items.iter().any(|item| {
-            elements_contain_outer_list(&item.key_elements)
-                || elements_contain_outer_list(&item.value_elements)
-        }),
-        Element::Partial(PartialElement::TableRow(row)) => row
-            .cells
-            .iter()
-            .any(|cell| elements_contain_outer_list(&cell.elements)),
-        Element::Partial(PartialElement::TableCell(cell)) => {
-            elements_contain_outer_list(&cell.elements)
-        }
-        Element::Partial(PartialElement::ListItem(ListItem::Elements {
-            elements,
-            ..
-        })) => elements_contain_outer_list(elements),
-        Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
-            element_contains_outer_list(element)
-        }
-        Element::Partial(PartialElement::WikidotFoster(elements)) => {
-            elements_contain_outer_list(elements)
-        }
-        Element::Partial(PartialElement::Tab(tab)) => {
-            elements_contain_outer_list(&tab.elements)
-        }
-        _ => false,
-    }
-}
-
-fn elements_contain_outer_table(elements: &[Element<'_>]) -> bool {
-    elements.iter().any(element_contains_outer_table)
-}
-
-fn elements_contain_outer_list(elements: &[Element<'_>]) -> bool {
-    elements.iter().any(element_contains_outer_list)
-}
-
-/// Which outer structure the bibliography residual spans (table vs list). Used to
-/// place the following paragraph like live: inside `bibitems` after the table, or
-/// after `</div>` when the crossing is a list.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum WikidotBibliographyResidualCrossing {
-    OuterTable,
-    OuterList,
-}
 
 #[derive(Copy, Clone)]
 pub(crate) enum WikidotBibliographyTrailing<'a> {
     InsideBibitems(&'a Element<'a>),
     AfterBibitems(&'a Element<'a>),
-}
-
-pub(crate) fn wikidot_bibliography_residual_crossing(
-    bibliography: &Bibliography,
-) -> Option<WikidotBibliographyResidualCrossing> {
-    let (label, elements) = bibliography.slice().last()?;
-    if !Bibliography::is_residual(label) {
-        return None;
-    }
-    if elements_contain_outer_table(elements) {
-        return Some(WikidotBibliographyResidualCrossing::OuterTable);
-    }
-    if elements_contain_outer_list(elements) {
-        return Some(WikidotBibliographyResidualCrossing::OuterList);
-    }
-    None
 }
 
 pub fn render_bibcite(ctx: &mut HtmlContext, label: &str, brackets: bool, inline: bool) {
@@ -489,8 +372,11 @@ pub(crate) fn render_wikidot_bibliography(
     trailing_paragraph: Option<WikidotBibliographyTrailing<'_>>,
 ) {
     let previous = ctx.rendering_wikidot_bibliography();
+    let previous_direct = ctx.inside_direct_bibliography();
     ctx.set_rendering_wikidot_bibliography(true);
+    ctx.set_inside_direct_bibliography(true);
     render_wikidot_bibliography_shell(ctx, title, bibliography, trailing_paragraph);
+    ctx.set_inside_direct_bibliography(previous_direct);
     ctx.set_rendering_wikidot_bibliography(previous);
 }
 
@@ -610,6 +496,9 @@ pub fn render_bibliography(
         bibliography.slice().len(),
     );
 
+    let previous_direct = ctx.inside_direct_bibliography();
+    ctx.set_inside_direct_bibliography(true);
+
     let title_default;
     let title: &str = match title {
         Some(title) => title,
@@ -633,59 +522,61 @@ pub fn render_bibliography(
             Some(title)
         };
         render_wikidot_bibliography(ctx, title, bibliography, None);
-        return;
-    }
-
-    ctx.html()
-        .div()
-        .attr(attr!("class" => "wj-bibliography bibitems"))
-        .inner(|ctx| {
-            ctx.html()
-                .div()
-                .attr(attr!("class" => "wj-bibliography-title title"))
-                .contents(title);
-
-            let mut id = String::new();
-            let mut class = String::new();
-            for (entry_index, (_, elements)) in bibliography.slice().iter().enumerate() {
-                let bibliography_index = bibliography_index + 1;
-                let entry_index = entry_index + 1;
-
-                id.clear();
-                str_write!(
-                    id,
-                    "wj-bibliography-item-{bibliography_index}-{entry_index}",
-                );
-                class.clear();
-                str_write!(
-                    class,
-                    "wj-bibliography-item bibitem bibitem-{bibliography_index}-{entry_index}",
-                );
-
+    } else {
+        ctx.html()
+            .div()
+            .attr(attr!("class" => "wj-bibliography bibitems"))
+            .inner(|ctx| {
                 ctx.html()
                     .div()
-                    .attr(attr!("class" => &class, "id" => &id))
-                    .inner(|ctx| {
-                        ctx.html()
-                            .element("wj-bibliography-item-marker")
-                            .attr(attr!(
-                                "class" => "wj-bibliography-item-marker",
-                                "type" => "button",
-                                "role" => "link",
-                            ))
-                            .inner(|ctx| {
-                                str_write!(ctx, "{entry_index}");
+                    .attr(attr!("class" => "wj-bibliography-title title"))
+                    .contents(title);
 
-                                ctx.html()
-                                    .span()
-                                    .attr(attr!("class" => "wj-bibliography-sep"))
-                                    .inner(|ctx| ctx.push_raw('.'));
-                            });
+                let mut id = String::new();
+                let mut class = String::new();
+                for (entry_index, (_, elements)) in
+                    bibliography.slice().iter().enumerate()
+                {
+                    let bibliography_index = bibliography_index + 1;
+                    let entry_index = entry_index + 1;
 
-                        render_elements(ctx, elements);
-                    });
-            }
-        });
+                    id.clear();
+                    str_write!(
+                        id,
+                        "wj-bibliography-item-{bibliography_index}-{entry_index}",
+                    );
+                    class.clear();
+                    str_write!(
+                        class,
+                        "wj-bibliography-item bibitem bibitem-{bibliography_index}-{entry_index}",
+                    );
+
+                    ctx.html()
+                        .div()
+                        .attr(attr!("class" => &class, "id" => &id))
+                        .inner(|ctx| {
+                            ctx.html()
+                                .element("wj-bibliography-item-marker")
+                                .attr(attr!(
+                                    "class" => "wj-bibliography-item-marker",
+                                    "type" => "button",
+                                    "role" => "link",
+                                ))
+                                .inner(|ctx| {
+                                    str_write!(ctx, "{entry_index}");
+
+                                    ctx.html()
+                                        .span()
+                                        .attr(attr!("class" => "wj-bibliography-sep"))
+                                        .inner(|ctx| ctx.push_raw('.'));
+                                });
+
+                            render_elements(ctx, elements);
+                        });
+                }
+            });
+    }
+    ctx.set_inside_direct_bibliography(previous_direct);
 }
 
 #[cfg(test)]
@@ -758,7 +649,8 @@ mod targeted_tests {
     use crate::tree::{
         AttributeMap, BibliographyList, CollapsibleElement, ContainerType,
         DefinitionListItem, ListItem, ListType, PartialElement, Tab, Table, TableCell,
-        TableRow, TableType,
+        TableRow, TableType, element_contains_outer_list, element_contains_outer_table,
+        elements_contain_outer_list, elements_contain_outer_table,
     };
     use std::num::NonZeroU32;
 
@@ -1084,7 +976,9 @@ mod targeted_bibliography_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{AttributeMap, DefinitionListItem, Table, TableType};
+    use crate::tree::{
+        AttributeMap, DefinitionListItem, Table, TableType, element_contains_outer_table,
+    };
     use std::sync::LazyLock;
 
     #[test]

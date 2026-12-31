@@ -3557,12 +3557,6 @@
       "render_wikidot_footnote_tier",
       "a0ec566f79284cb3",
       "Inside while loop guarding matches!(contents[index], Element::Text(_))."
-    ],
-    [
-      526,
-      "wikidot_footnote_tiers",
-      "a9974998700eab9c",
-      "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
     ]
   ],
   "src/render/html/element/tabs.rs": [
@@ -3589,6 +3583,14 @@
       "nested_tabview_lift",
       "5111991663dea121",
       "tail index points at a content item."
+    ]
+  ],
+  "src/tree/mod.rs": [
+    [
+      1211,
+      "wikidot_footnote_tiers",
+      "a9974998700eab9c",
+      "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
     ]
   ]
 }

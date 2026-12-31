@@ -205,7 +205,12 @@ impl HtmlRender {
         )
     }
 
-    fn render_with_handle_and_code_link_allowlist(
+    /// Renders HTML using a unified synchronous [`RenderHandle`] and an
+    /// allowlist of normalized code-link names.
+    ///
+    /// See [`Self::render_with_resolvers_and_code_link_allowlist`] for the
+    /// allowlist contract.
+    pub fn render_with_handle_and_code_link_allowlist(
         &self,
         tree: &SyntaxTree,
         page_info: &PageInfo,
@@ -263,6 +268,7 @@ impl HtmlRender {
             tree.wikitext_len,
             allowed_code_link_names,
         );
+        ctx.set_module_invocations(tree.module_invocations(settings.layout));
 
         if settings.layout.legacy() {
             preregister_wikidot_equations(&mut ctx, tree);
@@ -291,7 +297,6 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
 
     if tree.needs_footnote_block {
         info!("Page needs footnote but one was not manually included, adding");
-        ctx.set_inside_footnote_block(true);
         render_element(
             ctx,
             &Element::FootnoteBlock {
@@ -304,7 +309,6 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
                 wikidot_head_attached: false,
             },
         );
-        ctx.set_inside_footnote_block(false);
     }
 }
 
@@ -585,6 +589,83 @@ mod targeted_tests {
     }
 
     #[test]
+    fn render_with_handle_and_code_link_allowlist_gates_named_code_links() {
+        use crate::render::{
+            ModuleRenderer, PageExistenceResolver, ResourcePolicyResolver,
+            UserInfoResolver,
+        };
+
+        struct ProbeHandle;
+        impl PageExistenceResolver for ProbeHandle {
+            fn page_exists(&self, _site: &str, _page: &str) -> bool {
+                false
+            }
+        }
+        impl UserInfoResolver for ProbeHandle {
+            fn user_info(&self, _name: &str) -> Option<crate::data::UserInfo<'static>> {
+                None
+            }
+        }
+        impl ModuleRenderer for ProbeHandle {}
+        impl ResourcePolicyResolver for ProbeHandle {}
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize(r#"[[code name="Alpha Block"]]x[[/code]]"#);
+        let (mut tree, errors) =
+            crate::parse(&tokenization, &page_info, &settings).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        tree.elements.insert(
+            0,
+            Element::Link {
+                ltype: crate::tree::LinkType::Page,
+                link: Box::new(crate::tree::LinkLocation::Page(
+                    crate::data::PageRef::page_only("missing"),
+                )),
+                label: Box::new(crate::tree::LinkLabel::Title(cow!("missing"))),
+                target: None,
+            },
+        );
+        tree.elements.insert(
+            1,
+            Element::User {
+                name: Box::new(cow!("nobody")),
+                show_avatar: false,
+            },
+        );
+
+        let empty = HashSet::new();
+        let suppressed = HtmlRender.render_with_handle_and_code_link_allowlist(
+            &tree,
+            &page_info,
+            &settings,
+            &ProbeHandle,
+            Some(&empty),
+        );
+        assert!(
+            !suppressed.body.contains("wj-code-link"),
+            "{}",
+            suppressed.body
+        );
+
+        let allowed = HashSet::from(["alpha-block".to_owned()]);
+        let present = HtmlRender.render_with_handle_and_code_link_allowlist(
+            &tree,
+            &page_info,
+            &settings,
+            &ProbeHandle,
+            Some(&allowed),
+        );
+        assert!(
+            present
+                .body
+                .contains(r#"href="/local--code/some-page/alpha-block""#),
+            "{}",
+            present.body,
+        );
+    }
+
+    #[test]
     fn render_with_handle_dispatches_module_outcomes_and_context_metadata() {
         use crate::data::{Backlinks, PageRef, UserInfo};
         use crate::render::{
@@ -693,8 +774,10 @@ mod targeted_tests {
             ..SyntaxTree::default()
         };
 
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let expected_invocations: Vec<_> = tree
-            .module_invocations()
+            .module_invocations(settings.layout)
             .into_iter()
             .map(|item| {
                 (
@@ -705,9 +788,6 @@ mod targeted_tests {
                 )
             })
             .collect();
-
-        let page_info = PageInfo::dummy();
-        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let handle = RecordingHandle {
             seen: Mutex::new(Vec::new()),
         };
@@ -743,5 +823,294 @@ mod targeted_tests {
                 PageRef::page_only("rate-target"),
             ]
         );
+    }
+
+    #[test]
+    fn module_invocations_match_runtime_render_across_layouts_and_shapes() {
+        use crate::data::UserInfo;
+        use crate::render::{
+            ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer,
+            PageExistenceResolver, ResourcePolicyResolver, UserInfoResolver,
+        };
+        use crate::tree::{
+            AttributeMap, Bibliography, BibliographyList, Element, FootnoteRef, ListItem,
+            ListType, Module,
+        };
+        use std::sync::Mutex;
+
+        type Observed = (ModuleInvocationId, usize, &'static str, bool, bool);
+
+        struct RecordingHandle {
+            seen: Mutex<Vec<Observed>>,
+        }
+
+        impl PageExistenceResolver for RecordingHandle {
+            fn page_exists(&self, _site: &str, _page: &str) -> bool {
+                true
+            }
+        }
+
+        impl UserInfoResolver for RecordingHandle {
+            fn user_info(&self, _name: &str) -> Option<UserInfo<'static>> {
+                None
+            }
+        }
+
+        impl ResourcePolicyResolver for RecordingHandle {}
+
+        impl ModuleRenderer for RecordingHandle {
+            fn render_module(
+                &self,
+                module: &Module<'_>,
+                ctx: &mut ModuleRenderContext<'_>,
+            ) -> ModuleRenderOutcome {
+                self.seen.lock().unwrap().push((
+                    ctx.invocation_id(),
+                    module as *const _ as usize,
+                    module.name(),
+                    ctx.inside_footnote(),
+                    ctx.inside_bibliography(),
+                ));
+                ModuleRenderOutcome::Empty
+            }
+        }
+
+        fn footnote_block(hide: bool) -> Element<'static> {
+            Element::FootnoteBlock {
+                title: None,
+                hide,
+                wikidot_wrappers: Box::new(Vec::new()),
+                wikidot_inline_suffix: false,
+                wikidot_inline_prefix: false,
+                wikidot_tail_attached: false,
+                wikidot_head_attached: false,
+            }
+        }
+
+        fn frame_list() -> Element<'static> {
+            Element::List {
+                ltype: ListType::Bullet,
+                items: Box::new(vec![ListItem::Elements {
+                    elements: Box::new(vec![Element::WikidotBlockFrame(Box::new(
+                        crate::tree::WikidotBlockFrameElement {
+                            attributes: AttributeMap::new(),
+                            children: vec![],
+                            collapsible_link: None,
+                            omit_close: false,
+                            outer_close_eof: false,
+                        },
+                    ))]),
+                    attributes: AttributeMap::new(),
+                }]),
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }
+        }
+
+        fn empty_list() -> Element<'static> {
+            Element::List {
+                ltype: ListType::Bullet,
+                items: Box::new(vec![]),
+                attributes: AttributeMap::new(),
+                wikidot_explicit_block: false,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: false,
+            }
+        }
+
+        let page_info = PageInfo::dummy();
+        let mut cases: Vec<(&str, Layout, SyntaxTree<'static>)> = Vec::new();
+
+        cases.push((
+            "explicit-footnote-block",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![
+                    footnote_block(false),
+                    Element::Module(Box::new(Module::Categories {
+                        include_hidden: false,
+                    })),
+                ],
+                footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "auto-footnote-block",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![Element::Text(cow!("lead"))],
+                footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+                needs_footnote_block: true,
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "two-explicit-footnote-blocks",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![footnote_block(false), footnote_block(false)],
+                footnotes: vec![
+                    vec![Element::Module(Box::new(Module::rate()))],
+                    vec![Element::Module(Box::new(Module::Backlinks { page: None }))],
+                ],
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "tiered-two-footnotes-after-footnotes-box",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![footnote_block(false)],
+                footnotes: vec![
+                    vec![
+                        Element::Text(cow!("lead")),
+                        frame_list(),
+                        Element::Text(cow!("between")),
+                        empty_list(),
+                        Element::Text(cow!("outer-1")),
+                        empty_list(),
+                        Element::Module(Box::new(Module::rate())),
+                    ],
+                    vec![
+                        Element::Module(Box::new(Module::Backlinks { page: None })),
+                        empty_list(),
+                        Element::Module(Box::new(Module::Categories {
+                            include_hidden: false,
+                        })),
+                    ],
+                ],
+                ..SyntaxTree::default()
+            },
+        ));
+        let mut legacy_bib = Bibliography::new();
+        legacy_bib.add(
+            cow!("ref0"),
+            vec![Element::Module(Box::new(Module::rate()))],
+        );
+        let _ = legacy_bib.add_nested(cow!("nested"));
+        let mut legacy_bibs = BibliographyList::new();
+        legacy_bibs.push(legacy_bib);
+        cases.push((
+            "legacy-direct-bibliography",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![
+                    Element::BibliographyBlock {
+                        index: 0,
+                        title: None,
+                        hide: false,
+                    },
+                    Element::Module(Box::new(Module::Backlinks { page: None })),
+                ],
+                bibliographies: legacy_bibs,
+                ..SyntaxTree::default()
+            },
+        ));
+        let mut nonlegacy_bib = Bibliography::new();
+        nonlegacy_bib.add(
+            cow!("ref0"),
+            vec![Element::Module(Box::new(Module::rate()))],
+        );
+        let _ = nonlegacy_bib.add_nested(cow!("nested"));
+        let mut nonlegacy_bibs = BibliographyList::new();
+        nonlegacy_bibs.push(nonlegacy_bib);
+        cases.push((
+            "nonlegacy-direct-bibliography-and-hidden-block",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![
+                    Element::BibliographyBlock {
+                        index: 0,
+                        title: None,
+                        hide: true,
+                    },
+                    Element::BibliographyBlock {
+                        index: 0,
+                        title: None,
+                        hide: false,
+                    },
+                    Element::BibliographyCite {
+                        label: Box::new(cow!("ref0")),
+                        brackets: false,
+                        inline: true,
+                    },
+                ],
+                bibliographies: nonlegacy_bibs,
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "nonlegacy-hidden-footnote-block-and-inline-cite",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![
+                    footnote_block(true),
+                    Element::Footnote(FootnoteRef::new(0)),
+                    Element::Link {
+                        ltype: crate::tree::LinkType::Page,
+                        link: Box::new(crate::tree::LinkLocation::Page(
+                            crate::data::PageRef::page_only("exists"),
+                        )),
+                        label: Box::new(crate::tree::LinkLabel::Title(cow!("exists"))),
+                        target: None,
+                    },
+                    Element::User {
+                        name: Box::new(cow!("nobody")),
+                        show_avatar: false,
+                    },
+                    Element::Footnote(FootnoteRef::new(1)),
+                ],
+                footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "nonlegacy-visible-footnote-block",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![footnote_block(false)],
+                footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+                ..SyntaxTree::default()
+            },
+        ));
+        cases.push((
+            "nonlegacy-hidden-footnote-block-before-visible-module",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![
+                    footnote_block(true),
+                    Element::Module(Box::new(Module::rate())),
+                ],
+                footnotes: vec![vec![Element::Module(Box::new(Module::Categories {
+                    include_hidden: false,
+                }))]],
+                ..SyntaxTree::default()
+            },
+        ));
+
+        for (name, layout, tree) in cases {
+            let expected: Vec<Observed> = tree
+                .module_invocations(layout)
+                .into_iter()
+                .map(|item| {
+                    (
+                        item.id,
+                        item.module as *const _ as usize,
+                        item.module.name(),
+                        item.inside_footnote,
+                        item.inside_bibliography,
+                    )
+                })
+                .collect();
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            let handle = RecordingHandle {
+                seen: Mutex::new(Vec::new()),
+            };
+            let _ = HtmlRender.render_with_handle(&tree, &page_info, &settings, &handle);
+            assert_eq!(*handle.seen.lock().unwrap(), expected, "shape {name}");
+        }
     }
 }

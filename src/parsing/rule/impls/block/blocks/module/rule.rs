@@ -393,7 +393,7 @@ fn parse_fn<'r, 't>(
                 let closer = scan.closer.expect("closer presence checked");
                 let mut probe = parser.clone();
                 if let Ok(body) = consume_wikidot_module_body_at(&mut probe, closer)
-                    && !body.trim().is_empty()
+                    && !wikidot_module_body_blank(&body)
                 {
                     parser.update(&probe);
                 }
@@ -458,7 +458,7 @@ struct WikidotModuleCloser {
     body_end: usize,
 }
 
-fn wikidot_module_body_blank(body: &str) -> bool {
+pub(crate) fn wikidot_module_body_blank(body: &str) -> bool {
     body.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{b}'))
         .is_empty()
 }

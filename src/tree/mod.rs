@@ -593,83 +593,263 @@ impl<'t> SyntaxTree<'t> {
     }
 
     /// Collects every [`Element::Module`] invocation in exact HTML render
-    /// traversal order with deterministic [`crate::render::ModuleInvocationId`]
-    /// indices and enclosing footnote/bibliography flags.
-    pub fn module_invocations(&self) -> Vec<ModuleInvocationRef<'_>> {
+    /// traversal order for `layout`, with deterministic
+    /// [`crate::render::ModuleInvocationId`] indices and enclosing
+    /// footnote/bibliography flags.
+    pub fn module_invocations(
+        &self,
+        layout: crate::layout::Layout,
+    ) -> Vec<ModuleInvocationRef<'_>> {
         if tree_requires_bounded_tree_stack(self) {
             return run_on_bounded_tree_stack("ftml-module-invocations", || {
-                self.module_invocations_on_current_stack()
+                self.module_invocations_on_current_stack(layout)
             });
         }
-        self.module_invocations_on_current_stack()
+        self.module_invocations_on_current_stack(layout)
     }
 
-    fn module_invocations_on_current_stack(&self) -> Vec<ModuleInvocationRef<'_>> {
-        let mut invocations = Vec::new();
-        self.collect_module_invocations(&self.elements, false, false, &mut invocations);
-        if self.needs_footnote_block && !self.footnotes.is_empty() {
-            for footnote in &self.footnotes {
-                self.collect_module_invocations(footnote, true, false, &mut invocations);
-            }
+    fn module_invocations_on_current_stack(
+        &self,
+        layout: crate::layout::Layout,
+    ) -> Vec<ModuleInvocationRef<'_>> {
+        let mut planner = ModuleInvocationPlanner {
+            layout,
+            footnotes: &self.footnotes,
+            bibliographies: &self.bibliographies,
+            invocations: Vec::new(),
+            footnote_stack: Vec::new(),
+            bibliography_stack: Vec::new(),
+            side_table_depth: 0,
+        };
+        planner.walk_elements(&self.elements, false, false);
+        if self.needs_footnote_block {
+            planner.footnote_block(&[], false);
         }
-        invocations
+        planner.invocations
+    }
+}
+
+struct ModuleInvocationPlanner<'a, 't> {
+    layout: crate::layout::Layout,
+    footnotes: &'a [Vec<Element<'t>>],
+    bibliographies: &'a BibliographyList<'t>,
+    invocations: Vec<ModuleInvocationRef<'a>>,
+    footnote_stack: Vec<usize>,
+    bibliography_stack: Vec<&'a str>,
+    side_table_depth: usize,
+}
+
+impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
+    fn push(
+        &mut self,
+        module: &'a Module<'t>,
+        inside_footnote: bool,
+        inside_bibliography: bool,
+    ) {
+        self.invocations.push(ModuleInvocationRef {
+            id: crate::render::ModuleInvocationId(self.invocations.len()),
+            module,
+            inside_footnote,
+            inside_bibliography,
+        });
     }
 
-    fn collect_module_invocations<'a>(
-        &'a self,
+    fn walk_elements(
+        &mut self,
         elements: &'a [Element<'t>],
         inside_footnote: bool,
         inside_bibliography: bool,
-        invocations: &mut Vec<ModuleInvocationRef<'a>>,
     ) {
-        for element in elements {
-            match element {
-                Element::Module(module) => {
-                    invocations.push(ModuleInvocationRef {
-                        id: crate::render::ModuleInvocationId(invocations.len()),
-                        module: module.as_ref(),
-                        inside_footnote,
-                        inside_bibliography,
+        let mut index = 0;
+        while index < elements.len() {
+            if self.layout.legacy()
+                && self.side_table_depth == 0
+                && let Element::BibliographyBlock {
+                    index: bibliography_index,
+                    ..
+                } = &elements[index]
+                && let Some(bibliography) = self
+                    .bibliographies
+                    .get_bibliography_opt(*bibliography_index)
+            {
+                self.legacy_bibliography(bibliography, inside_footnote);
+                let trailing = wikidot_bibliography_residual_crossing(bibliography)
+                    .is_some_and(|crossing| {
+                        matches!(
+                            elements.get(index + 1),
+                            Some(Element::Container(container))
+                                if container.ctype() == ContainerType::Paragraph
+                                    && matches!(
+                                        crossing,
+                                        WikidotBibliographyResidualCrossing::OuterTable
+                                            | WikidotBibliographyResidualCrossing::OuterList
+                                    )
+                        )
                     });
+                index += 1;
+                if trailing {
+                    self.walk_element(&elements[index], inside_footnote, true);
+                    index += 1;
                 }
-                Element::FootnoteBlock { .. } if !self.footnotes.is_empty() => {
-                    for footnote in &self.footnotes {
-                        self.collect_module_invocations(
-                            footnote,
-                            true,
-                            inside_bibliography,
-                            invocations,
-                        );
-                    }
-                }
-                Element::BibliographyBlock { index, .. } => {
-                    if let Some(bibliography) =
-                        self.bibliographies.get_bibliography_opt(*index)
-                    {
-                        for (label, children) in bibliography.slice() {
-                            if !Bibliography::is_nested(label) {
-                                self.collect_module_invocations(
-                                    children,
-                                    inside_footnote,
-                                    true,
-                                    invocations,
-                                );
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    element.visit_child_slices(|children| {
-                        self.collect_module_invocations(
-                            children,
-                            inside_footnote,
-                            inside_bibliography,
-                            invocations,
-                        );
-                    });
+                continue;
+            }
+            self.walk_element(&elements[index], inside_footnote, inside_bibliography);
+            index += 1;
+        }
+    }
+
+    fn walk_element(
+        &mut self,
+        element: &'a Element<'t>,
+        inside_footnote: bool,
+        inside_bibliography: bool,
+    ) {
+        match element {
+            Element::Module(module) => {
+                self.push(module, inside_footnote, inside_bibliography);
+            }
+            Element::FootnoteBlock {
+                hide,
+                wikidot_wrappers,
+                ..
+            } if self.side_table_depth == 0
+                && (self.layout.legacy() || !hide)
+                && !self.footnotes.is_empty() =>
+            {
+                self.footnote_block(wikidot_wrappers, inside_bibliography);
+            }
+            Element::BibliographyBlock { index, hide, .. }
+                if self.side_table_depth == 0 && !self.layout.legacy() && !hide =>
+            {
+                if let Some(bibliography) =
+                    self.bibliographies.get_bibliography_opt(*index)
+                {
+                    self.direct_bibliography(bibliography.slice(), inside_footnote);
                 }
             }
+            Element::Footnote(reference) if !self.layout.legacy() => {
+                let Some(index) = std::num::NonZeroUsize::new(reference.index) else {
+                    return;
+                };
+                let Some(contents) = self.footnotes.get(index.get() - 1) else {
+                    return;
+                };
+                let tooltip_text = !contents.iter().all(|element| {
+                    !matches!(element, Element::Partial(_)) && element.paragraph_safe()
+                });
+                if tooltip_text || self.footnote_stack.contains(&index.get()) {
+                    return;
+                }
+                self.footnote_stack.push(index.get());
+                self.walk_elements(contents, true, inside_bibliography);
+                self.footnote_stack.pop();
+            }
+            Element::BibliographyCite { label, .. } if !self.layout.legacy() => {
+                let label_str: &'a str = label;
+                if self.bibliography_stack.contains(&label_str) {
+                    return;
+                }
+                let Some((_, contents)) = self.bibliographies.get_reference(label) else {
+                    return;
+                };
+                self.bibliography_stack.push(label_str);
+                self.walk_elements(contents, inside_footnote, true);
+                self.bibliography_stack.pop();
+            }
+            _ => element.visit_child_slices(|children| {
+                self.walk_elements(children, inside_footnote, inside_bibliography);
+            }),
         }
+    }
+
+    fn footnote_block(
+        &mut self,
+        wrappers: &[BibliographyScopeWrapper<'t>],
+        inside_bibliography: bool,
+    ) {
+        self.side_table_depth += 1;
+        if !self.layout.legacy() {
+            for contents in self.footnotes {
+                self.walk_elements(contents, true, inside_bibliography);
+            }
+            self.side_table_depth -= 1;
+            return;
+        }
+        let tiers: Vec<Vec<FootnoteRenderTier>> = self
+            .footnotes
+            .iter()
+            .map(|contents| {
+                if wrappers.is_empty() {
+                    wikidot_footnote_tiers(contents)
+                } else {
+                    vec![FootnoteRenderTier::InsideFooter; contents.len()]
+                }
+            })
+            .collect();
+        for (contents, tiers) in self.footnotes.iter().zip(&tiers) {
+            for tier in [
+                FootnoteRenderTier::InsideFooter,
+                FootnoteRenderTier::AfterFooter,
+            ] {
+                self.walk_footnote_tier(contents, tiers, tier, inside_bibliography);
+            }
+        }
+        for (contents, tiers) in self.footnotes.iter().zip(&tiers) {
+            self.walk_footnote_tier(
+                contents,
+                tiers,
+                FootnoteRenderTier::AfterFootnotesBox,
+                inside_bibliography,
+            );
+        }
+        self.side_table_depth -= 1;
+    }
+
+    fn walk_footnote_tier(
+        &mut self,
+        contents: &'a [Element<'t>],
+        tiers: &[FootnoteRenderTier],
+        tier: FootnoteRenderTier,
+        inside_bibliography: bool,
+    ) {
+        for (index, element) in contents.iter().enumerate() {
+            if tiers[index] == tier
+                && !wikidot_footnote_empty_raw_shadow(contents, tiers, index, tier)
+            {
+                self.walk_element(element, true, inside_bibliography);
+            }
+        }
+    }
+
+    fn legacy_bibliography(
+        &mut self,
+        bibliography: &'a Bibliography<'t>,
+        inside_footnote: bool,
+    ) {
+        self.side_table_depth += 1;
+        self.walk_elements(
+            bibliography.wikidot_block_open_elements(),
+            inside_footnote,
+            true,
+        );
+        for (label, elements) in bibliography.slice() {
+            if !Bibliography::is_nested(label) {
+                self.walk_elements(elements, inside_footnote, true);
+            }
+        }
+        self.side_table_depth -= 1;
+    }
+
+    fn direct_bibliography(
+        &mut self,
+        entries: &'a [(Cow<'t, str>, Vec<Element<'t>>)],
+        inside_footnote: bool,
+    ) {
+        self.side_table_depth += 1;
+        for (_, elements) in entries {
+            self.walk_elements(elements, inside_footnote, true);
+        }
+        self.side_table_depth -= 1;
     }
 }
 
@@ -923,6 +1103,318 @@ fn user_references_collect_nested_names_once() {
     assert_eq!(tree.user_references(), ["SYSTEM", "account-name"]);
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FootnoteRenderTier {
+    InsideFooter,
+    AfterFooter,
+    AfterFootnotesBox,
+}
+
+impl FootnoteRenderTier {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::InsideFooter => Self::AfterFooter,
+            Self::AfterFooter | Self::AfterFootnotesBox => Self::AfterFootnotesBox,
+        }
+    }
+
+    pub(crate) fn at_least_after_footer(self) -> Self {
+        match self {
+            Self::InsideFooter | Self::AfterFooter => Self::AfterFooter,
+            Self::AfterFootnotesBox => Self::AfterFootnotesBox,
+        }
+    }
+}
+
+pub(crate) fn wikidot_footnote_empty_raw_shadow(
+    contents: &[Element],
+    tiers: &[FootnoteRenderTier],
+    index: usize,
+    tier: FootnoteRenderTier,
+) -> bool {
+    let Element::Container(container) = &contents[index] else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Paragraph || !container.elements().is_empty() {
+        return false;
+    }
+    let next = contents.get(index + 1);
+    let next_tier = tiers.get(index + 1);
+    matches!(
+        (next, next_tier),
+        (Some(Element::Container(next)), Some(next_tier))
+            if *next_tier == tier
+                && next.ctype() == ContainerType::Paragraph
+                && next
+                    .attributes()
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
+    )
+}
+
+pub(crate) fn wikidot_footnote_separator_space(
+    contents: &[Element],
+    tiers: &[FootnoteRenderTier],
+) -> bool {
+    for (element, tier) in contents.iter().zip(tiers) {
+        if *tier != FootnoteRenderTier::InsideFooter {
+            continue;
+        }
+        match element {
+            Element::LineBreak => return false,
+            Element::Text(text) | Element::LiteralText(text) => {
+                for character in text.chars() {
+                    if character == '\n' {
+                        return false;
+                    }
+                    if !matches!(character as u32, 0x00..=0x1a | 0x1c..=0x20) {
+                        return true;
+                    }
+                }
+            }
+            Element::Container(container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                if container
+                    .attributes()
+                    .get()
+                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
+                {
+                    return false;
+                }
+                if !container.elements().is_empty() {
+                    return true;
+                }
+            }
+            _ => return true,
+        }
+    }
+    false
+}
+
+pub(crate) fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {
+    let mut tiers = vec![FootnoteRenderTier::InsideFooter; contents.len()];
+    let list_positions: Vec<usize> = contents
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| matches!(element, Element::List { .. }))
+        .map(|(index, _)| index)
+        .collect();
+    let Some(frame_order) = list_positions
+        .iter()
+        .position(|&index| footnote_list_contains_frame(&contents[index]))
+    else {
+        return tiers;
+    };
+    let frame_index = list_positions[frame_order];
+    let Element::List { items, .. } = &contents[frame_index] else {
+        unreachable!();
+    };
+    let close_in_frame =
+        items.len() == 1 || items.last().is_some_and(footnote_item_is_bare_marker);
+    if close_in_frame {
+        let mut tier = FootnoteRenderTier::InsideFooter;
+        let mut preceding = FootnoteRenderTier::InsideFooter;
+        for (index, element) in contents.iter().enumerate().skip(frame_index + 1) {
+            if matches!(element, Element::List { .. }) {
+                tier = tier.next();
+                tiers[index] = tier;
+                preceding = tier;
+            } else {
+                tiers[index] = preceding.at_least_after_footer();
+            }
+        }
+    } else {
+        let Some(&following_index) = list_positions.get(frame_order + 1) else {
+            return tiers;
+        };
+        let mut tier = FootnoteRenderTier::InsideFooter;
+        let mut preceding = FootnoteRenderTier::InsideFooter;
+        for (index, element) in contents.iter().enumerate().skip(following_index + 1) {
+            if let Element::List { items, .. } = element {
+                if !footnote_list_is_all_bare(items) {
+                    tier = tier.next();
+                }
+                tiers[index] = tier;
+                preceding = tier;
+            } else {
+                tiers[index] = preceding.at_least_after_footer();
+            }
+        }
+    }
+    tiers
+}
+
+pub(crate) fn footnote_list_contains_frame(element: &Element) -> bool {
+    let Element::List { items, .. } = element else {
+        return false;
+    };
+    items.iter().any(|item| match item {
+        ListItem::Elements { elements, .. } => footnote_elements_contain_frame(elements),
+        ListItem::SubList { element } => footnote_element_contains_frame(element),
+    })
+}
+
+pub(crate) fn footnote_element_contains_frame(element: &Element) -> bool {
+    match element {
+        Element::WikidotBlockFrame { .. } => true,
+        Element::Container(container) => {
+            footnote_elements_contain_frame(container.elements())
+        }
+        Element::List { items, .. } => items.iter().any(|item| match item {
+            ListItem::Elements { elements, .. } => {
+                footnote_elements_contain_frame(elements)
+            }
+            ListItem::SubList { element } => footnote_element_contains_frame(element),
+        }),
+        Element::Anchor { elements, .. } => footnote_elements_contain_frame(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            footnote_elements_contain_frame(elements)
+        }
+        Element::Collapsible(collapsible) => {
+            footnote_elements_contain_frame(&collapsible.elements)
+        }
+        Element::Include(include) => footnote_elements_contain_frame(&include.elements),
+        _ => false,
+    }
+}
+
+fn footnote_elements_contain_frame(elements: &[Element]) -> bool {
+    elements.iter().any(footnote_element_contains_frame)
+}
+
+pub(crate) fn footnote_item_is_bare_marker(item: &ListItem) -> bool {
+    let ListItem::Elements { elements, .. } = item else {
+        return false;
+    };
+    elements.len() == 1
+        && matches!(&elements[0], Element::Text(text) if text.as_ref() == "*" || text.as_ref() == "#")
+}
+
+fn footnote_list_is_all_bare(items: &[ListItem]) -> bool {
+    !items.is_empty() && items.iter().all(footnote_item_is_bare_marker)
+}
+
+pub(crate) fn element_contains_outer_table(element: &Element<'_>) -> bool {
+    match element {
+        Element::Table(_) => true,
+        Element::List { .. } => false,
+        Element::Container(container) => {
+            elements_contain_outer_table(container.elements())
+        }
+        Element::Collapsible(collapsible) => {
+            elements_contain_outer_table(&collapsible.elements)
+        }
+        Element::Anchor { elements, .. } => elements_contain_outer_table(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_contain_outer_table(elements)
+        }
+        Element::DefinitionList(items) => items.iter().any(|item| {
+            elements_contain_outer_table(&item.key_elements)
+                || elements_contain_outer_table(&item.value_elements)
+        }),
+        Element::Partial(PartialElement::TableRow(row)) => row
+            .cells
+            .iter()
+            .any(|cell| elements_contain_outer_table(&cell.elements)),
+        Element::Partial(PartialElement::TableCell(cell)) => {
+            elements_contain_outer_table(&cell.elements)
+        }
+        Element::Partial(PartialElement::ListItem(ListItem::Elements {
+            elements,
+            ..
+        })) => elements_contain_outer_table(elements),
+        Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
+            element_contains_outer_table(element)
+        }
+        Element::Partial(PartialElement::WikidotFoster(elements)) => {
+            elements_contain_outer_table(elements)
+        }
+        Element::Partial(PartialElement::Tab(tab)) => {
+            elements_contain_outer_table(&tab.elements)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn element_contains_outer_list(element: &Element<'_>) -> bool {
+    match element {
+        Element::List { .. } => true,
+        Element::Table(_) => false,
+        Element::Container(container) => {
+            elements_contain_outer_list(container.elements())
+        }
+        Element::Collapsible(collapsible) => {
+            elements_contain_outer_list(&collapsible.elements)
+        }
+        Element::Anchor { elements, .. } => elements_contain_outer_list(elements),
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            elements_contain_outer_list(elements)
+        }
+        Element::DefinitionList(items) => items.iter().any(|item| {
+            elements_contain_outer_list(&item.key_elements)
+                || elements_contain_outer_list(&item.value_elements)
+        }),
+        Element::Partial(PartialElement::TableRow(row)) => row
+            .cells
+            .iter()
+            .any(|cell| elements_contain_outer_list(&cell.elements)),
+        Element::Partial(PartialElement::TableCell(cell)) => {
+            elements_contain_outer_list(&cell.elements)
+        }
+        Element::Partial(PartialElement::ListItem(ListItem::Elements {
+            elements,
+            ..
+        })) => elements_contain_outer_list(elements),
+        Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
+            element_contains_outer_list(element)
+        }
+        Element::Partial(PartialElement::WikidotFoster(elements)) => {
+            elements_contain_outer_list(elements)
+        }
+        Element::Partial(PartialElement::Tab(tab)) => {
+            elements_contain_outer_list(&tab.elements)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn elements_contain_outer_table(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(element_contains_outer_table)
+}
+
+pub(crate) fn elements_contain_outer_list(elements: &[Element<'_>]) -> bool {
+    elements.iter().any(element_contains_outer_list)
+}
+
+/// Which outer structure the bibliography residual spans (table vs list). Used to
+/// place the following paragraph like live: inside `bibitems` after the table, or
+/// after `</div>` when the crossing is a list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WikidotBibliographyResidualCrossing {
+    OuterTable,
+    OuterList,
+}
+
+pub(crate) fn wikidot_bibliography_residual_crossing(
+    bibliography: &Bibliography,
+) -> Option<WikidotBibliographyResidualCrossing> {
+    let (label, elements) = bibliography.slice().last()?;
+    if !Bibliography::is_residual(label) {
+        return None;
+    }
+    if elements_contain_outer_table(elements) {
+        return Some(WikidotBibliographyResidualCrossing::OuterTable);
+    }
+    if elements_contain_outer_list(elements) {
+        return Some(WikidotBibliographyResidualCrossing::OuterList);
+    }
+    None
+}
+
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
@@ -1022,13 +1514,13 @@ mod targeted_tests {
             footnotes: vec![vec![Element::Module(Box::new(Module::Redirect {
                 destination: Some(cow!("fn-dest")),
             }))]],
-            needs_footnote_block: true,
+            needs_footnote_block: false,
             bibliographies,
             ..SyntaxTree::default()
         };
 
-        let invocations = tree.module_invocations();
-        assert_eq!(invocations.len(), 5);
+        let invocations = tree.module_invocations(crate::layout::Layout::Wikidot);
+        assert_eq!(invocations.len(), 4);
         assert_eq!(invocations[0].id, ModuleInvocationId(0));
         assert!(!invocations[0].inside_footnote);
         assert!(!invocations[0].inside_bibliography);
@@ -1041,9 +1533,6 @@ mod targeted_tests {
         assert_eq!(invocations[3].id, ModuleInvocationId(3));
         assert!(!invocations[3].inside_footnote);
         assert!(!invocations[3].inside_bibliography);
-        assert_eq!(invocations[4].id, ModuleInvocationId(4));
-        assert!(invocations[4].inside_footnote);
-        assert!(!invocations[4].inside_bibliography);
 
         let mut deep = Element::Module(Box::new(Module::rate()));
         for _ in 0..80 {
@@ -1057,8 +1546,67 @@ mod targeted_tests {
             elements: vec![deep],
             ..SyntaxTree::default()
         };
-        let deep_invocations = deep_tree.module_invocations();
+        let deep_invocations =
+            deep_tree.module_invocations(crate::layout::Layout::Wikidot);
         assert_eq!(deep_invocations.len(), 1);
         assert_eq!(deep_invocations[0].id, ModuleInvocationId(0));
+    }
+
+    #[test]
+    fn module_invocations_cycle_guard_terminates_on_self_referencing_tables() {
+        use crate::layout::Layout;
+        use crate::render::ModuleInvocationId;
+
+        let footnote_block = Element::FootnoteBlock {
+            title: None,
+            hide: false,
+            wikidot_wrappers: Box::new(Vec::new()),
+            wikidot_inline_suffix: false,
+            wikidot_inline_prefix: false,
+            wikidot_tail_attached: false,
+            wikidot_head_attached: false,
+        };
+        let tree = SyntaxTree {
+            elements: vec![footnote_block.clone()],
+            footnotes: vec![vec![
+                Element::Module(Box::new(Module::rate())),
+                footnote_block,
+            ]],
+            ..SyntaxTree::default()
+        };
+        let invocations = tree.module_invocations(Layout::Wikidot);
+        assert_eq!(invocations.len(), 1);
+        assert_eq!(invocations[0].id, ModuleInvocationId(0));
+        assert!(invocations[0].inside_footnote);
+
+        let mut bib = Bibliography::new();
+        bib.add(
+            cow!("ref0"),
+            vec![
+                Element::Module(Box::new(Module::Backlinks { page: None })),
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+            ],
+        );
+        let mut bibliographies = BibliographyList::new();
+        bibliographies.push(bib);
+        let tree = SyntaxTree {
+            elements: vec![Element::BibliographyBlock {
+                index: 0,
+                title: None,
+                hide: false,
+            }],
+            bibliographies,
+            ..SyntaxTree::default()
+        };
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let invocations = tree.module_invocations(layout);
+            assert_eq!(invocations.len(), 1, "{layout:?}");
+            assert_eq!(invocations[0].id, ModuleInvocationId(0));
+            assert!(invocations[0].inside_bibliography);
+        }
     }
 }

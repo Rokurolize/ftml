@@ -116,5 +116,18 @@ mod tests {
                         if arguments.len() == 1 && body.is_none()
                 )
         ));
+
+        let src_nbsp = "[[module Rate]]\n\u{a0}\n[[/module]]\nafter";
+        let tokens = crate::tokenize(src_nbsp);
+        let (tree, errors) = crate::parse(&tokens, &page_info, &wikidot).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(matches!(
+            tree.elements.first(),
+            Some(Element::Module(module))
+                if matches!(module.as_ref(), Module::Rate { body: Some(_), .. })
+        ));
+        let debug = format!("{tree:?}");
+        assert!(!debug.contains("[[/module]]"), "{debug}");
+        assert!(debug.contains("after"), "{debug}");
     }
 }

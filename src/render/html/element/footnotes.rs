@@ -21,7 +21,9 @@
 use super::prelude::*;
 use crate::render::text::TextRender;
 use crate::tree::{
-    BibliographyScopeWrapper, ColorElement, ContainerType, HtmlTag, ListItem,
+    BibliographyScopeWrapper, ContainerType, FootnoteRenderTier, HtmlTag,
+    wikidot_footnote_empty_raw_shadow, wikidot_footnote_separator_space,
+    wikidot_footnote_tiers,
 };
 use std::num::NonZeroUsize;
 
@@ -149,6 +151,9 @@ pub fn render_footnote_block(
         title.unwrap_or("<default>"),
     );
 
+    let previous_inside_footnote = ctx.inside_footnote_block();
+    ctx.set_inside_footnote_block(true);
+
     let title_default;
     let explicit_empty_title =
         title == Some(crate::tree::WIKIDOT_EXPLICIT_EMPTY_LABEL_MARKER);
@@ -270,54 +275,54 @@ pub fn render_footnote_block(
                 FootnoteRenderTier::AfterFootnotesBox,
             );
         }
-        return;
-    }
+    } else {
+        ctx.html()
+            .div()
+            .attr(attr!("class" => "wj-footnote-list"))
+            .inner(|ctx| {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "wj-title"))
+                    .contents(title);
 
-    ctx.html()
-        .div()
-        .attr(attr!("class" => "wj-footnote-list"))
-        .inner(|ctx| {
-            ctx.html()
-                .div()
-                .attr(attr!("class" => "wj-title"))
-                .contents(title);
+                ctx.html().ol().inner(|ctx| {
+                    for (index, contents) in ctx.footnotes().iter().enumerate() {
+                        let index = index + 1;
+                        let id = &format!("{index}");
 
-            ctx.html().ol().inner(|ctx| {
-                for (index, contents) in ctx.footnotes().iter().enumerate() {
-                    let index = index + 1;
-                    let id = &format!("{index}");
+                        ctx.html()
+                            .li()
+                            .attr(attr!(
+                                "class" => "wj-footnote-list-item",
+                                "data-id" => id,
+                            ))
+                            .inner(|ctx| {
+                                ctx.html()
+                                    .element("wj-footnote-list-item-marker")
+                                    .attr(attr!(
+                                        "class" => "wj-footnote-list-item-marker",
+                                        "type" => "button",
+                                        "role" => "link",
+                                    ))
+                                    .inner(|ctx| {
+                                        str_write!(ctx, "{index}");
 
-                    ctx.html()
-                        .li()
-                        .attr(attr!(
-                            "class" => "wj-footnote-list-item",
-                            "data-id" => id,
-                        ))
-                        .inner(|ctx| {
-                            ctx.html()
-                                .element("wj-footnote-list-item-marker")
-                                .attr(attr!(
-                                    "class" => "wj-footnote-list-item-marker",
-                                    "type" => "button",
-                                    "role" => "link",
-                                ))
-                                .inner(|ctx| {
-                                    str_write!(ctx, "{index}");
+                                        ctx.html()
+                                            .span()
+                                            .attr(attr!("class" => "wj-footnote-sep"))
+                                            .inner(|ctx| ctx.push_raw('.'));
+                                    });
 
-                                    ctx.html()
-                                        .span()
-                                        .attr(attr!("class" => "wj-footnote-sep"))
-                                        .inner(|ctx| ctx.push_raw('.'));
-                                });
-
-                            ctx.html()
+                                ctx.html()
                                 .div()
                                 .attr(attr!("class" => "wj-footnote-list-item-contents"))
                                 .contents(contents);
-                        });
-                }
+                            });
+                    }
+                });
             });
-        });
+    }
+    ctx.set_inside_footnote_block(previous_inside_footnote);
 }
 
 fn wikidot_footnote_first_block(element: &Element) -> bool {
@@ -345,29 +350,6 @@ fn wikidot_footnote_block(element: &Element) -> bool {
                 | ContainerType::Header(_)
         ),
         _ => false,
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum FootnoteRenderTier {
-    InsideFooter,
-    AfterFooter,
-    AfterFootnotesBox,
-}
-
-impl FootnoteRenderTier {
-    fn next(self) -> Self {
-        match self {
-            Self::InsideFooter => Self::AfterFooter,
-            Self::AfterFooter | Self::AfterFootnotesBox => Self::AfterFootnotesBox,
-        }
-    }
-
-    fn at_least_after_footer(self) -> Self {
-        match self {
-            Self::InsideFooter | Self::AfterFooter => Self::AfterFooter,
-            Self::AfterFootnotesBox => Self::AfterFootnotesBox,
-        }
     }
 }
 
@@ -443,176 +425,6 @@ fn render_wikidot_footnote_tier(
     }
 }
 
-fn wikidot_footnote_empty_raw_shadow(
-    contents: &[Element],
-    tiers: &[FootnoteRenderTier],
-    index: usize,
-    tier: FootnoteRenderTier,
-) -> bool {
-    let Element::Container(container) = &contents[index] else {
-        return false;
-    };
-    if container.ctype() != ContainerType::Paragraph || !container.elements().is_empty() {
-        return false;
-    }
-    let next = contents.get(index + 1);
-    let next_tier = tiers.get(index + 1);
-    matches!(
-        (next, next_tier),
-        (Some(Element::Container(next)), Some(next_tier))
-            if *next_tier == tier
-                && next.ctype() == ContainerType::Paragraph
-                && next
-                    .attributes()
-                    .get()
-                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
-    )
-}
-
-fn wikidot_footnote_separator_space(
-    contents: &[Element],
-    tiers: &[FootnoteRenderTier],
-) -> bool {
-    for (element, tier) in contents.iter().zip(tiers) {
-        if *tier != FootnoteRenderTier::InsideFooter {
-            continue;
-        }
-        match element {
-            Element::LineBreak => return false,
-            Element::Text(text) | Element::LiteralText(text) => {
-                for character in text.chars() {
-                    if character == '\n' {
-                        return false;
-                    }
-                    if !matches!(character as u32, 0x00..=0x1a | 0x1c..=0x20) {
-                        return true;
-                    }
-                }
-            }
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph =>
-            {
-                if container
-                    .attributes()
-                    .get()
-                    .contains_key(crate::tree::WIKIDOT_AFTER_EMPTY_RAW_MARKER)
-                {
-                    return false;
-                }
-                if !container.elements().is_empty() {
-                    return true;
-                }
-            }
-            _ => return true,
-        }
-    }
-    false
-}
-
-fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {
-    let mut tiers = vec![FootnoteRenderTier::InsideFooter; contents.len()];
-    let list_positions: Vec<usize> = contents
-        .iter()
-        .enumerate()
-        .filter(|(_, element)| matches!(element, Element::List { .. }))
-        .map(|(index, _)| index)
-        .collect();
-    let Some(frame_order) = list_positions
-        .iter()
-        .position(|&index| footnote_list_contains_frame(&contents[index]))
-    else {
-        return tiers;
-    };
-    let frame_index = list_positions[frame_order];
-    let Element::List { items, .. } = &contents[frame_index] else {
-        unreachable!();
-    };
-    let close_in_frame =
-        items.len() == 1 || items.last().is_some_and(footnote_item_is_bare_marker);
-    if close_in_frame {
-        let mut tier = FootnoteRenderTier::InsideFooter;
-        let mut preceding = FootnoteRenderTier::InsideFooter;
-        for (index, element) in contents.iter().enumerate().skip(frame_index + 1) {
-            if matches!(element, Element::List { .. }) {
-                tier = tier.next();
-                tiers[index] = tier;
-                preceding = tier;
-            } else {
-                tiers[index] = preceding.at_least_after_footer();
-            }
-        }
-    } else {
-        let Some(&following_index) = list_positions.get(frame_order + 1) else {
-            return tiers;
-        };
-        let mut tier = FootnoteRenderTier::InsideFooter;
-        let mut preceding = FootnoteRenderTier::InsideFooter;
-        for (index, element) in contents.iter().enumerate().skip(following_index + 1) {
-            if let Element::List { items, .. } = element {
-                if !footnote_list_is_all_bare(items) {
-                    tier = tier.next();
-                }
-                tiers[index] = tier;
-                preceding = tier;
-            } else {
-                tiers[index] = preceding.at_least_after_footer();
-            }
-        }
-    }
-    tiers
-}
-
-fn footnote_list_contains_frame(element: &Element) -> bool {
-    let Element::List { items, .. } = element else {
-        return false;
-    };
-    items.iter().any(|item| match item {
-        ListItem::Elements { elements, .. } => footnote_elements_contain_frame(elements),
-        ListItem::SubList { element } => footnote_element_contains_frame(element),
-    })
-}
-
-fn footnote_element_contains_frame(element: &Element) -> bool {
-    match element {
-        Element::WikidotBlockFrame { .. } => true,
-        Element::Container(container) => {
-            footnote_elements_contain_frame(container.elements())
-        }
-        Element::List { items, .. } => items.iter().any(|item| match item {
-            ListItem::Elements { elements, .. } => {
-                footnote_elements_contain_frame(elements)
-            }
-            ListItem::SubList { element } => footnote_element_contains_frame(element),
-        }),
-        Element::Anchor { elements, .. } => footnote_elements_contain_frame(elements),
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_ref();
-            footnote_elements_contain_frame(elements)
-        }
-        Element::Collapsible(collapsible) => {
-            footnote_elements_contain_frame(&collapsible.elements)
-        }
-        Element::Include(include) => footnote_elements_contain_frame(&include.elements),
-        _ => false,
-    }
-}
-
-fn footnote_elements_contain_frame(elements: &[Element]) -> bool {
-    elements.iter().any(footnote_element_contains_frame)
-}
-
-fn footnote_item_is_bare_marker(item: &ListItem) -> bool {
-    let ListItem::Elements { elements, .. } = item else {
-        return false;
-    };
-    elements.len() == 1
-        && matches!(&elements[0], Element::Text(text) if text.as_ref() == "*" || text.as_ref() == "#")
-}
-
-fn footnote_list_is_all_bare(items: &[ListItem]) -> bool {
-    !items.is_empty() && items.iter().all(footnote_item_is_bare_marker)
-}
-
 fn render_wikidot_wrapped(
     ctx: &mut HtmlContext,
     wrappers: &[BibliographyScopeWrapper<'_>],
@@ -661,7 +473,7 @@ fn render_wikidot_wrapped(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::AttributeMap;
+    use crate::tree::{AttributeMap, ListItem};
     use std::borrow::Cow;
 
     #[test]
@@ -848,7 +660,8 @@ mod targeted_footnote_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
         AttributeMap, Container, Element, Heading, HeadingLevel, IncludeElement,
-        VariableMap,
+        ListItem, VariableMap, footnote_element_contains_frame,
+        footnote_item_is_bare_marker, footnote_list_contains_frame,
     };
     use std::sync::LazyLock;
 

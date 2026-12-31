@@ -3,7 +3,11 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
-HEAVY="${FTML_HEAVY_BUILD:-$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh}"
+if [[ -z "${FTML_HEAVY_BUILD:-}" && -f "$HOME/.local/state/orchestrator/tools/heavy-build.sh" ]]; then
+  HEAVY="$HOME/.local/state/orchestrator/tools/heavy-build.sh"
+else
+  HEAVY="${FTML_HEAVY_BUILD:-$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh}"
+fi
 
 FILTER=(
   mathml_mismatched_close_stays_escaped

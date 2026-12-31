@@ -6,7 +6,11 @@ TLA_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
 JAR="${TLA2TOOLS_JAR:-$HOME/.cache/tlaplus/$TLA_VERSION/tla2tools.jar}"
-HEAVY="${FTML_HEAVY_BUILD:-$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh}"
+if [[ -z "${FTML_HEAVY_BUILD:-}" && -f "$HOME/.local/state/orchestrator/tools/heavy-build.sh" ]]; then
+  HEAVY="$HOME/.local/state/orchestrator/tools/heavy-build.sh"
+else
+  HEAVY="${FTML_HEAVY_BUILD:-$HOME/.local/state/wikijump/muse-bhl/tools/heavy-build.sh}"
+fi
 
 command -v java >/dev/null || { echo "java not found (TLC needs Java 11+)" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 2; }

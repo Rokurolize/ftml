@@ -755,11 +755,6 @@ fn wikidot_local_link_separator_ranges(text: &str) -> Vec<Range<usize>> {
     ranges
 }
 
-fn ranges_contain(ranges: &[Range<usize>], offset: usize) -> bool {
-    let insertion = ranges.partition_point(|range| range.start <= offset);
-    insertion > 0 && offset < ranges[insertion - 1].end
-}
-
 /// The `[[date]]` head is not typographed by live: `[[date 123 45]]` still
 /// reads its first token as the timestamp. Nested gate seams can sit inside
 /// the head, so the closing `]]` is found with bracket nesting.
@@ -1256,30 +1251,51 @@ fn replace_native_quotes(replacer: &Replacer, text: &mut String, buffer: &mut St
     let protected_ranges = typography_protected_ranges(text, false);
     buffer.clear();
     buffer.reserve(text.len());
-    for captures in regex.captures_iter(text.as_str()) {
+    let mut search_from = 0;
+    let mut line_end = 0;
+    while let Some(captures) = regex.captures_at(text.as_str(), search_from) {
         crate::work::record_work(1);
         let full = captures.get(0).unwrap();
-        if literal_regions.contains(full.start())
-            || literal_regions.contains(full.end() - 1)
-            || ranges_contain(&protected_ranges, full.start())
-            || ranges_contain(&protected_ranges, full.end() - 1)
+        let open_start = full.start();
+        if let Some(region_end) = literal_regions
+            .range_end_containing(open_start)
+            .or_else(|| range_end_containing(&protected_ranges, open_start))
         {
+            search_from = region_end;
             continue;
         }
+        let content = captures.get(1).unwrap();
+        if line_end < content.end() {
+            line_end = text[content.end()..]
+                .find('\n')
+                .map_or(text.len(), |offset| content.end() + offset);
+        }
+        let Some(close_start) = find_wikidot_quote_closer(
+            &text[..line_end],
+            content.end(),
+            &text[content.end()..full.end()],
+            0,
+            &literal_regions,
+            &protected_ranges,
+        ) else {
+            search_from = line_end;
+            continue;
+        };
+        let full_end = close_start + full.end() - content.end();
+        search_from = full_end;
         if contains_closed_conditional(
-            full.as_str(),
+            &text[open_start..full_end],
             &["iftags", "ifcategory"],
-            full.start(),
+            open_start,
             &literal_regions,
         ) {
             continue;
         }
-        let content = captures.get(1).unwrap();
-        buffer.push_str(&text[last_copied..full.start()]);
+        buffer.push_str(&text[last_copied..open_start]);
         buffer.push_str(begin);
-        buffer.push_str(content.as_str());
+        buffer.push_str(&text[content.start()..close_start]);
         buffer.push_str(end);
-        last_copied = full.end();
+        last_copied = full_end;
     }
     if last_copied == 0 {
         return;
@@ -2347,6 +2363,31 @@ fn wikijump_substitution_keeps_native_typography_scope() {
     let mut text = "`one\nline' << 1 234".to_owned();
     substitute(&mut text);
     assert_eq!(text, "`one\nline' << 1 234");
+}
+
+#[test]
+fn wikijump_quotes_pair_across_protected_spans() {
+    for (input, expected) in [
+        ("``outer @@inner''@@ end''", "“outer @@inner''@@ end”"),
+        ("``outer @<inner''>@ end''", "“outer @<inner''>@ end”"),
+        (",,outer @@inner''@@ end''", "„outer @@inner''@@ end”"),
+        ("`outer @@inner'@@ end'", "‘outer @@inner'@@ end’"),
+        ("@@``@@ opens ``word''", "@@``@@ opens “word”"),
+        ("``a @@''@@ b @@''@@ c'' ``d''", "“a @@''@@ b @@''@@ c” “d”"),
+        (
+            "``outer @@inner''@@ end\n``next''",
+            "``outer @@inner''@@ end\n“next”",
+        ),
+        ("``漢 @@字''@@ 末''", "“漢 @@字''@@ 末”"),
+        (
+            "@@``literal'' and a...b@@ outside ``quoted...''",
+            "@@``literal'' and a...b@@ outside “quoted…”",
+        ),
+    ] {
+        let mut text = input.to_owned();
+        substitute(&mut text);
+        assert_eq!(text, expected, "{input}");
+    }
 }
 
 #[test]

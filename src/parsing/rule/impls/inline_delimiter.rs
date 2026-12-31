@@ -1940,6 +1940,18 @@ mod targeted_batch4_tests {
     }
 
     #[test]
+    fn link_name_at_lowercases_uppercase_identifier() {
+        let tokens = vec![
+            token(Token::LeftLink, "[[[", 0..3),
+            token(Token::Identifier, "UPPER", 3..8),
+        ];
+        assert_eq!(
+            link_name_at(&tokens, 0),
+            Some(Cow::Owned("upper".to_string()))
+        );
+    }
+
+    #[test]
     fn inline_delimiter_split_close_after_forgiven_post_list_gap() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);

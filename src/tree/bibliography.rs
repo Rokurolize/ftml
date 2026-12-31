@@ -470,6 +470,14 @@ fn bibliography_helpers_resolve_latest_reference() {
 }
 
 #[test]
+fn empty_bibliography_list_split_tail_update_is_noop() {
+    let mut list = BibliographyList::new();
+    list.set_last_split_tail_next(7);
+    assert!(list.is_empty());
+    assert_eq!(list.last_split_tail_next(), None);
+}
+
+#[test]
 fn bibliography_list_helpers_cover_lookup_and_append() {
     let alpha = vec![Element::Text(cow!("alpha"))];
     let beta = vec![Element::Text(cow!("beta"))];

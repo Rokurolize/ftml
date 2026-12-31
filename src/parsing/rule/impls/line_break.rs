@@ -398,6 +398,28 @@ mod tests {
     }
 
     #[test]
+    fn own_line_candidate_without_following_token_is_rejected() {
+        use super::line_break_skipped_for_own_line_block;
+        use crate::parsing::{Parser, Token};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let original = crate::tokenize("\n");
+        let input_start = original.tokens()[0].clone();
+        let line_break = original
+            .tokens()
+            .iter()
+            .find(|token| token.token == Token::LineBreak)
+            .cloned()
+            .expect("line break token should exist");
+        let truncated = original.with_tokens(vec![input_start, line_break]);
+        let mut parser = Parser::new(&truncated, &page_info, &settings);
+        parser.step().expect("line break");
+        assert_eq!(parser.current().token, Token::LineBreak);
+        assert!(!line_break_skipped_for_own_line_block(&mut parser));
+    }
+
+    #[test]
     fn wikidot_padded_heading_and_table_lines_keep_line_break() {
         assert_eq!(
             render_wikidot(" + leaded\n  ++ leaded2"),

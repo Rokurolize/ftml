@@ -67,6 +67,7 @@ const EVAPORATED_LIST: u16 = 1 << 14;
 
 const SIMPLE_TABLE_CROSS_CLOSERS_MASK: u16 = (1 << 10) - 1;
 const UNDERSCORE_BREAK_BEFORE_PRE_BREAK_LINE: u16 = 1 << 13;
+const WIKIDOT_EMPTY_HEADING_BOUNDARY: u16 = 1 << 12;
 const WIKIDOT_MATH_IMAGE_OCCUPIED: u16 = 1 << 14;
 const WIKIDOT_EMPTY_LIST_MARKER_BOUNDARY: u16 = 1 << 15;
 
@@ -232,6 +233,18 @@ impl Parser<'_, '_> {
             & WIKIDOT_EMPTY_LIST_MARKER_BOUNDARY
             != 0;
         self.wikidot.simple_table_crossed_closers &= !WIKIDOT_EMPTY_LIST_MARKER_BOUNDARY;
+        marked
+    }
+
+    pub(crate) fn mark_wikidot_empty_heading_boundary(&mut self) {
+        self.wikidot.simple_table_crossed_closers |= WIKIDOT_EMPTY_HEADING_BOUNDARY;
+    }
+
+    pub(crate) fn take_wikidot_empty_heading_boundary(&mut self) -> bool {
+        let marked = self.wikidot.simple_table_crossed_closers
+            & WIKIDOT_EMPTY_HEADING_BOUNDARY
+            != 0;
+        self.wikidot.simple_table_crossed_closers &= !WIKIDOT_EMPTY_HEADING_BOUNDARY;
         marked
     }
 

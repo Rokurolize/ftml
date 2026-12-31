@@ -248,6 +248,7 @@ fn public_api_html_render_covers_fallback_branches_from_ast() {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             Element::BibliographyCite {
                 label: Box::new(Cow::Borrowed("missing")),

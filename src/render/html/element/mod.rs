@@ -1013,6 +1013,7 @@ fn render_partial(ctx: &mut HtmlContext, partial: &PartialElement) {
             }
         }
         PartialElement::WikidotEmptyInlineOwner
+        | PartialElement::WikidotEmptyRawSpan
         | PartialElement::WikidotBlockOpen(_)
         | PartialElement::WikidotBlockClose(_)
         | PartialElement::InlineSizeOpen(..)

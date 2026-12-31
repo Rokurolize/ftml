@@ -4966,7 +4966,10 @@ fn wikidot_empty_reopened_anchor(element: &Element<'_>) -> bool {
         Element::Anchor { elements, .. } => elements.iter().all(|item| {
             matches!(
                 item,
-                Element::Partial(crate::tree::PartialElement::WikidotEmptyInlineOwner)
+                Element::Partial(
+                    crate::tree::PartialElement::WikidotEmptyInlineOwner
+                        | crate::tree::PartialElement::WikidotEmptyRawSpan
+                )
             )
         }),
         _ => false,

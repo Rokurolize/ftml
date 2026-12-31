@@ -1795,7 +1795,10 @@ fn strip_swallowed_alias_orphan_closer(
                     cur -= 1;
                 }
                 Element::Delayed(_)
-                | Element::Partial(PartialElement::WikidotEmptyInlineOwner) => {
+                | Element::Partial(
+                    PartialElement::WikidotEmptyInlineOwner
+                    | PartialElement::WikidotEmptyRawSpan,
+                ) => {
                     items.remove(cur - 1);
                     cur -= 1;
                 }
@@ -4554,6 +4557,7 @@ mod targeted_div_tests {
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         }
     }
 

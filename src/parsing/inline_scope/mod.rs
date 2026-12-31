@@ -44,8 +44,9 @@ pub(crate) use self::markers::{
     SpanListCloseTail, TREE_FEAT_ANCHOR_OPEN, TREE_FEAT_BLOCKQUOTE,
     TREE_FEAT_COLLAPSIBLE, TREE_FEAT_CROSSED_TAIL, TREE_FEAT_EXPLICIT_LIST,
     TREE_FEAT_FOSTER, TREE_FEAT_HEADER, TREE_FEAT_LIST, TREE_FEAT_LITERAL_TEXT,
-    TREE_FEAT_SPAN, format_open_marker, strip_list_item_blank_line_markers,
-    strip_post_list_blank_gap_markers, strip_wikidot_list_markers,
+    TREE_FEAT_SPAN, WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE, format_open_marker,
+    strip_list_item_blank_line_markers, strip_post_list_blank_gap_markers,
+    strip_wikidot_list_markers,
 };
 pub(super) use self::markers::{
     WIKIDOT_LITERAL_NESTED_ANCHOR_ATTRIBUTE,
@@ -1097,6 +1098,23 @@ impl<'t> ActiveScopes<'t> {
             } => *entry_position != position,
             IstEntry::Inline { .. } => true,
         });
+    }
+
+    fn kill_superseded_scope(&mut self, outer: usize, inner: usize) {
+        if let Some(entry) = self.istack.iter_mut().find(|entry| {
+            matches!(entry, IstEntry::Scope { position, .. } if *position == outer)
+        }) {
+            let scope = &self.scopes[inner];
+            *entry = IstEntry::Scope {
+                tag: scope.wrapper.tag(),
+                position: inner,
+                kind: scope.kind,
+                wrapper: scope.wrapper.clone(),
+                scored: scope.scored,
+                origin: scope.origin,
+            };
+        }
+        self.kill_scope(outer);
     }
 
     fn retire_innermost_color_scope(&mut self) {
@@ -3932,7 +3950,10 @@ fn lower_root_paragraph_element<'t>(
                 if elements.iter().all(|item| {
                     matches!(
                         item,
-                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner
+                                | PartialElement::WikidotEmptyRawSpan
+                        )
                     )
                 })
         )
@@ -3979,7 +4000,10 @@ fn lower_root_paragraph_element<'t>(
                 if elements.iter().all(|item| {
                     matches!(
                         item,
-                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner
+                                | PartialElement::WikidotEmptyRawSpan
+                        )
                     )
                 })
         )
@@ -4005,7 +4029,10 @@ fn lower_root_paragraph_element<'t>(
                 if elements.iter().all(|item| {
                     matches!(
                         item,
-                        Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                        Element::Partial(
+                            PartialElement::WikidotEmptyInlineOwner
+                                | PartialElement::WikidotEmptyRawSpan
+                        )
                     )
                 })
         );
@@ -4820,7 +4847,10 @@ fn amend_scope_tail<'t>(
         if elements.iter().all(|element| {
             matches!(
                 element,
-                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                Element::Partial(
+                    PartialElement::WikidotEmptyInlineOwner
+                        | PartialElement::WikidotEmptyRawSpan
+                )
             )
         }) {
             return false;
@@ -5929,7 +5959,10 @@ fn append_root_sequence<'t>(
                         element,
                         Element::LineBreak
                             | Element::LineBreaks(_)
-                            | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            | Element::Partial(
+                                PartialElement::WikidotEmptyInlineOwner
+                                    | PartialElement::WikidotEmptyRawSpan
+                            )
                     )
                 };
                 if !tail_elements.iter().all(is_break_or_empty_owner)
@@ -5977,7 +6010,10 @@ fn paragraph_scope_tail_continues<'t>(tail: &Element<'t>, next: &Element<'t>) ->
             element,
             Element::LineBreak
                 | Element::LineBreaks(_)
-                | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                | Element::Partial(
+                    PartialElement::WikidotEmptyInlineOwner
+                        | PartialElement::WikidotEmptyRawSpan
+                )
         )
     };
     if tail_elements.iter().all(is_break_or_empty_owner) {
@@ -6748,6 +6784,7 @@ fn lower_inline_span_open<'t>(
     let _ = attributes
         .remove(WIKIDOT_SCORE_SPAN_UNWRAPPED_ATTRIBUTE)
         .is_some();
+    let _ = attributes.remove(WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE);
     let keep_breaks_after_plain_span = state.prev_plain_span_close
         && state
             .run
@@ -7137,6 +7174,7 @@ fn lower_inline_anchor_open<'t>(
     let _ = attributes
         .remove(WIKIDOT_SCORE_ANCHOR_UNWRAPPED_ATTRIBUTE)
         .is_some();
+    let _ = attributes.remove(WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE);
     let follows_anchor_break =
         matches!(state.output.last(), Some(Element::Anchor { .. }))
             && !state.run.is_empty()
@@ -8022,6 +8060,18 @@ fn lower_block_or_container_in_sequence<'t, I>(
         if block_boundary {
             if !segment {
                 active.drop_anchor_scopes();
+                if active.cell_local
+                    && matches!(
+                        &element,
+                        Element::Container(c)
+                            if matches!(
+                                c.ctype(),
+                                ContainerType::Align(_) | ContainerType::Div
+                            )
+                    )
+                {
+                    active.sync_chain_to_istack();
+                }
             } else if !matches!(element, Element::Table(_)) {
                 if align_head_joins_previous_chunk(&state.output, &element, active)
                     && let Some(position) = active.anchor_position()
@@ -8037,7 +8087,11 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 active.enter_block();
                 if matches!(
                     &element,
-                    Element::Container(c) if matches!(c.ctype(), ContainerType::Align(_))
+                    Element::Container(c)
+                        if matches!(
+                            c.ctype(),
+                            ContainerType::Align(_) | ContainerType::Div
+                        )
                 ) {
                     active.sync_chain_to_istack();
                 }
@@ -8147,6 +8201,11 @@ fn lower_block_or_container_in_sequence<'t, I>(
                 }
             }
             active.pend_all();
+        } else if is_paragraph
+            && active.cell_local
+            && !matches!(state.output.last(), Some(Element::Table(_)))
+        {
+            active.sync_chain_to_istack();
         }
         if let Element::WikidotBlockFrame(frame) = &mut element
             && let Some(link) = &mut frame.collapsible_link
@@ -8472,7 +8531,10 @@ fn lower_sequence<'t>(
                 element,
                 Element::LineBreak
                     | Element::LineBreaks(_)
-                    | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    | Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner
+                            | PartialElement::WikidotEmptyRawSpan
+                    )
                     | Element::Partial(PartialElement::InlineSpanClose(_))
             )
             && !(matches!(
@@ -8488,7 +8550,10 @@ fn lower_sequence<'t>(
                 element,
                 Element::LineBreak
                     | Element::LineBreaks(_)
-                    | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    | Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner
+                            | PartialElement::WikidotEmptyRawSpan
+                    )
                     | Element::Partial(PartialElement::InlineSpanClose(_))
             )
         {
@@ -8499,7 +8564,10 @@ fn lower_sequence<'t>(
                 element,
                 Element::LineBreak
                     | Element::LineBreaks(_)
-                    | Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                    | Element::Partial(
+                        PartialElement::WikidotEmptyInlineOwner
+                            | PartialElement::WikidotEmptyRawSpan
+                    )
             )
         {
             state.effects.plain_span_closed_at_end = false;
@@ -8536,8 +8604,24 @@ fn lower_sequence<'t>(
         }
         if matches!(
             element,
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                    | PartialElement::WikidotEmptyRawSpan
+            )
         ) {
+            if matches!(
+                element,
+                Element::Partial(PartialElement::WikidotEmptyRawSpan)
+            ) {
+                active.istack_push_inline(
+                    InlineTag::Span,
+                    ScopeWrapper::Container {
+                        ctype: ContainerType::Span,
+                        attributes: AttributeMap::new(),
+                    },
+                );
+                active.istack.pop();
+            }
             active.note_spaced_alloc_unit();
             state.effects.saw_empty_inline_owner = true;
             state.preserve_space_before_footnote =
@@ -9093,7 +9177,9 @@ fn inline_scope_parts<'t>(
                 },
             ))
         }
-        Element::Raw(_) | Element::AngleRaw(_) => Some((
+        Element::Raw(_)
+        | Element::AngleRaw(_)
+        | Element::Partial(PartialElement::WikidotEmptyRawSpan) => Some((
             InlineTag::Span,
             ScopeWrapper::Container {
                 ctype: ContainerType::Span,
@@ -9385,7 +9471,10 @@ fn elements_render_empty(elements: &[Element<'_>]) -> bool {
     elements.iter().all(|element| {
         matches!(
             element,
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                    | PartialElement::WikidotEmptyRawSpan
+            )
         )
     })
 }
@@ -9657,7 +9746,10 @@ fn hoist_closed_container_leading_spaces(
                         .position(|element| {
                             !matches!(
                                 element,
-                                Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                                Element::Partial(
+                                    PartialElement::WikidotEmptyInlineOwner
+                                        | PartialElement::WikidotEmptyRawSpan
+                                )
                             )
                         })
                         .filter(|&position| {
@@ -9868,7 +9960,10 @@ fn scan_leading_empty_units(elements: &[Element<'_>]) -> LeadingEmptyUnits {
         let mut internal_ws = false;
         if matches!(
             element,
-            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                    | PartialElement::WikidotEmptyRawSpan
+            )
         ) || matches!(
             element,
             Element::Raw(text) | Element::AngleRaw(text) if text.is_empty()
@@ -10962,8 +11057,8 @@ fn flush_run<'t>(
         return;
     }
     let superseded = flush_run_wrapped(output, run, active, last_run_outer_scope);
-    for position in superseded {
-        active.kill_scope(position);
+    for (outer, inner) in superseded {
+        active.kill_superseded_scope(outer, inner);
     }
 }
 
@@ -10972,7 +11067,7 @@ fn flush_run_wrapped<'t>(
     run: &mut Vec<Element<'t>>,
     active: &mut ActiveScopes<'t>,
     last_run_outer_scope: &mut RunMergeState,
-) -> Vec<usize> {
+) -> Vec<(usize, usize)> {
     let mut superseded = Vec::new();
     let break_total = run.iter().try_fold(0u32, |total, element| match element {
         Element::LineBreak => Some(total + 1),
@@ -11023,12 +11118,12 @@ fn flush_run_wrapped<'t>(
                         && outer_attributes == inner_attributes
                 )
             {
-                superseded.push(pair[0]);
+                superseded.push((pair[0], pair[1]));
             }
         }
         if output.is_empty() {
-            for position in superseded.drain(..) {
-                active.kill_scope(position);
+            for (outer, inner) in superseded.drain(..) {
+                active.kill_superseded_scope(outer, inner);
             }
         }
     }
@@ -11585,6 +11680,7 @@ fn lower_cell_like_inner<'t>(
     let mut cell_active = ActiveScopes {
         close_pairs: active.close_pairs.clone(),
         cell_local: true,
+        drop_empty_inline_owner_paragraph: true,
         ..Default::default()
     };
     let mut cell_trim = false;
@@ -12001,6 +12097,9 @@ fn lower_children<'t>(
             active.kill_scope(wrapper);
             active.heading.wrapper_dying = false;
         }
+        if segment || active.cell_local {
+            active.sync_chain_to_istack();
+        }
         let scope_crosses_heading = active.has_active_scope();
         let started_in_anchor = active.anchor_position().is_some();
         let entry_positions = active.active_positions();
@@ -12075,7 +12174,10 @@ fn lower_children<'t>(
                     if elements.iter().all(|item| {
                         matches!(
                             item,
-                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            Element::Partial(
+                                PartialElement::WikidotEmptyInlineOwner
+                                    | PartialElement::WikidotEmptyRawSpan
+                            )
                         )
                     })
             );
@@ -12177,11 +12279,13 @@ fn lower_children<'t>(
         Element::Collapsible { .. }
         | Element::TabView(_)
         | Element::WikidotBlockFrame { .. } => true,
-        Element::Container(container) if container.ctype() == ContainerType::Div => true,
         Element::Container(container)
-            if container.ctype() == ContainerType::Blockquote =>
+            if matches!(
+                container.ctype(),
+                ContainerType::Div | ContainerType::Blockquote
+            ) =>
         {
-            false
+            true
         }
         _ => outer_drop_empty_inline_owner_paragraph,
     };
@@ -12352,6 +12456,7 @@ fn lower_children<'t>(
                                         item,
                                         Element::Partial(
                                             PartialElement::WikidotEmptyInlineOwner
+                                                | PartialElement::WikidotEmptyRawSpan
                                         )
                                     )
                                 })
@@ -12370,6 +12475,7 @@ fn lower_children<'t>(
                                         item,
                                         Element::Partial(
                                             PartialElement::WikidotEmptyInlineOwner
+                                                | PartialElement::WikidotEmptyRawSpan
                                         )
                                     )
                                 })
@@ -12701,6 +12807,7 @@ pub(crate) fn visit_children<'t>(
             PartialElement::Tab(tab) => visit(&tab.elements),
             PartialElement::RubyText(ruby_text) => visit(&ruby_text.elements),
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::WikidotBlockOpen(_)
             | PartialElement::WikidotBlockClose(_)
             | PartialElement::InlineSizeOpen(..)
@@ -12806,6 +12913,7 @@ fn visit_children_mut_inner<'t>(
             PartialElement::Tab(tab) => visit(&mut tab.elements),
             PartialElement::RubyText(ruby_text) => visit(&mut ruby_text.elements),
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::WikidotBlockOpen(_)
             | PartialElement::WikidotBlockClose(_)
             | PartialElement::InlineSizeOpen(..)
@@ -13204,7 +13312,10 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
                         || matches!(child, Element::Text(text) if text.trim().is_empty())
                         || matches!(
                             child,
-                            Element::Partial(PartialElement::WikidotEmptyInlineOwner)
+                            Element::Partial(
+                                PartialElement::WikidotEmptyInlineOwner
+                                    | PartialElement::WikidotEmptyRawSpan
+                            )
                         )
                 })
             }
@@ -14232,6 +14343,7 @@ impl<'t> WikidotFrameAssembly<'t> {
                             elements.first(),
                             Some(Element::Partial(
                                 PartialElement::WikidotEmptyInlineOwner
+                                    | PartialElement::WikidotEmptyRawSpan
                             ))
                         )
                         && matches!(elements.last(), Some(Element::LineBreak)));
@@ -15341,9 +15453,20 @@ fn form_wikidot_frame_paragraphs<'t>(children: &mut Vec<Element<'t>>) {
         while run.last().is_some_and(is_break) {
             run.pop();
         }
-        if run.iter().any(
-            crate::parsing::paragraph::ParagraphStack::wikidot_element_contains_unaligned_image,
-        ) {
+        let bare_scored_after_block = matches!(
+            run.first(),
+            Some(Element::Partial(
+                PartialElement::InlineSpanOpen(attributes, ..)
+                    | PartialElement::InlineAnchorOpen(attributes, ..)
+            )) if attributes
+                .get()
+                .contains_key(WIKIDOT_SCORE_BARE_AFTER_BLOCK_ATTRIBUTE)
+        );
+        if bare_scored_after_block
+            || run.iter().any(
+                crate::parsing::paragraph::ParagraphStack::wikidot_element_contains_unaligned_image,
+            )
+        {
             out.append(run);
         } else {
             out.push(Element::Container(Box::new(Container::new(
@@ -19249,6 +19372,7 @@ mod targeted_inline_scope_residual_tests {
             wikidot_inline_suffix: true,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         });
         state.output.push(Element::LineBreak);
         let mut attributes = AttributeMap::new();
@@ -19324,6 +19448,7 @@ mod targeted_inline_scope_residual_tests {
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         });
         let citation = Element::BibliographyBlock {
             index: 0,
@@ -19514,6 +19639,7 @@ mod coverage_batch5_inline_scope_tests {
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         });
         let citation = Element::BibliographyBlock {
             index: 0,
@@ -19746,6 +19872,7 @@ mod coverage_batch5_inline_scope_tests {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             Element::Partial(PartialElement::InlineAnchorClose(Box::new(cow!("")))),
             Element::HorizontalRule,
@@ -19991,5 +20118,15 @@ mod coverage_batch5_inline_scope_tests {
         assert!(!active.has_scored_span_scope());
         active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), true);
         assert!(active.has_scored_span_scope());
+    }
+
+    #[test]
+    fn kill_superseded_scope_handles_outer_absent_from_istack() {
+        let mut active = ActiveScopes::default();
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.push(ScopeKind::Span, span_wrapper(AttributeMap::new()), false);
+        active.istack.clear();
+        active.kill_superseded_scope(0, 1);
+        assert_eq!(active.active_positions(), vec![1]);
     }
 }

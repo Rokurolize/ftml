@@ -615,6 +615,14 @@ pub(crate) fn normalize_wikidot_blocks(
     elements: &mut Vec<Element<'_>>,
     footnotes_empty: bool,
 ) {
+    normalize_wikidot_blocks_inner(elements, footnotes_empty, true);
+}
+
+fn normalize_wikidot_blocks_inner(
+    elements: &mut Vec<Element<'_>>,
+    footnotes_empty: bool,
+    is_root: bool,
+) {
     let root = std::mem::take(elements);
     let mut stack = vec![ElementFrame::new(None, root)];
 
@@ -637,6 +645,38 @@ pub(crate) fn normalize_wikidot_blocks(
                 Element::Container(mut container) => {
                     let children = std::mem::take(container.elements_mut());
                     stack.push(ElementFrame::new(Some(*container), children));
+                    continue;
+                }
+                Element::Collapsible(mut collapsible) => {
+                    normalize_wikidot_blocks_inner(
+                        &mut collapsible.elements,
+                        footnotes_empty,
+                        false,
+                    );
+                    frame.contains.push(false);
+                    frame.output.push(Element::Collapsible(collapsible));
+                    continue;
+                }
+                Element::TabView(mut tabs) => {
+                    for tab in tabs.iter_mut() {
+                        normalize_wikidot_blocks_inner(
+                            tab.elements_mut(),
+                            footnotes_empty,
+                            false,
+                        );
+                    }
+                    frame.contains.push(false);
+                    frame.output.push(Element::TabView(tabs));
+                    continue;
+                }
+                Element::WikidotBlockFrame(mut block_frame) => {
+                    normalize_wikidot_blocks_inner(
+                        &mut block_frame.children,
+                        footnotes_empty,
+                        false,
+                    );
+                    frame.contains.push(false);
+                    frame.output.push(Element::WikidotBlockFrame(block_frame));
                     continue;
                 }
                 element => {
@@ -669,10 +709,12 @@ pub(crate) fn normalize_wikidot_blocks(
         }
         let frame_contains = contains.iter().any(|contains| *contains);
         let Some(mut parent) = parent else {
-            if footnotes_empty {
-                drop_post_list_break_before_empty_footnote_block(&mut output);
-            } else if needs_footnote_block_hoist(&output) {
-                hoist_wikidot_footnote_blocks(&mut output);
+            if is_root {
+                if footnotes_empty {
+                    drop_post_list_break_before_empty_footnote_block(&mut output);
+                } else if needs_footnote_block_hoist(&output) {
+                    hoist_wikidot_footnote_blocks(&mut output);
+                }
             }
             *elements = output;
             break;
@@ -1092,6 +1134,7 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             wikidot_inline_prefix,
             wikidot_inline_suffix,
             wikidot_tail_attached,
+            wikidot_head_attached,
             ..
         } = element
         else {
@@ -1132,7 +1175,23 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             continue;
         }
 
-        if wikidot_inline_prefix
+        if wikidot_head_attached
+            && matches!(
+                output.last(),
+                Some(Element::Container(container))
+                    if container.ctype() == ContainerType::Paragraph
+                        && container.attributes().get().is_empty()
+            )
+            && let Some(Element::Container(container)) = output.pop()
+        {
+            output_contains.pop();
+            let children: Vec<Element<'_>> = (*container).into();
+            let n = children.len();
+            output.extend(children);
+            output_contains.extend(std::iter::repeat_n(false, n));
+            output.push(Element::LineBreak);
+            output_contains.push(false);
+        } else if wikidot_inline_prefix
             && !output.is_empty()
             && !matches!(output.last(), Some(Element::LineBreak))
             && !matches!(
@@ -2039,6 +2098,7 @@ mod tests {
                     wikidot_inline_suffix: false,
                     wikidot_inline_prefix: false,
                     wikidot_tail_attached: false,
+                    wikidot_head_attached: false,
                 },
                 Element::Text(Cow::Borrowed("after")),
             ],
@@ -2080,6 +2140,7 @@ mod tests {
                     wikidot_inline_suffix: false,
                     wikidot_inline_prefix: false,
                     wikidot_tail_attached: false,
+                    wikidot_head_attached: false,
                 },
                 Element::Text(Cow::Borrowed("after")),
             ],
@@ -2114,6 +2175,7 @@ mod tests {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
             Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
@@ -2317,6 +2379,7 @@ mod targeted_footnote_helpers_tests {
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         }
     }
 
@@ -2749,6 +2812,7 @@ mod targeted_footnote_helpers_tests {
             wikidot_inline_suffix: inline_suffix,
             wikidot_inline_prefix: inline_prefix,
             wikidot_tail_attached: tail_attached,
+            wikidot_head_attached: false,
         }
     }
     #[test]
@@ -2818,6 +2882,7 @@ mod targeted_footnote_core_tests {
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         }
     }
 
@@ -2861,6 +2926,29 @@ mod targeted_footnote_core_tests {
         ];
         remove_empty_inline_blocks(&mut elements);
         assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn normalize_wikidot_blocks_recurses_into_wikidot_block_frame() {
+        let mut elements = vec![Element::WikidotBlockFrame(Box::new(
+            crate::tree::WikidotBlockFrameElement {
+                attributes: AttributeMap::new(),
+                children: vec![Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    vec![footnote_block()],
+                    AttributeMap::new(),
+                )))],
+                collapsible_link: None,
+                omit_close: false,
+                outer_close_eof: false,
+            },
+        ))];
+        normalize_wikidot_blocks(&mut elements, false);
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::WikidotBlockFrame(frame)]
+                if matches!(frame.children.as_slice(), [Element::FootnoteBlock { .. }])
+        ));
     }
 
     #[test]

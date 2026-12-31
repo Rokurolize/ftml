@@ -337,6 +337,7 @@ pub(super) fn consume_header_once<'r, 't>(
             return ok!(false; Elements::Single(empty_heading), all_errors);
         }
         parser.mark_wikidot_empty_list_marker_boundary();
+        parser.mark_wikidot_empty_heading_boundary();
         return ok!(true; Elements::None, all_errors);
     }
 
@@ -351,7 +352,8 @@ pub(super) fn consume_header_once<'r, 't>(
         let already_trailing_space = match container.elements().last() {
             Some(Element::Text(text)) => text.ends_with([' ', '\t']),
             Some(Element::Partial(
-                crate::tree::PartialElement::WikidotEmptyInlineOwner,
+                crate::tree::PartialElement::WikidotEmptyInlineOwner
+                | crate::tree::PartialElement::WikidotEmptyRawSpan,
             )) => true,
             _ => false,
         };
@@ -2164,7 +2166,7 @@ mod targeted_header_batch5_tests {
             matches!(
                 container.elements().last(),
                 Some(Element::Partial(
-                    crate::tree::PartialElement::WikidotEmptyInlineOwner
+                    crate::tree::PartialElement::WikidotEmptyRawSpan
                 ))
             ),
             "{:?}",

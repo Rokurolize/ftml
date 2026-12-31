@@ -269,6 +269,7 @@ fn render_contents(ctx: &mut HtmlContext, tree: &SyntaxTree) {
                 wikidot_inline_suffix: false,
                 wikidot_inline_prefix: false,
                 wikidot_tail_attached: false,
+                wikidot_head_attached: false,
             },
         );
     }

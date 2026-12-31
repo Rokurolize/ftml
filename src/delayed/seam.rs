@@ -185,6 +185,7 @@ where
                 rewrite_elements(&mut text.elements, apply_typography, classify)?;
             }
             PartialElement::WikidotEmptyInlineOwner
+            | PartialElement::WikidotEmptyRawSpan
             | PartialElement::WikidotBlockOpen(_)
             | PartialElement::WikidotBlockClose(_)
             | PartialElement::InlineSizeOpen(..)

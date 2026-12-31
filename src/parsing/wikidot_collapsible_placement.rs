@@ -1106,6 +1106,7 @@ fn repair_footnote_shapes<'t>(
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         });
         root.extend(external);
         *has_footnote_block = true;

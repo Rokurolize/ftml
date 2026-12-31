@@ -84,7 +84,7 @@ fn aligned_image_inside_span_variants_and_surrounding_text() {
         render_wikidot(
             "[[span style=\"color:red\"]][[span class=\"inner\"]][[=image a.jpg]][[/span]][[/span]]"
         ),
-        "<div class=\"image-container aligncenter\"><span style=\"color:red\"><span class=\"inner\"><img src=\"/local--files/test:aligned-image-inline/a.jpg\" alt=\"a.jpg\" class=\"image\"></span></span></div>",
+        "<div class=\"image-container aligncenter\"><span style=\"color:red\"><img src=\"/local--files/test:aligned-image-inline/a.jpg\" alt=\"a.jpg\" class=\"image\"></span></div>",
     );
     assert_eq!(
         render_wikidot(
@@ -164,7 +164,7 @@ fn aligned_image_inside_heading_splits_and_reopens_heading() {
     );
     assert_eq!(
         render_wikidot("+ [[span style=\"color:red\"]][[=image a.jpg]][[/span]]"),
-        "<h1 id=\"toc0\"></h1><div class=\"image-container aligncenter\"><h1 id=\"toc0\"><span style=\"color:red\"><img src=\"/local--files/test:aligned-image-inline/a.jpg\" alt=\"a.jpg\" class=\"image\"></span></h1></div>",
+        "<h1 id=\"toc0\"></h1><div class=\"image-container aligncenter\"><h1 id=\"toc0\"><img src=\"/local--files/test:aligned-image-inline/a.jpg\" alt=\"a.jpg\" class=\"image\"></h1></div>",
     );
     assert_eq!(
         render_wikidot("+ [[=image a.jpg]]\n+ Next"),

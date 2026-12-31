@@ -501,6 +501,7 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
             wikidot_inline_suffix: false,
             wikidot_inline_prefix: false,
             wikidot_tail_attached: false,
+            wikidot_head_attached: false,
         });
     } else {
         reference_elements.push(Element::Footnote(reference));
@@ -2293,6 +2294,9 @@ fn parse_footnote_block<'r, 't>(
 
     parser.set_footnote_block();
 
+    let head_attached = !inline_prefix
+        && wikidot_footnote_block_head_attached(parser, opener_start, leading_ws_prefix);
+
     let element = Element::FootnoteBlock {
         title: title.map(Box::new),
         hide,
@@ -2301,6 +2305,7 @@ fn parse_footnote_block<'r, 't>(
             || (trailing_ws_newline && !nonempty_trailing_ws_before_unscored_list),
         wikidot_inline_prefix: inline_prefix || leading_ws_prefix,
         wikidot_tail_attached: tail_attached,
+        wikidot_head_attached: head_attached,
     };
     let row_tails = parser.footnote_row_tails_flat();
     if row_tails.is_empty() {
@@ -2444,6 +2449,45 @@ fn wikidot_footnote_block_has_inline_prefix(
     source[line_start..opener_start]
         .chars()
         .any(|character| !matches!(character, ' ' | '\t' | '\0'))
+}
+
+fn wikidot_line_ends_with_underscore_break(line: &str) -> bool {
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    line.strip_suffix('_')
+        .is_some_and(|prefix| prefix.ends_with([' ', '\t']))
+}
+
+fn wikidot_footnote_block_head_attached(
+    parser: &Parser<'_, '_>,
+    opener_start: usize,
+    leading_ws_prefix: bool,
+) -> bool {
+    if !parser.settings().layout.legacy() {
+        return false;
+    }
+    let source = parser.full_text().inner();
+    let before = &source[..opener_start.min(source.len())];
+    let Some(nl) = before.rfind('\n') else {
+        return false;
+    };
+    let before_nl = before[..nl].strip_suffix('\r').unwrap_or(&before[..nl]);
+    let prev_line_start = before_nl.rfind('\n').map_or(0, |index| index + 1);
+    let prev_line = &before_nl[prev_line_start..];
+    if leading_ws_prefix {
+        if !prev_line.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+            return true;
+        }
+        if prev_line_start == 0 {
+            return false;
+        }
+        let prev2_end = prev_line_start - 1;
+        let before_prev2 = before_nl[..prev2_end]
+            .strip_suffix('\r')
+            .unwrap_or(&before_nl[..prev2_end]);
+        let prev2_start = before_prev2.rfind('\n').map_or(0, |index| index + 1);
+        return wikidot_line_ends_with_underscore_break(&before_prev2[prev2_start..]);
+    }
+    wikidot_line_ends_with_underscore_break(prev_line)
 }
 
 fn wikidot_footnote_block_has_leading_ws_prefix(

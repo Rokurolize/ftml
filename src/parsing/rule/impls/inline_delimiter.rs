@@ -443,7 +443,7 @@ fn wikidot_extraction_block_boundary(
     if !parser.settings().layout.legacy()
         || tokens[index].token != Token::LeftBlock
         || !matches!(
-            block_name_at(tokens, index).as_str(),
+            &*block_name_at(tokens, index),
             "bibliography" | "collapsible" | "toc"
         )
     {
@@ -642,8 +642,8 @@ pub(super) fn validate_reachable_close(
     });
     let mut forgave_post_list_gap = false;
     let mut crossed_list_item = false;
-    let mut open_blocks: Vec<(String, bool)> = Vec::new();
-    let mut pb_stack: Vec<String> = Vec::new();
+    let mut open_blocks = Vec::new();
+    let mut pb_stack = Vec::new();
     let mut saw_break = false;
     let opener_on_center_line = opener_on_wikidot_center_line(parser, opener_start);
     let mut saw_block_pairing = false;
@@ -886,7 +886,7 @@ pub(super) fn validate_reachable_close(
                     && !unicode_space_body_at_anchor_close(token, &name, tokens, index)
                     && !(mode == ReachableCloseMode::BlockBarrier
                         && crossed_list_item
-                        && matches!(name.as_str(), "table" | "row" | "cell" | "hcell"))
+                        && matches!(&*name, "table" | "row" | "cell" | "hcell"))
                 {
                     // In BlockBarrier mode, a table-family closer the
                     // scan reached only by crossing native list items is
@@ -1036,7 +1036,7 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
     let mut tokens = Vec::with_capacity(remaining.len() + 1);
     tokens.push(parser.current().clone());
     tokens.extend_from_slice(remaining);
-    let mut blocks: Vec<String> = Vec::new();
+    let mut blocks = Vec::new();
     let mut raw = false;
     let mut monospace = 0usize;
     for (index, token) in tokens.iter().enumerate() {
@@ -1067,7 +1067,7 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
             Token::LeftBlockEnd => {
                 let name = block_name_at(&tokens, index);
                 if blocks.is_empty() {
-                    if matches!(name.as_str(), "li" | "ul" | "ol") {
+                    if matches!(&*name, "li" | "ul" | "ol") {
                         return true;
                     }
                 } else if blocks.last().is_some_and(|open| *open == name) {
@@ -1080,8 +1080,32 @@ pub(super) fn body_crosses_item_boundary(parser: &Parser<'_, '_>, close: Token) 
     false
 }
 
-pub(super) fn block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> String {
-    let mut name = String::new();
+pub(super) fn block_name_at<'t>(
+    tokens: &[ExtractedToken<'t>],
+    index: usize,
+) -> Cow<'t, str> {
+    enum Name<'t> {
+        Empty,
+        One(&'t str),
+        Many(String),
+    }
+
+    impl<'t> Name<'t> {
+        fn push(&mut self, text: &'t str) {
+            match self {
+                Self::Empty => *self = Self::One(text),
+                Self::One(first) => {
+                    let mut name = String::with_capacity(first.len() + text.len() + 8);
+                    name.push_str(first);
+                    name.push_str(text);
+                    *self = Self::Many(name);
+                }
+                Self::Many(name) => name.push_str(text),
+            }
+        }
+    }
+
+    let mut name = Name::Empty;
     let mut pos = index + 1;
     while let Some(tok) = tokens.get(pos) {
         match tok.token {
@@ -1095,13 +1119,30 @@ pub(super) fn block_name_at(tokens: &[ExtractedToken<'_>], index: usize) -> Stri
                     pos = next;
                     continue;
                 }
-                None => name.push_str(tok.slice),
+                None => name.push(tok.slice),
             },
-            _ => name.push_str(tok.slice),
+            _ => name.push(tok.slice),
         }
         pos += 1;
     }
-    name.strip_suffix('_').unwrap_or(&name).to_ascii_lowercase()
+    match name {
+        Name::Empty => Cow::Borrowed(""),
+        Name::One(name) => {
+            let name = name.strip_suffix('_').unwrap_or(name);
+            if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                Cow::Owned(name.to_ascii_lowercase())
+            } else {
+                Cow::Borrowed(name)
+            }
+        }
+        Name::Many(mut name) => {
+            if name.ends_with('_') {
+                name.pop();
+            }
+            name.make_ascii_lowercase();
+            Cow::Owned(name)
+        }
+    }
 }
 
 fn segment_head_at(tokens: &[ExtractedToken<'_>], pos: usize) -> Option<usize> {
@@ -1164,12 +1205,21 @@ pub(super) fn is_block_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-pub(super) fn link_name_at(
-    tokens: &[ExtractedToken<'_>],
+pub(super) fn link_name_at<'t>(
+    tokens: &[ExtractedToken<'t>],
     index: usize,
-) -> Option<String> {
+) -> Option<Cow<'t, str>> {
     match tokens.get(index + 1) {
-        Some(tok) if tok.token == Token::Identifier => Some(tok.slice.to_lowercase()),
+        Some(tok) if tok.token == Token::Identifier => {
+            if tok.slice.chars().any(|character| {
+                let mut lowercase = character.to_lowercase();
+                lowercase.next() != Some(character) || lowercase.next().is_some()
+            }) {
+                Some(Cow::Owned(tok.slice.to_lowercase()))
+            } else {
+                Some(Cow::Borrowed(tok.slice))
+            }
+        }
         _ => None,
     }
 }

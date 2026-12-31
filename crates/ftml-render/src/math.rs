@@ -114,14 +114,11 @@ fn has_top_level_alignment(body: &str) -> bool {
 
 #[cfg(feature = "mathml")]
 const MATH_ALIGN_TABLE_CLASS: &str = "ftml-math-align";
-#[cfg(feature = "mathml")]
-const MATH_ALIGN_CELL_CLASS: &str = "ftml-math-align-cell";
 
 #[cfg(feature = "mathml")]
 pub fn sanitize_mathml(mathml: &str, escape: fn(&mut String, &str)) -> String {
     let mut output = String::with_capacity(mathml.len());
     let mut stack = Vec::new();
-    let mut aligned_tables = Vec::new();
     let mut offset = 0;
 
     while let Some(relative_start) = mathml[offset..].find('<') {
@@ -144,24 +141,13 @@ pub fn sanitize_mathml(mathml: &str, escape: fn(&mut String, &str)) -> String {
             }) => {
                 let aligned_table =
                     name == "mtable" && attributes.contains(r#" columnalign="left""#);
-                let aligned_cell =
-                    name == "mtd" && aligned_tables.last().copied() == Some(true);
-                let semantic_class = if aligned_table {
-                    Some(MATH_ALIGN_TABLE_CLASS)
-                } else if aligned_cell {
-                    Some(MATH_ALIGN_CELL_CLASS)
-                } else {
-                    None
-                };
 
                 output.push('<');
                 output.push_str(name);
                 output.push_str(&attributes);
-                if let Some(class) = semantic_class
-                    && !attributes.contains(r#" class=""#)
-                {
+                if aligned_table && !attributes.contains(r#" class=""#) {
                     output.push_str(" class=\"");
-                    output.push_str(class);
+                    output.push_str(MATH_ALIGN_TABLE_CLASS);
                     output.push('"');
                 }
 
@@ -172,10 +158,6 @@ pub fn sanitize_mathml(mathml: &str, escape: fn(&mut String, &str)) -> String {
                 }
 
                 output.push('>');
-
-                if name == "mtable" {
-                    aligned_tables.push(aligned_table);
-                }
 
                 if mathml_text_tag(name) {
                     let close_tag = format!("</{name}>");
@@ -198,9 +180,6 @@ pub fn sanitize_mathml(mathml: &str, escape: fn(&mut String, &str)) -> String {
             }
             Some(MathmlTag::Close { name }) if stack.last().copied() == Some(name) => {
                 stack.pop();
-                if name == "mtable" {
-                    aligned_tables.pop();
-                }
                 output.push_str("</");
                 output.push_str(name);
                 output.push('>');
@@ -368,11 +347,7 @@ fn known_mathml_class(tag: &str, value: &str) -> bool {
     let Some(class) = classes.next() else {
         return false;
     };
-    classes.next().is_none()
-        && matches!(
-            (tag, class),
-            ("mtable", MATH_ALIGN_TABLE_CLASS) | ("mtd", MATH_ALIGN_CELL_CLASS)
-        )
+    classes.next().is_none() && matches!((tag, class), ("mtable", MATH_ALIGN_TABLE_CLASS))
 }
 
 #[cfg(feature = "mathml")]
@@ -485,20 +460,14 @@ mod tests {
     }
 
     #[test]
-    fn aligned_tables_and_cells_receive_semantic_classes() {
+    fn aligned_tables_receive_semantic_classes() {
         let aligned = environment_mathml("align", r"a + b &= c \\ x &= y + z + w");
         assert!(
             aligned.contains(r#"<mtable columnalign="left" class="ftml-math-align">"#),
             "{aligned}"
         );
-        assert_eq!(
-            aligned
-                .matches(r#"<mtd class="ftml-math-align-cell">"#)
-                .count(),
-            4,
-            "{aligned}"
-        );
-        assert_eq!(aligned.matches("<mtd>").count(), 0, "{aligned}");
+        assert_eq!(aligned.matches("<mtd>").count(), 4, "{aligned}");
+        assert_eq!(aligned.matches("ftml-math-align").count(), 1, "{aligned}");
         for environment in ["aligned", "split", "eqnarray", "alignat", "alignedat"] {
             let body = if environment.ends_with("at") {
                 r"{2} a &= b \\ c &= d"
@@ -543,16 +512,13 @@ mod tests {
     #[test]
     fn mathml_sanitizer_allows_only_alignment_semantics_and_rejects_classes_and_styles() {
         let allowed = sanitize_mathml(
-            r#"<mtable columnalign="left" class="ftml-math-align"><mtr><mtd class="ftml-math-align-cell">x</mtd></mtr></mtable>"#,
+            r#"<mtable columnalign="left" class="ftml-math-align"><mtr><mtd>x</mtd></mtr></mtable>"#,
         );
         assert!(
             allowed.contains(r#"<mtable columnalign="left" class="ftml-math-align">"#),
             "{allowed}"
         );
-        assert!(
-            allowed.contains(r#"<mtd class="ftml-math-align-cell">"#),
-            "{allowed}"
-        );
+        assert_eq!(allowed.matches("ftml-math-align").count(), 1, "{allowed}");
 
         let arbitrary = sanitize_mathml(
             r#"<mtable class="evil"><mtr><mtd style="text-align:left">x</mtd></mtr></mtable><mi class="ftml-math-align">y</mi>"#,
@@ -590,7 +556,7 @@ mod tests {
     }
 
     #[test]
-    fn mathml_sanitizer_marks_only_aligned_table_cells() {
+    fn mathml_sanitizer_marks_only_aligned_tables() {
         let sanitized = sanitize_mathml(
             r#"<mtable columnalign="left"><mtr><mtd><mtable><mtr><mtd>inner</mtd></mtr></mtable></mtd></mtr></mtable><mtable><mtr><mtd>center</mtd></mtr></mtable>"#,
         );
@@ -599,13 +565,12 @@ mod tests {
             "{sanitized}"
         );
         assert_eq!(
-            sanitized
-                .matches(r#"<mtd class="ftml-math-align-cell">"#)
-                .count(),
+            sanitized.matches("ftml-math-align").count(),
             1,
             "{sanitized}"
         );
-        assert_eq!(sanitized.matches("<mtd>").count(), 2, "{sanitized}");
+        assert_eq!(sanitized.matches("<mtable>").count(), 2, "{sanitized}");
+        assert_eq!(sanitized.matches("<mtd>").count(), 3, "{sanitized}");
     }
 
     #[test]

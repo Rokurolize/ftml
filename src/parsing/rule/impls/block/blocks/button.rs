@@ -1547,12 +1547,13 @@ mod targeted_batch5_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(kind, slice, span)
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]

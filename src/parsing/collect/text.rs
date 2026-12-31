@@ -566,7 +566,7 @@ where
     .then_some(straddle)
 }
 
-fn select_fused_close_token<'r, 't>(
+fn select_fused_close_token<'r>(
     expected: Token,
     straddle: &'r ExtractedToken,
     last: &'r ExtractedToken,

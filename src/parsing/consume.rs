@@ -5515,7 +5515,7 @@ mod tests {
 
     #[test]
     fn direct_anchor_and_fake_link_branches_cover_remaining_guards() {
-        let source = "[[#a b]";
+        let source = "[[#a bx";
         let base = crate::tokenize(source);
         let tokens = vec![
             ExtractedToken::new(Token::InputStart, "", 0..0),

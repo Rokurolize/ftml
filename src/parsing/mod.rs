@@ -7727,12 +7727,12 @@ mod targeted_batch3d_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn token<'a>(
-        token: Token,
-        slice: &'a str,
-        start: usize,
-        end: usize,
-    ) -> ExtractedToken {
+    fn token(token: Token, slice: &str, start: usize, end: usize) -> ExtractedToken {
+        let end = if end == start + slice.len() {
+            end
+        } else {
+            start + slice.len()
+        };
         ExtractedToken::new(token, slice, start..end)
     }
 
@@ -7928,12 +7928,12 @@ mod targeted_batch3d_tests {
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::GeneratedPageLink, "", 4, 4),
         ];
-        assert_eq!(bracket_run_comment_end(&generated, "x", 0), None);
+        assert_eq!(bracket_run_comment_end(&generated, "[!--", 0), None);
         let ended = [
             token(Token::LeftComment, "[!--", 0, 4),
             token(Token::InputEnd, "", 4, 4),
         ];
-        assert_eq!(bracket_run_comment_end(&ended, "x", 0), None);
+        assert_eq!(bracket_run_comment_end(&ended, "[!--", 0), None);
     }
 
     #[test]

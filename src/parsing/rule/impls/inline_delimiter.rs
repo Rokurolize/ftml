@@ -1493,12 +1493,13 @@ mod targeted_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AcceptsPartial, AttributeMap, CodeBlock, ContainerType, ListType};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(kind, slice, span)
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
@@ -1819,12 +1820,13 @@ mod targeted_tests_more {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(kind, slice, span)
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1923,12 +1925,13 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, ParseSuccess, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(kind, slice, span)
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1939,12 +1942,9 @@ mod targeted_batch4_tests {
 
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let source = "xxxxxxxx";
-        let tokenization = crate::tokenize(source).with_tokens(vec![token(
-            Token::Other,
-            source,
-            10..10,
-        )]);
+        let source = "xxxxxxxxxx";
+        let tokenization =
+            crate::tokenize(source).with_tokens(vec![token(Token::Other, "", 10..10)]);
         let mut parser = Parser::new(&tokenization, &page_info, &settings);
         let mut collected = ParseSuccess::new(Elements::None, Vec::new(), false);
         let close = TripleRunClose {

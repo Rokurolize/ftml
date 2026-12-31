@@ -6107,7 +6107,7 @@ mod targeted_div_tests {
                 end_tokens.push(crate::parsing::ExtractedToken::new(
                     Token::Whitespace,
                     " ",
-                    closer_byte + 3..closer_byte + 3,
+                    closer_byte + 3..closer_byte + 4,
                 ));
             }
         }

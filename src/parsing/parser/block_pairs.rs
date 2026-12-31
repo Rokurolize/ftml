@@ -6836,7 +6836,7 @@ impl<'a, 't> Scanner<'a, 't> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn find_exhibited_div_terminator<'t>(
+fn find_exhibited_div_terminator(
     tokens: &[ExtractedToken],
     modified: &[Event],
     insert_at: usize,

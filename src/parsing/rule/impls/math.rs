@@ -1672,7 +1672,12 @@ mod targeted_math_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
 
     fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
-        ExtractedToken::new(token, slice, span)
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]

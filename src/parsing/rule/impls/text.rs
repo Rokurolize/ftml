@@ -115,15 +115,15 @@ mod targeted_text_tests {
     #[test]
     fn text_rule_discarded_controls_and_whitespace_tail() {
         let page_info = PageInfo::dummy();
-        let shape = crate::tokenize("");
         let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken::new(
-            Token::DiscardedControl,
-            "\u{000b}",
-            0..1,
-        )]);
+        let tokenization =
+            crate::tokenize("\u{000b}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{000b}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -131,11 +131,12 @@ mod targeted_text_tests {
             Elements::None
         ));
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken::new(
-            Token::DiscardedControl,
-            "\u{0001}",
-            0..1,
-        )]);
+        let tokenization =
+            crate::tokenize("\u{0001}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{0001}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikidot);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -143,11 +144,12 @@ mod targeted_text_tests {
             Elements::Single(Element::Delayed(_))
         ));
 
-        let tokenization = shape.with_tokens(vec![ExtractedToken::new(
-            Token::DiscardedControl,
-            "\u{0001}",
-            0..1,
-        )]);
+        let tokenization =
+            crate::tokenize("\u{0001}").with_tokens(vec![ExtractedToken::new(
+                Token::DiscardedControl,
+                "\u{0001}",
+                0..1,
+            )]);
         let mut parser = Parser::new(&tokenization, &page_info, &wikijump);
         parser.set_rule(RULE_TEXT);
         assert!(matches!(
@@ -155,7 +157,7 @@ mod targeted_text_tests {
             Elements::None
         ));
 
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("x \n").with_tokens(vec![
             ExtractedToken::new(Token::Other, "x", 0..1),
             ExtractedToken::new(Token::Whitespace, " ", 1..2),
             ExtractedToken::new(Token::LineBreak, "\n", 2..3),

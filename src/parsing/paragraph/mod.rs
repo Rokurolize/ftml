@@ -3089,7 +3089,7 @@ mod targeted_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 
@@ -3491,7 +3491,7 @@ mod coverage_batch5_paragraph_tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn tok<'a>(token: Token, slice: &'a str, span: Range<usize>) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 

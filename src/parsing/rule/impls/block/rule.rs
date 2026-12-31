@@ -1701,7 +1701,12 @@ mod targeted_block_rule_residual_tests {
             specs
                 .iter()
                 .map(|(token, slice, span)| {
-                    ExtractedToken::new(*token, slice, span.clone())
+                    let end = if span.end == span.start + slice.len() {
+                        span.end
+                    } else {
+                        span.start + slice.len()
+                    };
+                    ExtractedToken::new(*token, slice, span.start..end)
                 })
                 .collect(),
         )

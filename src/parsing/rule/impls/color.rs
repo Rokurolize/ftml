@@ -1239,16 +1239,15 @@ mod targeted_color_tests {
     fn color_helper_direct_edges() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        let shape = crate::tokenize("");
-
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("[[ ").with_tokens(vec![
             tok(Token::LeftBlock, "[[", 0..2),
             tok(Token::Whitespace, " ", 2..3),
         ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(swallowed_color_close_url_start(&parser).is_none());
 
-        let tokenization = shape.with_tokens(vec![tok(Token::Color, "##", 0..2)]);
+        let tokenization =
+            crate::tokenize("##").with_tokens(vec![tok(Token::Color, "##", 0..2)]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(swallowed_color_close_url_start(&parser).is_none());
 
@@ -1270,7 +1269,7 @@ mod targeted_color_tests {
             assert!(tail.is_some(), "{input}");
         }
 
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("**##").with_tokens(vec![
             tok(Token::Bold, "**", 0..2),
             tok(Token::Color, "##", 2..4),
             tok(Token::InputEnd, "", 4..4),
@@ -1278,7 +1277,7 @@ mod targeted_color_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!has_crossed_bold_close(&parser));
 
-        let tokenization = shape.with_tokens(vec![
+        let tokenization = crate::tokenize("**##").with_tokens(vec![
             tok(Token::Bold, "**", 0..2),
             tok(Token::Color, "##", 2..4),
         ]);

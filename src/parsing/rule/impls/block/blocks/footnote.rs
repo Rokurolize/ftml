@@ -3625,12 +3625,13 @@ mod targeted_footnote_batch4_extra_tests {
     use crate::tree::{AttributeMap, Element, PartialElement};
     use std::borrow::Cow;
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(token, slice, span)
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]
@@ -3691,12 +3692,13 @@ mod targeted_footnote_batch4_more_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(token, slice, span)
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     fn wiki(source: &str) -> String {
@@ -3790,12 +3792,13 @@ mod targeted_footnote_batch5_tests {
     use crate::tree::{ContainerType, Element};
     use std::borrow::Cow;
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(token, slice, span)
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(token, slice, span.start..end)
     }
 
     #[test]

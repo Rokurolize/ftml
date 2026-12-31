@@ -7859,11 +7859,7 @@ mod targeted_blockquote_batch4_more_tests {
     use crate::parsing::ExtractedToken;
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 
@@ -7935,7 +7931,8 @@ mod targeted_blockquote_batch4_more_tests {
             BlankFollowerLead::Keep
         ));
 
-        let custom = base.with_tokens(vec![
+        let raw_base = crate::tokenize("\n\u{5b}\u{5b}raw]]\n");
+        let custom = raw_base.with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
             tok(Token::Identifier, "raw", 3..6),
@@ -7948,7 +7945,8 @@ mod targeted_blockquote_batch4_more_tests {
             BlankFollowerLead::Paragraph
         ));
 
-        let custom = base.with_tokens(vec![
+        let div_line_base = crate::tokenize("\n\u{5b}\u{5b}div]]\n");
+        let custom = div_line_base.with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
             tok(Token::Identifier, "div", 3..6),

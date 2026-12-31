@@ -15210,7 +15210,7 @@ mod targeted_parser_helpers_tests {
         let tokenization = crate::tokenize(source);
         let tokens: Vec<&ExtractedToken> = tokenization.tokens()[1..].iter().collect();
         assert_eq!(raw_block_span_end(source, &tokens, 0), None);
-        let synthetic = ExtractedToken::new(Token::LeftBlock, "[[", 10..10);
+        let synthetic = ExtractedToken::new(Token::LeftBlock, "[[", 10..12);
         assert!(!is_line_module_opener_at("x", &[&synthetic], 0));
 
         assert_eq!(
@@ -16951,16 +16951,18 @@ mod residual_batch4_tests {
     #[test]
     fn residual_truncated_synthetic_predicates() {
         let (page_info, settings) = page_settings(Layout::Wikidot);
-        let base = crate::tokenize("x");
-        for token in [
-            tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2),
-            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
-            tok(Token::Identifier, "x", 0..1),
-            tok(Token::LineBreak, "\n", 0..1),
-            tok(Token::Whitespace, " ", 0..1),
-            tok(Token::Quote, ">", 0..1),
+        for (token, source) in [
+            (tok(Token::LeftBlock, "\u{5b}\u{5b}", 0..2), "\u{5b}\u{5b}"),
+            (
+                tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+                "\u{5b}\u{5b}/",
+            ),
+            (tok(Token::Identifier, "x", 0..1), "x"),
+            (tok(Token::LineBreak, "\n", 0..1), "\n"),
+            (tok(Token::Whitespace, " ", 0..1), " "),
+            (tok(Token::Quote, ">", 0..1), ">"),
         ] {
-            let synthetic = base.with_tokens(vec![token]);
+            let synthetic = crate::tokenize(source).with_tokens(vec![token]);
             let parser = Parser::new(&synthetic, &page_info, &settings);
             parser.record_wikidot_yield_orphan_closes(1, 1);
             parser.compute_wikidot_li_pairing();
@@ -16978,7 +16980,7 @@ mod residual_batch4_tests {
             let _ = quote.quotes_then_block_end(&BLOCK_LI);
         }
 
-        let base = crate::tokenize("x");
+        let base = crate::tokenize("> ");
         let synthetic = base.with_tokens(vec![
             tok(Token::Quote, ">", 0..1),
             tok(Token::Whitespace, " ", 1..2),
@@ -16987,15 +16989,16 @@ mod residual_batch4_tests {
         let mut segments = Vec::new();
         parser.set_native_blockquote_depth(Some(1));
         parser.extend_noblank_ulc_surplus(&mut segments, false);
-        let original = crate::tokenize("x");
+        let original = crate::tokenize("\n\u{5b}\u{5b}/");
         let synthetic = original.with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
-            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 0..3),
+            tok(Token::LeftBlockEnd, "\u{5b}\u{5b}/", 1..4),
         ]);
         let parser = Parser::new(&synthetic, &page_info, &settings);
         assert!(!parser.wikidot_nested_list_opener_ahead());
 
-        let synthetic = base.with_tokens(vec![tok(Token::Quote, ">", 0..1)]);
+        let synthetic =
+            crate::tokenize(">").with_tokens(vec![tok(Token::Quote, ">", 0..1)]);
         let mut parser = Parser::new(&synthetic, &page_info, &settings);
         parser.set_native_blockquote_depth(Some(1));
         for inline in [false, true] {
@@ -17138,8 +17141,7 @@ mod residual_batch4_tests {
     #[test]
     fn residual_stash_chrome_and_break_helpers() {
         let (page_info, settings) = page_settings(Layout::Wikidot);
-        let base = crate::tokenize("xxxxxxxxxxxxxxxxxxxx");
-        let synthetic = base.with_tokens(vec![
+        let synthetic = crate::tokenize("\n \n\n\n\u{5b}\u{5b}$").with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::Whitespace, " ", 1..2),
             tok(Token::LineBreak, "\n", 2..3),
@@ -17152,7 +17154,7 @@ mod residual_batch4_tests {
             WikidotStashFollowerChrome::Drop,
         );
 
-        let synthetic = base.with_tokens(vec![
+        let synthetic = crate::tokenize("\n\u{5b}\u{5b} div]]\n").with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::LeftBlock, "\u{5b}\u{5b}", 1..3),
             tok(Token::Whitespace, " ", 3..4),
@@ -17166,7 +17168,7 @@ mod residual_batch4_tests {
             WikidotStashFollowerChrome::KeepClosed,
         );
 
-        let synthetic = base.with_tokens(vec![
+        let synthetic = crate::tokenize("\n\n \n\n\u{5b}\u{5b}").with_tokens(vec![
             tok(Token::ParagraphBreak, "\n\n", 0..2),
             tok(Token::Whitespace, " ", 2..3),
             tok(Token::ParagraphBreak, "\n\n", 3..5),
@@ -17175,7 +17177,7 @@ mod residual_batch4_tests {
         let parser = Parser::new(&synthetic, &page_info, &settings);
         assert!(parser.wikidot_next_skipping_blanks_is_block());
 
-        let synthetic = base.with_tokens(vec![
+        let synthetic = crate::tokenize("\n \n").with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::Whitespace, " ", 1..2),
             tok(Token::LineBreak, "\n", 2..3),
@@ -17186,8 +17188,7 @@ mod residual_batch4_tests {
             std::iter::empty()
         ));
 
-        let base = crate::tokenize("x");
-        let synthetic = base.with_tokens(vec![
+        let synthetic = crate::tokenize("\n\n\ny").with_tokens(vec![
             tok(Token::LineBreak, "\n", 0..1),
             tok(Token::ParagraphBreak, "\n\n", 1..3),
             tok(Token::Identifier, "y", 3..4),

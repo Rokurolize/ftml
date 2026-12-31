@@ -241,11 +241,7 @@ mod targeted_batch4_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(kind, slice, span)
     }
 

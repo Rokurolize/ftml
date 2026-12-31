@@ -4069,11 +4069,7 @@ mod targeted_definition_batch4_more_tests {
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 
@@ -4169,11 +4165,7 @@ mod targeted_definition_batch5_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AttributeMap, Element, FloatAlignment, ImageElement, ImageSource};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 

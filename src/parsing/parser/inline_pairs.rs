@@ -1766,7 +1766,7 @@ mod tests {
 
     #[test]
     fn next_inline_closers_respect_barriers_and_kinds() {
-        fn tokens_of<'a>(source: &'a str) -> Vec<ExtractedToken> {
+        fn tokens_of(source: &str) -> Vec<ExtractedToken> {
             let tok = crate::tokenize(source);
             tok.tokens().to_vec()
         }
@@ -1962,7 +1962,7 @@ mod tests {
         );
     }
 
-    fn marker_token<'a>(token: Token, slice: &'a str, start: usize) -> ExtractedToken {
+    fn marker_token(token: Token, slice: &str, start: usize) -> ExtractedToken {
         ExtractedToken::new(token, slice, start..start + slice.len())
     }
 

@@ -3098,9 +3098,9 @@ mod targeted_line_owner_batch5_tests {
     fn line_owner_batch5_literal_list_alignment_non_actionable() {
         use crate::parsing::ExtractedToken;
 
-        fn tok<'a>(
+        fn tok(
             token: Token,
-            slice: &'a str,
+            slice: &str,
             span: std::ops::Range<usize>,
         ) -> ExtractedToken {
             ExtractedToken::new(token, slice, span)

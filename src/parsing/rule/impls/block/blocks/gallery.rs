@@ -1479,12 +1479,13 @@ mod targeted_batch5_tests {
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
-    fn token<'a>(
-        kind: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
-        ExtractedToken::new(kind, slice, span)
+    fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
+        let end = if span.end == span.start + slice.len() {
+            span.end
+        } else {
+            span.start + slice.len()
+        };
+        ExtractedToken::new(kind, slice, span.start..end)
     }
 
     #[test]
@@ -1497,7 +1498,7 @@ mod targeted_batch5_tests {
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert_eq!(seamed_head_end(&parser), None);
 
-        let source = "\u{5b}\u{5b}gallery]]\nabc";
+        let source = "\u{5b}\u{5b}gallery]]\nxabc";
         let late =
             crate::tokenize(source).with_tokens(vec![token(Token::Other, "abc", 13..14)]);
         let mut parser = Parser::new(&late, &page_info, &settings);

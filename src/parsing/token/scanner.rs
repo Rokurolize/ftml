@@ -203,9 +203,9 @@ impl<'a> CommentCloserCursor<'a> {
     }
 }
 
-fn push<'t>(
+fn push(
     tokens: &mut Vec<ExtractedToken>,
-    text: &'t str,
+    text: &str,
     token: Token,
     start: usize,
     end: usize,
@@ -213,9 +213,9 @@ fn push<'t>(
     tokens.push(ExtractedToken::new(token, &text[start..end], start..end));
 }
 
-fn push_dash_run<'t>(
+fn push_dash_run(
     tokens: &mut Vec<ExtractedToken>,
-    text: &'t str,
+    text: &str,
     start: usize,
     end: usize,
     split_quad: bool,
@@ -378,8 +378,8 @@ fn is_dash_padding(byte: Option<u8>) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn rewrite_pest_dash_runs<'t>(
-    text: &'t str,
+pub(super) fn rewrite_pest_dash_runs(
+    text: &str,
     tokens: Vec<ExtractedToken>,
 ) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
@@ -546,8 +546,8 @@ fn math_dollar_closes(bytes: &[u8], start: usize) -> bool {
 }
 
 #[cfg(test)]
-pub(super) fn rewrite_pest_math_closers<'t>(
-    text: &'t str,
+pub(super) fn rewrite_pest_math_closers(
+    text: &str,
     tokens: Vec<ExtractedToken>,
 ) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();
@@ -581,9 +581,9 @@ pub(super) fn rewrite_pest_math_closers<'t>(
 }
 
 #[cfg(test)]
-fn push_rewritten_at_run<'t>(
+fn push_rewritten_at_run(
     tokens: &mut Vec<ExtractedToken>,
-    text: &'t str,
+    text: &str,
     start: usize,
     end: usize,
     close_owned: &[bool],
@@ -615,8 +615,8 @@ fn push_rewritten_at_run<'t>(
 }
 
 #[cfg(test)]
-fn rewrite_pest_raw_overlap_tokens<'t>(
-    text: &'t str,
+fn rewrite_pest_raw_overlap_tokens(
+    text: &str,
     tokens: Vec<ExtractedToken>,
 ) -> Vec<ExtractedToken> {
     let bytes = text.as_bytes();

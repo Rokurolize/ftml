@@ -1704,9 +1704,9 @@ mod targeted_batch4_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{AttributeMap, Element, ListItem, ListType};
 
-    fn token<'a>(
+    fn token(
         token: Token,
-        slice: &'a str,
+        slice: &str,
         span: std::ops::Range<usize>,
     ) -> crate::parsing::ExtractedToken {
         crate::parsing::ExtractedToken::new(token, slice, span)
@@ -1968,17 +1968,17 @@ mod targeted_batch5_tests {
                 tokens.push(crate::parsing::ExtractedToken::new(
                     Token::LeftBlockEnd,
                     "[[/",
-                    y_start..y_start,
+                    y_start..y_start + 3,
                 ));
                 tokens.push(crate::parsing::ExtractedToken::new(
                     Token::Identifier,
                     "div",
-                    y_start..y_start,
+                    y_start + 3..y_start + 6,
                 ));
                 tokens.push(crate::parsing::ExtractedToken::new(
                     Token::RightBlock,
                     "]]",
-                    y_start..y_start + 1,
+                    y_start + 6..y_start + 8,
                 ));
                 continue;
             }

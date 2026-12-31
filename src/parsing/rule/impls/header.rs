@@ -2025,11 +2025,7 @@ mod targeted_header_batch5_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{ContainerType, Heading, HeadingLevel};
 
-    fn tok<'a>(
-        token: Token,
-        slice: &'a str,
-        span: std::ops::Range<usize>,
-    ) -> ExtractedToken {
+    fn tok(token: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(token, slice, span)
     }
 

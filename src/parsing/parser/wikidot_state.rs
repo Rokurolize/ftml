@@ -1895,12 +1895,12 @@ mod tests {
         WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
     }
 
-    fn token<'a>(
-        token: Token,
-        slice: &'a str,
-        start: usize,
-        end: usize,
-    ) -> ExtractedToken {
+    fn token(token: Token, slice: &str, start: usize, end: usize) -> ExtractedToken {
+        let end = if end == start + slice.len() {
+            end
+        } else {
+            start + slice.len()
+        };
         ExtractedToken::new(token, slice, start..end)
     }
 
@@ -2063,7 +2063,7 @@ mod tests {
         for index in 0..16383 {
             long.push(token(Token::Identifier, "x", 7, 8 + index));
         }
-        assert_eq!(div_stream_user_eating_head_end(&long, "", 0), None);
+        assert_eq!(div_stream_user_eating_head_end(&long, "[[user ", 0), None);
     }
 
     #[test]

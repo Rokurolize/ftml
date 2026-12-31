@@ -282,8 +282,11 @@ fn resolve_function_pass(
     let delimiter_index = WikidotDelimiterIndex::new(source, &literal_regions);
     let mut replacements = Vec::new();
     let mut search_start = 0usize;
+    let function_finder = memchr::memmem::Finder::new(b"[[#");
 
-    while let Some(relative_start) = source[search_start..].find("[[#") {
+    while let Some(relative_start) =
+        function_finder.find(&source.as_bytes()[search_start..])
+    {
         if !budget.take() {
             break;
         }

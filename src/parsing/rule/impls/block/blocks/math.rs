@@ -963,6 +963,13 @@ mod tests {
 
         let (html, _) = render(
             Layout::Wikijump,
+            "[[math al[[iftags -zzz]]pha[[/iftags]] type=\"pmatrix\"]]\na\n[[/math]]",
+        );
+        assert!(html.contains(r#"data-name="alpha""#), "{html}");
+        assert!(html.contains(r#"form="prefix">(</mo>"#), "{html}");
+
+        let (html, _) = render(
+            Layout::Wikijump,
             "[[math type=\"align\"]]\na &= b \\\\ c\n[[/math]]",
         );
         assert!(

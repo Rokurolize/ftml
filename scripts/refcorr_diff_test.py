@@ -1,6 +1,7 @@
+import json
 import unittest
 
-from scripts.refcorr_diff import emit_rust_test, normalize_html
+from scripts.refcorr_diff import _parse_cases, emit_rust_test, normalize_html
 
 
 class RefcorrDiffTest(unittest.TestCase):
@@ -67,6 +68,16 @@ class RefcorrDiffTest(unittest.TestCase):
             normalize_html('<a id="bibcite-876121-1-63699a">1</a>'),
             normalize_html('<a id="bibcite-2-83621a">1</a>'),
         )
+
+    def test_parse_cases_keeps_unicode_line_separators_and_handles_crlf(self):
+        values = [
+            {"id": "line-separator", "source": "A\u2028B"},
+            {"id": "paragraph-separator", "source": "A\u2029B"},
+        ]
+        cases_raw = (
+            "\r\n".join(json.dumps(value, ensure_ascii=False) for value in values) + "\r\n"
+        )
+        self.assertEqual(_parse_cases(cases_raw), values)
 
     def test_emit_rust_test_formats_compact_table(self):
         snippet = emit_rust_test(

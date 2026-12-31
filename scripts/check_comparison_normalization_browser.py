@@ -101,7 +101,7 @@ def render_ftml(renderer: Path, rows: list[dict]) -> dict[str, str]:
             f"FTML renderer exited {completed.returncode}: {completed.stderr[-4000:]}"
         )
     results = [
-        json.loads(line) for line in completed.stdout.splitlines() if line.strip()
+        json.loads(line) for line in completed.stdout.split("\n") if line.strip()
     ]
     if len(results) != len(rows):
         raise RuntimeError(f"renderer returned {len(results)} rows for {len(rows)} cases")

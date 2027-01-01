@@ -32,6 +32,7 @@ pub struct Tokenization<'t> {
     segments: Option<Box<[InputSegment]>>,
     lexed: OnceLock<Lexed>,
     footnote_block_consumed: bool,
+    row_conditionals_resolved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +146,7 @@ impl<'t> Tokenization<'t> {
                 work: 0,
             }),
             footnote_block_consumed: self.footnote_block_consumed,
+            row_conditionals_resolved: self.row_conditionals_resolved,
         }
     }
 
@@ -169,6 +171,14 @@ impl<'t> Tokenization<'t> {
     }
 
     #[inline]
+    pub(crate) fn row_conditionals_resolved(&self) -> bool {
+        self.row_conditionals_resolved
+    }
+
+    pub(crate) fn mark_row_conditionals_resolved(&mut self) {
+        self.row_conditionals_resolved = true;
+    }
+
     pub(crate) fn has_generated(&self) -> bool {
         self.delayed_markers()
             .values()
@@ -199,6 +209,7 @@ pub fn tokenize(text: &str) -> Tokenization<'_> {
         segments: None,
         lexed: OnceLock::new(),
         footnote_block_consumed: false,
+        row_conditionals_resolved: false,
     }
 }
 

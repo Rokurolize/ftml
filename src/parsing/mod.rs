@@ -75,7 +75,8 @@ mod prelude {
 }
 
 use self::depth::{DepthItem, DepthList, process_depths};
-use self::element_condition::{ElementCondition, ElementConditionType};
+pub(crate) use self::element_condition::ElementCondition;
+use self::element_condition::ElementConditionType;
 use self::paragraph::{
     gather_paragraphs, mark_wikidot_quote_list_repairs, no_close_condition,
 };
@@ -95,9 +96,11 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub use self::boolean::{NonBooleanValue, parse_boolean};
+pub(crate) use self::budget::admit_units;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use self::budget::check as budget_check;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use self::budget::preprocess_and_parse_with_diagnostic_source;
-pub(crate) use self::budget::{admit_units, check as budget_check};
 pub use self::budget::{preprocess_and_parse, preprocess_and_parse_with_user_info};
 pub use self::error::{HiddenBodyFailure, ParseError, ParseErrorKind};
 pub(crate) use self::inline_format::wikidot_dash_run_elements;
@@ -538,7 +541,10 @@ fn parse_owned_on_current_stack_with_source<'t>(
     user_info: &dyn UserInfoResolver,
     retry_on_recursion_depth: bool,
 ) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
-    if settings.layout.legacy() && !tokenization.has_generated() {
+    if settings.layout.legacy()
+        && !tokenization.row_conditionals_resolved()
+        && !tokenization.has_generated()
+    {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
             page_info,
@@ -781,7 +787,10 @@ fn parse_on_current_stack_with_source<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
-    if settings.layout.legacy() && !tokenization.has_generated() {
+    if settings.layout.legacy()
+        && !tokenization.row_conditionals_resolved()
+        && !tokenization.has_generated()
+    {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
             page_info,

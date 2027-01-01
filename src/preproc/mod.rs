@@ -25,7 +25,7 @@ mod block_heads;
 mod comments;
 mod compatibility;
 mod modulepre;
-mod parser_functions;
+pub(crate) mod parser_functions;
 
 pub(crate) use self::comments::{
     has_comment_interrupted_iftags_opener,

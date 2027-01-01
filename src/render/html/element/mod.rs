@@ -139,6 +139,24 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
     }
 }
 
+fn render_non_text_sibling(
+    ctx: &mut HtmlContext,
+    element: &Element,
+    error: Option<&EmbedErrorBlock<'_>>,
+) {
+    let render = |ctx: &mut HtmlContext| match error {
+        Some(error) => error.render(ctx),
+        None => render_element(ctx, element),
+    };
+    if ctx.skip_inline_resource_planning()
+        && !container::resource::continues_inline_resource_scope(ctx, element)
+    {
+        ctx.with_inline_resource_planning_skipped(false, render);
+    } else {
+        render(ctx);
+    }
+}
+
 fn render_siblings<'t>(
     ctx: &mut HtmlContext,
     elements: &[impl Borrow<Element<'t>>],
@@ -307,12 +325,14 @@ fn render_siblings<'t>(
                         Some(title_ref)
                     };
                     if guard.is_active() {
-                        render_wikidot_bibliography(
-                            ctx,
-                            title_arg,
-                            bibliography,
-                            trailing,
-                        );
+                        ctx.with_inline_resource_planning_skipped(false, |ctx| {
+                            render_wikidot_bibliography(
+                                ctx,
+                                title_arg,
+                                bibliography,
+                                trailing,
+                            );
+                        });
                     }
                     index += 1;
                     if guard.is_active() && trailing.is_some() {
@@ -320,7 +340,7 @@ fn render_siblings<'t>(
                     }
                 } else {
                     let element = elements[index].borrow();
-                    render_element(ctx, element);
+                    render_non_text_sibling(ctx, element, None);
                     index += 1;
                 }
                 continue;
@@ -331,13 +351,10 @@ fn render_siblings<'t>(
                     .and_then(element_at)
                     .is_some_and(|e| matches!(e, Element::Table(_)));
                 ctx.set_wikidot_prev_sibling_is_table(prev_is_table);
-                if let Some((_, error)) =
-                    errors.next_if(|(position, _)| *position == index)
-                {
-                    error.render(ctx);
-                } else {
-                    render_element(ctx, element);
-                }
+                let error = errors
+                    .next_if(|(position, _)| *position == index)
+                    .map(|(_, error)| error);
+                render_non_text_sibling(ctx, element, error);
                 index += 1;
                 if ctx.layout().legacy()
                     && (matches!(

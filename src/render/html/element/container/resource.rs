@@ -111,6 +111,12 @@ impl<'a> InlineResources<'a> {
         ctx: &HtmlContext,
         elements: &'a [Element<'a>],
     ) -> Self {
+        if ctx.skip_inline_resource_planning() {
+            return Self {
+                elements,
+                plans: Vec::new(),
+            };
+        }
         let plans = elements
             .iter()
             .enumerate()
@@ -272,6 +278,7 @@ fn plan_resource<'a>(
     ctx: &HtmlContext,
     element: &'a Element<'a>,
 ) -> Option<PlannedResource<'a>> {
+    crate::work::record_work(1);
     let output = match element {
         Element::Iframe { .. } => resolve_iframe_output(ctx, element),
         Element::Embed(embed) => match embed.as_ref() {
@@ -315,10 +322,24 @@ fn can_plan_inline(ctx: &HtmlContext, container: &Container) -> bool {
                 ) && wikidot_iframe_break_tail(container.elements()).is_some()))
 }
 
+pub(in crate::render::html::element) fn continues_inline_resource_scope(
+    ctx: &HtmlContext,
+    element: &Element,
+) -> bool {
+    match element {
+        Element::Anchor { .. } | Element::Color(_) => true,
+        Element::Container(container) => can_plan_inline(ctx, container),
+        _ => false,
+    }
+}
+
 pub(super) fn render_resource_container(
     ctx: &mut HtmlContext,
     container: &Container,
 ) -> bool {
+    if ctx.skip_inline_resource_planning() {
+        return false;
+    }
     let paragraph = container.ctype() == ContainerType::Paragraph;
     if !paragraph && !can_plan_inline(ctx, container) {
         return false;
@@ -327,7 +348,10 @@ pub(super) fn render_resource_container(
     let InlineResources { elements, plans } =
         InlineResources::plan(ctx, container.elements());
     if plans.is_empty() {
-        return false;
+        ctx.with_inline_resource_planning_skipped(true, |ctx| {
+            super::render_container_internal(ctx, container);
+        });
+        return true;
     }
 
     let mut start = 0;
@@ -370,15 +394,22 @@ fn render_planned_contents(
 ) {
     let mut start = range.start;
     for (index, plan) in plans {
-        render_elements(ctx, &elements[start..*index]);
+        ctx.with_inline_resource_planning_skipped(true, |ctx| {
+            render_elements(ctx, &elements[start..*index]);
+        });
         plan.render(ctx);
         start = index + 1;
     }
-    if drop_break {
-        render_contents_dropping_final_break_newline(ctx, &elements[start..range.end]);
-    } else {
-        render_elements(ctx, &elements[start..range.end]);
-    }
+    ctx.with_inline_resource_planning_skipped(true, |ctx| {
+        if drop_break {
+            render_contents_dropping_final_break_newline(
+                ctx,
+                &elements[start..range.end],
+            );
+        } else {
+            render_elements(ctx, &elements[start..range.end]);
+        }
+    });
 }
 
 fn render_run(

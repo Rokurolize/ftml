@@ -1,6 +1,6 @@
 use super::super::container::resource::{EmbedErrorBlock, plan_embed_error_container};
 use super::super::prelude::*;
-use crate::tree::{AttributeMap, Container, ContainerType, EmbedErrorSpacing};
+use crate::tree::{AttributeMap, Container, ContainerType, Embed, EmbedErrorSpacing};
 use std::borrow::Cow;
 
 type ErrorBlocks<'a> = Vec<(usize, EmbedErrorBlock<'a>)>;
@@ -32,6 +32,7 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
     let mut siblings = Vec::new();
     let mut start = 0;
     let mut pending_spaces = 0;
+    let mut pending_paragraph_break = false;
     let mut errors = errors.into_iter().peekable();
     while let Some((index, error)) = errors.next() {
         siblings.extend(elements[start..index].iter().map(Cow::Borrowed));
@@ -42,13 +43,16 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
             continue;
         }
 
+        let effective_break =
+            pending_paragraph_break || error.spacing.paragraph_break_before;
+        pending_paragraph_break = false;
         let after_error = &elements[start..];
         let tail = after_error
             .strip_prefix(&[text!("\n")])
             .unwrap_or(after_error);
         let tail_end = tail
             .iter()
-            .take_while(|element| element.paragraph_safe() && !is_separator(element))
+            .take_while(|element| is_wikidot_inline_tail(element))
             .count();
         let tail_contents = &tail[..tail_end];
         start += after_error.len() - tail.len() + tail_end;
@@ -63,12 +67,16 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
                     && !block.spacing.paragraph_break_before
             }) {
                 pending_spaces = spaces_before;
+                pending_paragraph_break = effective_break;
                 start = next_start;
             }
         } else if restore_inline_run(
             &mut siblings,
             tail_contents,
-            error.spacing,
+            EmbedErrorSpacing {
+                paragraph_break_before: effective_break,
+                ..error.spacing
+            },
             spaces_before,
         ) && trailing_separator
         {
@@ -77,6 +85,17 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
     }
     siblings.extend(elements[start..].iter().map(Cow::Borrowed));
     (siblings, kept)
+}
+
+fn is_wikidot_inline_tail(element: &Element) -> bool {
+    !is_separator(element)
+        && (element.paragraph_safe()
+            || matches!(element, Element::Iframe { .. })
+            || matches!(
+                element,
+                Element::Embed(embed)
+                    if matches!(embed.as_ref(), Embed::Iframe { .. } | Embed::Candidate(_))
+            ))
 }
 
 fn is_separator(element: &Element) -> bool {

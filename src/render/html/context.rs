@@ -42,7 +42,7 @@ use crate::tree::{
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
@@ -133,6 +133,18 @@ where
     active_footnote_entries: Rc<RefCell<Vec<usize>>>,
     active_bibliography_blocks: Rc<RefCell<Vec<usize>>>,
     wikidot_prev_sibling_is_table: bool,
+    skip_inline_resource_planning: Rc<Cell<bool>>,
+}
+
+struct InlineResourcePlanningGuard {
+    flag: Rc<Cell<bool>>,
+    previous: bool,
+}
+
+impl Drop for InlineResourcePlanningGuard {
+    fn drop(&mut self) {
+        self.flag.set(self.previous);
+    }
 }
 
 pub(crate) struct ActivePathGuard {
@@ -272,7 +284,26 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             active_footnote_entries: Rc::new(RefCell::new(Vec::new())),
             active_bibliography_blocks: Rc::new(RefCell::new(Vec::new())),
             wikidot_prev_sibling_is_table: false,
+            skip_inline_resource_planning: Rc::new(Cell::new(false)),
         }
+    }
+
+    #[inline]
+    pub(in crate::render::html) fn skip_inline_resource_planning(&self) -> bool {
+        self.skip_inline_resource_planning.get()
+    }
+
+    pub(in crate::render::html) fn with_inline_resource_planning_skipped<T>(
+        &mut self,
+        skip: bool,
+        render: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = self.skip_inline_resource_planning.replace(skip);
+        let _guard = InlineResourcePlanningGuard {
+            flag: Rc::clone(&self.skip_inline_resource_planning),
+            previous,
+        };
+        render(self)
     }
 
     #[inline]

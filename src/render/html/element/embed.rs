@@ -88,11 +88,18 @@ pub(super) fn render_embed_override(
 
 pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
     if let Embed::Candidate(candidate) = embed {
-        let inline = matches!(
-            candidate.fallback,
-            EmbedFallback::Iframe | EmbedFallback::SuppressedInline
-        );
-        resolve_legacy_embed(ctx, candidate).render(ctx, inline);
+        let output = resolve_legacy_embed(ctx, candidate);
+        if candidate.fallback == EmbedFallback::ErrorBlock
+            && matches!(output, LegacyEmbedOutput::Error)
+        {
+            ctx.push_escaped_text("Sorry, no match for the embedded content.");
+        } else {
+            let inline = matches!(
+                candidate.fallback,
+                EmbedFallback::Iframe | EmbedFallback::SuppressedInline
+            );
+            output.render(ctx, inline);
+        }
         return;
     }
 
@@ -149,13 +156,12 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
                 ctx.html().script().attr(attr!("src" => &url));
             }
 
-            Embed::Candidate(_) | Embed::Iframe { .. } => unreachable!(),
-
             Embed::GitlabSnippet { snippet_id } => {
                 let url = format!("https://gitlab.com/-/snippets/{snippet_id}.js");
 
                 ctx.html().script().attr(attr!("src" => &url));
             }
+            _ => unreachable!(),
         });
 }
 

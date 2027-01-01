@@ -10818,8 +10818,9 @@ fn is_wikidot_embed_no_match_error_block(element: &Element<'_>) -> bool {
             .is_some_and(|class| class.as_ref() == "error-block")
         && matches!(
             container.elements(),
-            [Element::Text(text)]
-                if text.as_ref() == "Sorry, no match for the embedded content."
+            [Element::Embed(embed)]
+                if matches!(embed.as_ref(), crate::tree::Embed::Candidate(candidate)
+                    if candidate.fallback == crate::tree::EmbedFallback::ErrorBlock)
         )
 }
 

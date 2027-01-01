@@ -220,7 +220,6 @@ pub enum EmbedPolicyOutcome {
 }
 
 /// Synchronous host policy and snapshot resolver for files, hosted code links, embeds, galleries, social buttons, mailto policy, and tabview scripts.
-
 pub trait ResourcePolicyResolver: Send + Sync {
     #[cfg(feature = "html")]
     fn resolve_url(
@@ -394,7 +393,6 @@ pub trait ResourcePolicyResolver: Send + Sync {
 }
 
 /// Unified synchronous handle consumed by `HtmlRender::render_with_handle`.
-
 pub trait RenderHandle:
     PageExistenceResolver
     + UserInfoResolver

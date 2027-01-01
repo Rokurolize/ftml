@@ -275,6 +275,97 @@ fn discontinuous_placeholders_cannot_supply_syntax() {
 }
 
 #[test]
+fn ordered_replacements_cannot_rejoin_empty_scalar_placeholder_boundaries() {
+    let empty = ComposedSource::scalar("");
+    let tail = root("x");
+    let head = root("pre");
+    let next = root("{$tail}");
+    let module = root("[[module Rate]]");
+    let arguments = [
+        ("v", &empty),
+        ("next", &next),
+        ("tail", &tail),
+        ("head", &head),
+        ("prex", &module),
+        ("prexx", &module),
+    ];
+    for (template, expected) in [
+        ("{$pre{$v}{$tail}}", "{$prex}"),
+        ("{${$head}{$v}x}", "{$prex}"),
+        ("{${$head}{$v}{$tail}}", "{$prex}"),
+        ("{$pre{$v}{$v}{$tail}{$tail}}", "{$prexx}"),
+        ("{$pre{$v}{$next}}", "{$prex}"),
+        ("{$pre{$v}{$tail|x}}", "{$prex}"),
+    ] {
+        let source = root(template)
+            .substitute_include_variables(&arguments, 256)
+            .unwrap();
+        assert_eq!(source.text(), expected, "{template}");
+        assert!(!resolve(&source).wikitext_for_parse().contains("[[module"));
+    }
+
+    let authored = root("{${$head}{$tail}}")
+        .substitute_include_variables(&arguments, 256)
+        .unwrap();
+    assert_eq!(authored.text(), "[[module Rate]]");
+}
+
+#[test]
+fn contiguous_source_offsets_do_not_erase_an_explicit_boundary() {
+    let template = root("甲{$v}{$tail}");
+    let restored = template.slice("甲".len().."甲{$v}".len()).unwrap();
+    let empty = ComposedSource::scalar("");
+    let output = template
+        .substitute_include_variables(&[("v", &empty), ("tail", &restored)], 256)
+        .unwrap();
+
+    assert_eq!(output.text(), "甲{$v}");
+    assert!(!output.authored_syntax(0..output.text().len()));
+    let copied = output.slice(0..output.text().len()).unwrap();
+    assert!(!copied.authored_syntax(0..copied.text().len()));
+}
+
+#[test]
+fn ordered_replacements_cannot_rejoin_empty_scalar_include_boundaries() {
+    let empty = ComposedSource::scalar("");
+    let head = root("inclu");
+    let tail = root("de");
+    let letter = root("m");
+    for (template, expected) in [
+        ("[[inclu{$v}{$tail} example]]", "[[include example]]"),
+        ("[[{$head}{$v}de example]]", "[[include example]]"),
+        ("[[{$head}{$v}{$tail} example]]", "[[include example]]"),
+        (
+            "[[include exa{$v}{$letter}{$letter}ple]]",
+            "[[include exammple]]",
+        ),
+    ] {
+        let source = root(template)
+            .substitute_include_variables(
+                &[
+                    ("v", &empty),
+                    ("tail", &tail),
+                    ("head", &head),
+                    ("letter", &letter),
+                ],
+                256,
+            )
+            .unwrap();
+        assert_eq!(source.text(), expected, "{template}");
+        let settings = settings();
+        assert!(
+            source.scan_includes(&settings).occurrences().is_empty(),
+            "{template}"
+        );
+        let raw = IncludeScan::new(source.text(), &settings);
+        assert_eq!(
+            source.splice_includes(&[(&raw.occurrences()[0], &root("page"))]),
+            Err(CompositionError::InvalidInclude),
+        );
+    }
+}
+
+#[test]
 fn runtime_scalar_cannot_supply_include_target_arguments_or_terminator() {
     let mut source = root("[[include ");
     source.append(&ComposedSource::scalar("example]]"));

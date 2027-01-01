@@ -164,6 +164,91 @@ enum Kind {
     Category,
 }
 
+struct GateToken {
+    range: Range<usize>,
+    spec: Range<usize>,
+    kind: Kind,
+    close: bool,
+}
+
+impl GateToken {
+    fn is_authored(&self, source: &ComposedSource) -> bool {
+        if self.spec.is_empty() {
+            source.authored_syntax(self.range.clone())
+        } else {
+            source.authored_syntax(self.range.start..self.spec.start + 1)
+                && source.authored_syntax(self.spec.end..self.range.end)
+        }
+    }
+}
+
+fn gate_tokens<'a>(
+    text: &'a str,
+    syntax: &str,
+    accept: impl Fn(&GateToken) -> bool + 'a,
+) -> impl Iterator<Item = GateToken> + 'a {
+    let base = LiteralRegionIndex::for_parser_functions(syntax);
+    let mut opaque = base.ranges().to_vec();
+    collect_closed_module_ranges(syntax, &base, &mut opaque, false);
+    let opaque = merge_sorted_ranges(opaque);
+    let heads = GateHeadIndex::new(text);
+    let mut previous_head_end = 0;
+    GATE.captures_iter(text).filter_map(move |captures| {
+        let matched = captures.get_match();
+        let start = matched.start();
+        if start < previous_head_end {
+            return None;
+        }
+        let region = opaque.partition_point(|region| region.end <= start);
+        if opaque
+            .get(region)
+            .is_some_and(|region| region.start <= start)
+        {
+            return None;
+        }
+        let close = captures.name("close").is_some();
+        let after_name = matched.end();
+        let (spec, end) = if close {
+            if !text[after_name..].starts_with("]]") {
+                return None;
+            }
+            (after_name..after_name, after_name + 2)
+        } else {
+            heads.opener(text, after_name)?
+        };
+        let kind = if captures["kind"].eq_ignore_ascii_case("tags") {
+            Kind::Tags
+        } else {
+            Kind::Category
+        };
+        let token = GateToken {
+            range: start..end,
+            spec,
+            kind,
+            close,
+        };
+        if !accept(&token) {
+            return None;
+        }
+        previous_head_end = end;
+        Some(token)
+    })
+}
+
+pub(super) fn mask_rejected_boundaries(source: &ComposedSource, syntax: &mut String) {
+    if !GATE.is_match(source.text()) {
+        return;
+    }
+    let literal_syntax = source.literal_syntax();
+    let rejected: Vec<_> =
+        gate_tokens(&literal_syntax, syntax, |token| !token.is_authored(source))
+            .map(|token| token.range)
+            .collect();
+    for range in rejected {
+        syntax.replace_range(range.clone(), &"\x01".repeat(range.len()));
+    }
+}
+
 struct Boundary {
     range: Range<usize>,
     kind: Kind,
@@ -211,10 +296,6 @@ pub(super) fn resolve(
     if !GATE.is_match(&syntax) {
         return source.clone();
     }
-    let base = LiteralRegionIndex::for_parser_functions(&syntax);
-    let mut opaque = base.ranges().to_vec();
-    collect_closed_module_ranges(&syntax, &base, &mut opaque, false);
-    let opaque = merge_sorted_ranges(opaque);
     let mut boundaries = Vec::new();
     let mut stack = Vec::<usize>::new();
     let mut last_nested_close = None;
@@ -222,50 +303,14 @@ pub(super) fn resolve(
     let mut cursor = 0;
     let mut seams = Vec::new();
     let mut heads = HeadScanner::default();
-    let head_index = GateHeadIndex::new(&syntax);
-    let mut previous_head_end = 0;
 
-    for captures in GATE.captures_iter(&syntax) {
-        let matched = captures.get(0).expect("full gate");
-        let start = matched.start();
-        if start < previous_head_end {
-            continue;
-        }
-        let region = opaque.partition_point(|region| region.end <= start);
-        if opaque
-            .get(region)
-            .is_some_and(|region| region.start <= start)
-        {
-            continue;
-        }
-        let close = captures.name("close").is_some();
-        let after_name = matched.end();
-        let (spec, end) = if close {
-            if !syntax[after_name..].starts_with("]]")
-                || !source.authored_syntax(start..after_name + 2)
-            {
-                continue;
-            }
-            (after_name..after_name, after_name + 2)
-        } else {
-            let Some((spec, end)) = head_index.opener(&syntax, after_name) else {
-                continue;
-            };
-            let syntax_head_end = (after_name + 1).min(spec.end);
-            if !source.authored_syntax(start..syntax_head_end)
-                || !source.authored_syntax(spec.end..end)
-            {
-                continue;
-            }
-            (spec, end)
-        };
-        previous_head_end = end;
-        let range = start..end;
-        let kind = if captures["kind"].eq_ignore_ascii_case("tags") {
-            Kind::Tags
-        } else {
-            Kind::Category
-        };
+    for GateToken {
+        range,
+        spec,
+        kind,
+        close,
+    } in gate_tokens(&syntax, &syntax, |token| token.is_authored(source))
+    {
         let active = stack.is_empty()
             && !close
             && !policy.preview_omit_branches

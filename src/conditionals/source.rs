@@ -75,21 +75,27 @@ impl ComposedSource {
     pub fn authored(text: impl Into<String>, identity: SourceIdentity) -> Self {
         let text = text.into();
         let mut result = Self::default();
-        result.push_span(&text, SourceOrigin::Authored(identity), Some(0), false);
+        result.push_span(
+            &text,
+            SourceOrigin::Authored(identity),
+            Some(0),
+            false,
+            None,
+        );
         result
     }
 
     /// Create a scalar value that can participate in evaluation but cannot supply syntax.
     pub fn scalar(text: &str) -> Self {
         let mut result = Self::default();
-        result.push_span(text, SourceOrigin::RuntimeScalar, None, true);
+        result.push_span(text, SourceOrigin::RuntimeScalar, None, true, None);
         result
     }
 
     /// Create generated display text that cannot supply syntax.
     pub fn generated(text: &str) -> Self {
         let mut result = Self::default();
-        result.push_span(text, SourceOrigin::Generated, None, true);
+        result.push_span(text, SourceOrigin::Generated, None, true, None);
         result
     }
 
@@ -116,7 +122,7 @@ impl ComposedSource {
         self.resolved = false;
     }
 
-    /// Encode literal spans for the ordinary FTML tokenizer.
+    /// Encode literal spans and discontinuous gate boundaries for the ordinary FTML tokenizer.
     ///
     /// Resolve the assembled composition with boundary deferral disabled before parsing.
     ///
@@ -124,8 +130,10 @@ impl ComposedSource {
     /// Panics if conditional resolution has not been run on this composition.
     pub fn wikitext_for_parse(&self) -> Cow<'_, str> {
         assert!(self.resolved, "resolve the composition before parsing");
-        let mut syntax = self.text.clone();
-        self.mask_discontinuous_delimiters(&mut syntax);
+        let mut syntax = self.syntax();
+        if self.origins.iter().skip(1).any(|span| !span.joins_previous) {
+            super::gates::mask_rejected_boundaries(self, &mut syntax);
+        }
         if syntax == self.text && !self.origins.iter().any(SourceSpan::is_literal) {
             return Cow::Borrowed(&self.text);
         }
@@ -171,11 +179,16 @@ impl ComposedSource {
     }
 
     pub(crate) fn syntax(&self) -> String {
+        let mut syntax = self.literal_syntax();
+        self.mask_discontinuous_delimiters(&mut syntax);
+        syntax
+    }
+
+    pub(super) fn literal_syntax(&self) -> String {
         let mut syntax = self.text.clone();
         for span in self.origins.iter().filter(|span| span.literal) {
             syntax.replace_range(span.range.clone(), &"\x01".repeat(span.range.len()));
         }
-        self.mask_discontinuous_delimiters(&mut syntax);
         syntax
     }
 
@@ -231,6 +244,11 @@ impl ComposedSource {
         self.origins.get(self.span_index_at(offset))
     }
 
+    pub(super) fn joins_at(&self, offset: usize) -> bool {
+        self.span_at(offset)
+            .is_some_and(|span| span.range.start < offset || span.joins_previous)
+    }
+
     fn span_index_at(&self, offset: usize) -> usize {
         self.origins
             .partition_point(|span| span.range.end <= offset)
@@ -241,15 +259,15 @@ impl ComposedSource {
     }
 
     pub(crate) fn copy(&mut self, source: &Self, range: Range<usize>) {
-        self.copy_range(source, range, false, false);
+        self.copy_range(source, range, false, None);
     }
 
     pub(super) fn copy_literal(&mut self, source: &Self, range: Range<usize>) {
-        self.copy_range(source, range, true, false);
+        self.copy_range(source, range, true, None);
     }
 
     pub(super) fn copy_joined(&mut self, source: &Self, range: Range<usize>, join: bool) {
-        self.copy_range(source, range, false, join);
+        self.copy_range(source, range, false, Some(join));
     }
 
     fn copy_range(
@@ -257,8 +275,11 @@ impl ComposedSource {
         source: &Self,
         range: Range<usize>,
         literal: bool,
-        join: bool,
+        join: Option<bool>,
     ) {
+        if range.is_empty() {
+            return;
+        }
         let first = source
             .origins
             .partition_point(|span| span.range.end <= range.start);
@@ -268,29 +289,19 @@ impl ComposedSource {
             }
             let start = range.start.max(span.range.start);
             let end = range.end.min(span.range.end);
-            let literal = literal || span.literal;
-            let joined = (if index == 0 {
+            let join = if index == 0 {
                 join
             } else {
-                span.joins_previous
-            }) && start < end
-                && !literal
-                && matches!(span.origin, SourceOrigin::Authored(_))
-                && self.origins.last().is_some_and(|previous| {
-                    !previous.literal
-                        && matches!(previous.origin, SourceOrigin::Authored(_))
-                });
-            let count = self.origins.len();
+                Some(span.joins_previous)
+            };
             self.push_span(
                 &source.text[start..end],
                 span.origin,
                 span.source_start
                     .map(|offset| offset + (start - span.range.start)),
-                literal,
+                literal || span.literal,
+                join,
             );
-            if joined && self.origins.len() > count {
-                self.origins.last_mut().expect("copied span").joins_previous = true;
-            }
         }
     }
 
@@ -300,7 +311,7 @@ impl ComposedSource {
                 .bytes()
                 .all(|byte| byte.is_ascii_whitespace() || byte == 0)
         );
-        self.push_span(padding, SourceOrigin::Generated, None, false);
+        self.push_span(padding, SourceOrigin::Generated, None, false, None);
     }
 
     fn push_span(
@@ -309,6 +320,7 @@ impl ComposedSource {
         origin: SourceOrigin,
         source_start: Option<usize>,
         literal: bool,
+        join: Option<bool>,
     ) {
         if text.is_empty() {
             return;
@@ -317,18 +329,26 @@ impl ComposedSource {
         self.text.push_str(text);
         let end = self.text.len();
         if let Some(last) = self.origins.last_mut()
+            && join != Some(false)
             && last.origin == origin
             && last.literal == literal
             && last.source_start.map(|offset| offset + last.range.len()) == source_start
         {
             last.range.end = end;
         } else {
+            let joins_previous = join == Some(true)
+                && !literal
+                && matches!(origin, SourceOrigin::Authored(_))
+                && self.origins.last().is_some_and(|previous| {
+                    !previous.literal
+                        && matches!(previous.origin, SourceOrigin::Authored(_))
+                });
             self.origins.push(SourceSpan {
                 range: start..end,
                 origin,
                 source_start,
                 literal,
-                joins_previous: false,
+                joins_previous,
             });
         }
     }

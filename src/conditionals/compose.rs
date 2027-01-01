@@ -139,10 +139,16 @@ fn replace_variables<'a>(
     let mut cursor = 0;
     let mut join = false;
     for (placeholder, value, value_range) in replacements {
-        copy_bounded(&mut output, source, cursor..placeholder.start, limit, join)?;
-        join = !value_range.is_empty();
-        copy_bounded(&mut output, value, value_range, limit, true)?;
+        let gap = cursor..placeholder.start;
+        let join_left = if gap.is_empty() {
+            join
+        } else {
+            source.joins_at(placeholder.start)
+        };
+        copy_bounded(&mut output, source, gap, limit, join)?;
         cursor = placeholder.end;
+        join = !value_range.is_empty() && source.joins_at(cursor);
+        copy_bounded(&mut output, value, value_range, limit, join_left)?;
     }
     copy_bounded(
         &mut output,

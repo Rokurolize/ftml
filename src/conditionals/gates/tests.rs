@@ -23,7 +23,7 @@ use super::super::{
     ComposedSource, ConditionalPolicy, SourceOrigin, SourceSpan,
     resolve_wikidot_conditionals,
 };
-use crate::{data::PageInfo, render::Render, render::text::TextRender};
+use crate::{data::PageInfo, parsing::Token, render::Render, render::text::TextRender};
 use std::borrow::Cow;
 
 const DOCUMENTATION: &str = concat!(
@@ -326,12 +326,56 @@ fn composed_iftags_use_legacy_multiline_heads_and_empty_conditions() {
 #[test]
 fn discontinuous_gate_heads_and_closers_are_inert() {
     let mut opener = root("[[iftags");
-    opener.append(&root(" -off]]body[[/iftags]]"));
-    assert_eq!(resolve(&opener).text(), opener.text());
+    opener.append(&root(" +missing]]SECRET[[/iftags]]"));
+    assert_literal_gate(&opener);
 
-    let mut closer = root("[[iftags -off]]body[[/iftags");
+    let mut closer = root("[[iftags +missing]]SECRET[[/iftags");
     closer.append(&root("]]"));
-    assert_eq!(resolve(&closer).text(), closer.text());
+    assert_literal_gate(&closer);
+}
+
+fn assert_literal_gate(source: &ComposedSource) {
+    let output = resolve(source);
+    assert_eq!(output.text(), source.text());
+    let wikitext = output.wikitext_for_parse();
+    let tokens = crate::tokenize(&wikitext);
+    assert!(
+        tokens
+            .tokens()
+            .iter()
+            .all(|token| !matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)),
+        "{wikitext}",
+    );
+    let info = PageInfo::dummy();
+    let settings = settings();
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let rendered = TextRender.render(&tree, &info, &settings);
+    assert!(rendered.contains(source.text()), "{rendered:?}");
+}
+
+#[test]
+fn empty_row_values_cannot_reactivate_gate_syntax_in_the_legacy_parse() {
+    for input in [
+        "[[iftags%%v%% +missing]]SECRET[[/iftags%%v%%]]",
+        "[[IFTAGS%%v%% +欠落]]SECRET[[/IFTAGS]]",
+        "[[iftags +missing]]SECRET[[/iftags%%v%%]]",
+        "[[iftags%%v%%]]SECRET[[/iftags]]",
+        "[%%v%%[iftags +missing]]SECRET[[/iftags]]",
+        "[[if%%v%%tags +missing]]SECRET[[/iftags]]",
+        "[[iftags +missing]%%v%%]SECRET[[/iftags]]",
+        "[[iftags +missing]]SECRET[[/iftags]%%v%%]",
+        "[[ifcategory%%v%% +missing]]SECRET[[/ifcategory%%v%%]]",
+    ] {
+        let source = root(input)
+            .substitute_row_values(&[("v", "")], 256)
+            .unwrap();
+        assert_literal_gate(&source);
+    }
+
+    let trusted_head = root("[[iftags %%v%%-missing]]VISIBLE[[/iftags]]")
+        .substitute_row_values(&[("v", "")], 256)
+        .unwrap();
+    assert_eq!(resolve(&trusted_head).text(), "VISIBLE");
 }
 
 #[test]

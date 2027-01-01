@@ -378,12 +378,11 @@ fn parse_wikidot_math_head(text: &str) -> Option<(Option<&str>, Option<&str>)> {
     Some((name, environment))
 }
 
-fn wikidot_math_crosses_bold_owner(parser: &Parser<'_, '_>, body: &str) -> bool {
+pub(crate) fn wikidot_math_crosses_bold_owner_parts(body: &str, suffix: &str) -> bool {
     if wikidot_unclosed_block_depth(body, "bold") == 0 {
         return false;
     }
 
-    let suffix = &parser.full_text().inner()[parser.current().span_start()..];
     let suffix = suffix.trim_start_matches([' ', '\t', '\r', '\n', '\0']);
     let Some(close) = suffix.strip_prefix("[[/") else {
         return false;
@@ -392,6 +391,11 @@ fn wikidot_math_crosses_bold_owner(parser: &Parser<'_, '_>, body: &str) -> bool 
         return false;
     };
     close[..end].trim().eq_ignore_ascii_case("bold")
+}
+
+fn wikidot_math_crosses_bold_owner(parser: &Parser<'_, '_>, body: &str) -> bool {
+    let suffix = &parser.full_text().inner()[parser.current().span_start()..];
+    wikidot_math_crosses_bold_owner_parts(body, suffix)
 }
 
 fn wikidot_unclosed_block_depth(source: &str, block_name: &str) -> usize {
@@ -448,7 +452,7 @@ fn contains_forbidden_latex_command(bytes: &[u8]) -> bool {
     false
 }
 
-fn wikidot_math_has_forbidden_latex(body: &str) -> bool {
+pub(crate) fn wikidot_math_has_forbidden_latex(body: &str) -> bool {
     let mut masked = crate::wikidot_raw_escape::raw_escapes(body);
     masked.extend(crate::wikidot_raw_escape::rawold_escapes(body));
     if masked.is_empty() {

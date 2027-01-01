@@ -636,6 +636,10 @@ fn legacy_serialized_resource_nodes_keep_safe_fallbacks() {
                 url: cow!("https://example.test/"),
                 html: cow!("<iframe src=\"https://example.test/\"></iframe>"),
             }))]),
+            Element::Embed(Box::new(Embed::Iframe {
+                url: cow!("https://example.test/"),
+                html: cow!("<iframe src=\"vbscript:void(0)\"></iframe>"),
+            })),
             Element::Iframe {
                 url: Box::new(cow!("vbscript:void(0)")),
                 attributes: AttributeMap::new(),

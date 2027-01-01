@@ -620,12 +620,14 @@ fn collect_wikidot_form_ranges(
 fn collect_wikidot_html_ranges(
     syntax: &str,
     excluded: &[Range<usize>],
+    comments: &[Range<usize>],
     html_closers: &[(usize, usize)],
 ) -> Vec<Range<usize>> {
     let bytes = syntax.as_bytes();
     let mut ranges = Vec::new();
     let mut cursor = 0usize;
     let mut ex_idx = 0usize;
+    let mut comment_idx = 0usize;
     let mut html_ci = 0usize;
     let mut bibliography_depth = 0usize;
     let mut after_footnote_close = false;
@@ -640,6 +642,20 @@ fn collect_wikidot_html_ranges(
             .is_some_and(|range| range.end <= cursor)
         {
             ex_idx += 1;
+        }
+        while comments
+            .get(comment_idx)
+            .is_some_and(|range| range.end <= cursor)
+        {
+            comment_idx += 1;
+        }
+        if let Some(range) = comments
+            .get(comment_idx)
+            .filter(|range| range.start <= cursor)
+        {
+            cursor = range.end;
+            after_footnote_close = false;
+            continue;
         }
         if let Some(range) = excluded.get(ex_idx).filter(|range| range.start <= cursor) {
             cursor = range.end;
@@ -661,6 +677,7 @@ fn collect_wikidot_html_ranges(
                     after_footnote_close = false;
                     continue;
                 }
+
                 if at_line_start && exact_marker_at(syntax, cursor, "[[bibliography]]") {
                     bibliography_depth += 1;
                     cursor += "[[bibliography]]".len();
@@ -701,6 +718,28 @@ fn collect_wikidot_html_ranges(
     ranges
 }
 
+fn wikidot_comment_ranges(syntax: &str, closers: &[usize]) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    let mut closer_idx = 0usize;
+    while let Some(rel) = syntax[cursor..].find("[!--") {
+        let start = cursor + rel;
+        while closers
+            .get(closer_idx)
+            .is_some_and(|&close| close < start + 4)
+        {
+            closer_idx += 1;
+        }
+        let Some(&close) = closers.get(closer_idx) else {
+            break;
+        };
+        ranges.push(start..close + 3);
+        cursor = close + 3;
+        closer_idx += 1;
+    }
+    ranges
+}
+
 fn find_opaque_blocks(
     syntax: &str,
     layout: Layout,
@@ -724,17 +763,30 @@ fn find_opaque_blocks(
         } else {
             code_ranges
         };
+        let comments = wikidot_comment_ranges(syntax, &closers.comment);
+        let raw_ranges: Vec<Range<usize>> = raw_spans(syntax, &code_and_form)
+            .into_iter()
+            .map(|span| span.start..span.end)
+            .collect();
+        let pre_html_excluded = merge_sorted_ranges(&code_and_form, &raw_ranges);
         filter_closers_outside(&mut closers.html, &code_and_form);
+        filter_closers_outside(&mut closers.html, &raw_ranges);
         let code_form_html = if !closers.html.is_empty()
             && (!closers.math.is_empty() || !closers.comment.is_empty())
         {
-            let html_ranges =
-                collect_wikidot_html_ranges(syntax, &code_and_form, &closers.html);
+            let html_ranges = collect_wikidot_html_ranges(
+                syntax,
+                &pre_html_excluded,
+                &comments,
+                &closers.html,
+            );
             merge_sorted_ranges(&code_and_form, &html_ranges)
         } else {
             code_and_form
         };
         filter_closers_outside(&mut closers.math, &code_form_html);
+        filter_closers_outside(&mut closers.math, &raw_ranges);
+        filter_closers_outside(&mut closers.embed, &raw_ranges);
         filter_offsets_outside(&mut closers.comment, &code_form_html);
         candidates
     } else {
@@ -745,6 +797,7 @@ fn find_opaque_blocks(
     let mut cursor = 0usize;
     let mut after_at = false;
     let mut after_footnote_close = false;
+    let mut in_footnote = false;
     let mut only_line_indent = true;
     let mut line_starts_with_quote = false;
     let mut bibliography_depth = 0usize;
@@ -752,6 +805,7 @@ fn find_opaque_blocks(
     let mut rbrackets = NextBytesCursor::new(bytes, b"]");
     let mut open_brackets = NextBytesCursor::new(bytes, b"[[");
     let mut close_brackets = NextBytesCursor::new(bytes, b"]]");
+    let mut footnote_closers = NextBytesCursor::new(bytes, b"[[/footnote]]");
     let mut linebreaks = NextLineBreakCursor::new(bytes);
     let mut html_ci = 0usize;
     let mut math_ci = 0usize;
@@ -880,7 +934,13 @@ fn find_opaque_blocks(
                             .next_at(cursor + 6)
                             .is_none_or(|lb| lb >= opener_end - 2)
                     };
-                    if head_valid {
+                    let rejected_footnote_math = legacy
+                        && in_footnote
+                        && !at_line_start
+                        && footnote_closers
+                            .next_at(opener_end)
+                            .is_none_or(|footnote_close| close_start > footnote_close);
+                    if head_valid && !rejected_footnote_math {
                         blocks.push(OpaqueBlock {
                             full: cursor..close_end,
                             body: opener_end..close_start,
@@ -936,6 +996,18 @@ fn find_opaque_blocks(
                     continue;
                 }
 
+                if legacy
+                    && let Some(footnote_end) =
+                        bracket_head_end(syntax, cursor, "footnote", &mut rbrackets)
+                {
+                    in_footnote = true;
+                    cursor = footnote_end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+
                 if at_line_start && exact_marker_at(syntax, cursor, "[[bibliography]]") {
                     bibliography_depth += 1;
                     cursor += "[[bibliography]]".len();
@@ -956,7 +1028,6 @@ fn find_opaque_blocks(
                     continue;
                 }
                 if legacy
-                    && !closers.html.is_empty()
                     && bytes[cursor..].starts_with(b"[[/footnote")
                     && let Some(end) = footnote_close_end(
                         cursor,
@@ -965,6 +1036,7 @@ fn find_opaque_blocks(
                     )
                 {
                     cursor = end;
+                    in_footnote = false;
                     after_at = false;
                     after_footnote_close = true;
                     only_line_indent = false;

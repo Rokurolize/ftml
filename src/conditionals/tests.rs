@@ -25,9 +25,13 @@ use crate::render::{Render, html::HtmlRender};
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tree::SyntaxTree;
 
+#[path = "tests/controls/tests.rs"]
 mod controls;
+#[path = "tests/linear_and_crossing/tests.rs"]
 mod linear_and_crossing;
+#[path = "tests/opaque_blocks/tests.rs"]
 mod opaque_blocks;
+#[path = "tests/raw_spans/tests.rs"]
 mod raw_spans;
 
 pub(super) const ROOT: SourceIdentity = SourceIdentity {

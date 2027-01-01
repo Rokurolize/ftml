@@ -95,6 +95,18 @@ fn opaque_lowering_scales_linearly_on_adversarial_inputs() {
         format!("{}[[/code]]%%v%%", "[[code \n".repeat(n)),
         format!("{}]] [[html]]%%v%%[[/html]]", "[[/footnote ".repeat(n)),
         format!("[[html]]\nx\n[[/html]]\n{}%%v%%", "[[html]]\n".repeat(n)),
+        format!(
+            "[[html]]\n@@\n[[/html]]\n@@\n{}%%v%%\n[[/html]]",
+            "x\n".repeat(n)
+        ),
+        format!(
+            "[!--\n[[html]]\n--]\n[[math]]\n{}%%v%%\n[[/math]]\n[[/html]]",
+            "x\n".repeat(n)
+        ),
+        format!(
+            "[[footnote]]see [[math]]{}%%v%%[[/footnote]]\n[[/math]]",
+            "x".repeat(n)
+        ),
         format!("[[math]]\nx\n[[/math]]\n{}%%v%%", "[[math]]\n".repeat(n)),
         format!("[[embed]]\nx\n[[/embed]]\n{}%%v%%", "[[embed]]\n".repeat(n)),
         format!("[[form]]\nx\n[[/form]]\n{}%%v%%", "[[form]]\n".repeat(n)),

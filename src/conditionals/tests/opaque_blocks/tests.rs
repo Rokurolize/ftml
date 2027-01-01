@@ -22,6 +22,72 @@ use crate::layout::Layout;
 use crate::tree::Element;
 
 #[test]
+fn raw_spans_do_not_close_enclosing_opaque_blocks() {
+    let cases = [
+        (
+            "[[html]]\n@@\n[[/html]]\n@@\n%%v%%\n[[/html]]",
+            Layout::Wikidot,
+        ),
+        (
+            "[[html]]\n@@\n[[/html]]\n@@\n%%v%%\n[[/html]]",
+            Layout::Wikijump,
+        ),
+        ("[[html]]\n@<[[/html]]>@\n%%v%%\n[[/html]]", Layout::Wikidot),
+        (
+            "[[math]]\n@@\n[[/math]]\n@@\n%%v%%\n[[/math]]",
+            Layout::Wikidot,
+        ),
+        (
+            "[[math]]\n@@\n[[/math]]\n@@\n%%v%%\n[[/math]]",
+            Layout::Wikijump,
+        ),
+        (
+            "[[embed]]\n@@\n[[/embed]]\n@@\n%%v%%\n[[/embed]]",
+            Layout::Wikidot,
+        ),
+    ];
+    for (template, layout) in cases {
+        let source = root(template)
+            .substitute_row_values(&[("v", "[[module Rate]]")], 512)
+            .unwrap();
+        let (lowered, _, _, html) = parse_and_render_raw(&source, layout, true);
+        assert!(lowered.contains("[[/"), "{layout:?}: {lowered:?}");
+        assert!(
+            !html.contains("page-rate-widget-box"),
+            "{layout:?}: {html:?}"
+        );
+    }
+}
+
+#[test]
+fn rejected_midline_footnote_math_keeps_replacement_as_prose() {
+    let source = root("[[footnote]]see [[math]]%%v%%[[/footnote]]\n[[/math]]")
+        .substitute_row_values(&[("v", "[[module Rate]]")], 512)
+        .unwrap();
+    let (lowered, _, _, html) = parse_and_render_raw(&source, Layout::Wikidot, true);
+    assert!(
+        lowered.contains("@<&#91;&#91;&#109;&#111;&#100;&#117;&#108;&#101;&#32;&#82;&#97;&#116;&#101;&#93;&#93;>@"),
+        "{lowered:?}"
+    );
+    assert!(!html.contains("page-rate-widget-box"), "{html:?}");
+}
+
+#[test]
+fn comment_hidden_html_opener_does_not_claim_later_math_closer() {
+    let source = root("[!--\n[[html]]\n--]\n[[math]]\n%%v%%\n[[/math]]\n[[/html]]")
+        .substitute_row_values(&[("v", "[[module Rate]]")], 512)
+        .unwrap();
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let (lowered, _, _, html) = parse_and_render_raw(&source, layout, true);
+        assert!(
+            !html.contains("page-rate-widget-box"),
+            "{layout:?}: {html:?}"
+        );
+        assert!(lowered.contains("[[/math]]"), "{layout:?}: {lowered:?}");
+    }
+}
+
+#[test]
 fn opaque_blocks_preserve_inner_raw_text_and_block_breakouts() {
     for layout in [Layout::Wikidot, Layout::Wikijump] {
         let code = root("[[code]]\n@<%%v%%>@\n[[/code]]")

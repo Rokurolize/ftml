@@ -19,6 +19,15 @@ fn authored_split(source: &str, split: usize) -> DelayedInput<'_> {
     .unwrap()
 }
 
+fn generated_segment(range: Range<usize>) -> InputSegment {
+    InputSegment::generated(GeneratedInput {
+        source_range: range,
+        id: SlotId::new(9),
+        kind: GeneratedKind::PageLink,
+        occurrence: 0,
+    })
+}
+
 fn settings() -> WikitextSettings {
     WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot)
 }
@@ -299,6 +308,53 @@ fn control_nodes_survive_ownership_conversion_and_reject_direct_render_binding()
             Err(DelayedError::UnresolvedGeneratedOwner)
         ));
     }
+}
+
+#[test]
+fn row_output_covers_generated_ranges_and_segment_cursor_rewinds() {
+    let source = "abcd";
+    let source_segments = [
+        InputSegment::text(0..1, TextOrigin::Authored),
+        generated_segment(1..2),
+        InputSegment::text(2..3, TextOrigin::Authored),
+        InputSegment::text(3..4, TextOrigin::Authored),
+    ];
+    let values = HashMap::new();
+    let mut output = RowOutput {
+        source,
+        source_segments: &source_segments,
+        values: &values,
+        text: source.to_owned(),
+        segments: vec![
+            InputSegment::text(0..1, TextOrigin::Authored),
+            generated_segment(1..2),
+            InputSegment::text(2..3, TextOrigin::Authored),
+            InputSegment::text(3..4, TextOrigin::Authored),
+        ],
+        segment_cursor: 0,
+    };
+    output.make_runtime_scalar(0..3);
+    output.make_runtime_scalar(0..1);
+    assert!(!output.has_runtime_literal(1..2));
+    output.segments[1] = InputSegment::text(1..2, TextOrigin::RuntimeLiteral);
+    assert!(output.has_runtime_literal(1..2));
+
+    let rewind_segments = [
+        InputSegment::text(0..1, TextOrigin::Authored),
+        generated_segment(1..2),
+        InputSegment::text(2..3, TextOrigin::Authored),
+    ];
+    let mut rewind_output = RowOutput {
+        source: "abc",
+        source_segments: &rewind_segments,
+        values: &values,
+        text: String::new(),
+        segments: Vec::new(),
+        segment_cursor: 0,
+    };
+    rewind_output.copy(2..3, None, false).unwrap();
+    rewind_output.copy(1..2, None, false).unwrap();
+    assert_eq!(rewind_output.segments.len(), 2);
 }
 
 #[cfg(feature = "html")]

@@ -484,9 +484,7 @@ fn scan_replacements(
                 scan_budget,
             ),
             ParserFunctionKind::Unsupported
-            | ParserFunctionKind::UnsupportedEmptyName => {
-                resolve_unsupported_candidate(source, candidate, scan_budget)
-            }
+            | ParserFunctionKind::UnsupportedEmptyName => ScanResult::NotFound,
             ParserFunctionKind::WrongCase => {
                 resolve_empty_candidate(source, candidate, literal_regions, scan_budget)
             }
@@ -1045,14 +1043,6 @@ fn resolve_expression_candidate(
     ScanResult::Found((close_start + 2, FunctionValue::Generated(replacement)))
 }
 
-fn resolve_unsupported_candidate(
-    _source: &str,
-    _candidate: ParserFunctionCandidate,
-    _scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, FunctionValue)> {
-    ScanResult::NotFound
-}
-
 fn resolve_empty_candidate(
     source: &str,
     candidate: ParserFunctionCandidate,
@@ -1498,6 +1488,29 @@ fn guard_synthesized_raw_seams(
 #[cfg(all(test, feature = "html"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_pass_keeps_legacy_invalid_candidate_recovery() {
+        let options = WikidotParserFunctionOptions::default();
+        assert_eq!(
+            resolve_wikidot_parser_functions_with_options(
+                "[[#IF test | yes | no]] [[#unsupported x]]",
+                options,
+            ),
+            " [[#unsupported x]]",
+        );
+        assert_eq!(
+            resolve_wikidot_parser_functions_with_options(
+                "[[#if [[#ifexpr [[a href=\"/x\" | link]]tail",
+                options,
+            ),
+            "tail",
+        );
+
+        let mut guarded = "[[#if 1 | @@]]@@".to_owned();
+        substitute_wikidot(&mut guarded);
+        assert_eq!(guarded, "[[@@@@#if 1 | @@]]@@");
+    }
 
     #[test]
     fn resolves_expr_ifexpr_and_simple_if() {

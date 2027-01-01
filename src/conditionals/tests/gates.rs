@@ -273,3 +273,34 @@ fn complex_gates_preserve_malformed_and_opaque_boundaries() {
     let blocked = root("[[iftags -x,-]]one[[/iftags]][[iftags a;b]]two[[/iftags]]");
     assert_eq!(resolve(&blocked).text(), "one");
 }
+
+#[test]
+fn ambiguous_documentation_reveal_preserves_the_region_before_comment_pruning() {
+    let mismatched =
+        DOCUMENTATION.replace("[[iftags +コンポーネント]][!-", "[[iftags +other]][!-");
+    let mut input = ComposedSource::generated("前");
+    input.append(&root("\n"));
+    input.append(&root(&mismatched));
+    let selected = super::super::comments::select_documentation(
+        &input,
+        ConditionalPolicy::default(),
+    );
+    assert_eq!(selected.text(), input.text());
+    assert_origins(&selected);
+}
+
+#[test]
+fn invalid_module_heads_stay_available_to_the_gate_scanner() {
+    let input = root(concat!(
+        "[[iftags -hide]]\n",
+        "[[module ]]\n",
+        "[[module name?]]\n",
+        "[[module example]]  \n",
+        "[[module Rate]] inline\n",
+        "[[module example]] inline\n",
+        "可見[[/iftags]]",
+    ));
+    let output = resolve(&input);
+    assert!(output.text().ends_with("可見"));
+    assert!(!output.text().contains("[[iftags"));
+}

@@ -219,3 +219,20 @@ fn deferred_comments_and_whitespace_seams_survive_source_local_pass() {
 fn unfinalized_text_cannot_be_lowered_for_parsing() {
     let _ = root("[[iftags -x]]").wikitext_for_parse();
 }
+
+#[test]
+fn orphan_closers_and_nested_unresolved_comment_branches_recover_locally() {
+    let source = root(concat!(
+        "orphan --]\n",
+        "[!-- {$one}]\n先 --]suffix\n",
+        "[!-- {$outer}]\n[!-- {$inner}]\n[!----]\n",
+        "[!{$outer} --]\n後",
+    ));
+    assert_eq!(resolve(&source).text(), "orphan --]\nsuffix\n後");
+
+    let mut split = root("前[");
+    split.append(&ComposedSource::authored("[module Rate]]", include(2)));
+    let output = resolve(&split);
+    assert_eq!(output.text(), "前[[module Rate]]");
+    assert!(!output.wikitext_for_parse().contains("[[module"));
+}

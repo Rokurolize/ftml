@@ -251,7 +251,11 @@ fn collect_unclosed_template_blocks(
             ranges.push(open..source.len());
             break;
         };
-        cursor = body_start + relative_close + close.len();
+        let end = body_start + relative_close + close.len();
+        if name == "raw" {
+            ranges.push(open..end);
+        }
+        cursor = end;
     }
 }
 

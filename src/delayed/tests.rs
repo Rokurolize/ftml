@@ -117,6 +117,7 @@ fn list_pages_template_literal_owners_leave_later_sections_active() {
         "@@{{@@ {{ [[body]]x[[/body]] }}",
         "{{ [[body]]x[[/body]] }} {{ [[head]]y[[/head]] }}",
         "[[code]]\n[[body]]x[[/body]]\n[[/code]]",
+        "[[raw]]\n[[body]]x[[/body]]\n[[/raw]]",
         "[[html]]\n[[body]]x[[/body]]\n[[/html]]",
     ] {
         let source = format!("界\n{source}\n[[body]]実[[/body]]");
@@ -135,6 +136,17 @@ fn list_pages_template_literal_owners_leave_later_sections_active() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn list_pages_template_closed_raw_block_owns_inner_sections() {
+    let source = "[[raw]]\n[[body]]HIDDEN[[/body]]\n[[/raw]]\n[[body]]VISIBLE[[/body]]";
+    let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    let template = parse_list_pages_template(source, &settings);
+    assert_eq!(
+        template.body.as_ref().map(|range| &source[range.clone()]),
+        Some("VISIBLE")
+    );
 }
 
 #[cfg(feature = "html")]

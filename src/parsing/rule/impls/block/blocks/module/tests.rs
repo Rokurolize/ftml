@@ -177,6 +177,21 @@ fn list_pages_unterminated_head_recovers_camel_case_arguments() {
                         || arguments.iter().any(|argument| argument.name == "tags")))),
             "{source}: {tree:#?}"
         );
+        if source.contains("prependLine") {
+            let [item] = modules.as_slice() else {
+                panic!("{source}: {tree:#?}");
+            };
+            let Module::ListPages { arguments, .. } = &item.module else {
+                panic!("{source}: {tree:#?}");
+            };
+            assert!(
+                arguments
+                    .iter()
+                    .any(|argument| argument.name == "prependLine"
+                        && argument.value == "row"),
+                "{source}: {arguments:#?}"
+            );
+        }
     }
 }
 

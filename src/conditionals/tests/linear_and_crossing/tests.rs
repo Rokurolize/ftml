@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/linear_and_crossing.rs
+ * conditionals/tests/linear_and_crossing/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -92,6 +92,12 @@ fn opaque_lowering_scales_linearly_on_adversarial_inputs() {
     let inputs = [
         format!("{}[[/html]]%%v%%", "[[html \n".repeat(n)),
         format!("{}[[/math]]%%v%%", "[[math \n".repeat(n)),
+        format!(
+            "{}{}]]\n%%v%%\n[[/math]]",
+            "[[math ".repeat(n),
+            "\u{3000} ".repeat(n),
+        ),
+        format!("[!-- {} %%v%% --]", "``'x ".repeat(n)),
         format!("{}[[/code]]%%v%%", "[[code \n".repeat(n)),
         format!("{}]] [[html]]%%v%%[[/html]]", "[[/footnote ".repeat(n)),
         format!("[[html]]\nx\n[[/html]]\n{}%%v%%", "[[html]]\n".repeat(n)),

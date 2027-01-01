@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/opaque_blocks.rs
+ * conditionals/tests/opaque_blocks/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -74,16 +74,18 @@ fn rejected_midline_footnote_math_keeps_replacement_as_prose() {
 
 #[test]
 fn comment_hidden_html_opener_does_not_claim_later_math_closer() {
-    let source = root("[!--\n[[html]]\n--]\n[[math]]\n%%v%%\n[[/math]]\n[[/html]]")
-        .substitute_row_values(&[("v", "[[module Rate]]")], 512)
-        .unwrap();
+    let source = root(
+        "[!--\n[[html\n class=\"box\"]]\n--]\n[[math]]\n%%v%%\n[[/math]]\n[[/html]]",
+    )
+    .substitute_row_values(&[("v", "x+1")], 512)
+    .unwrap();
     for layout in [Layout::Wikidot, Layout::Wikijump] {
-        let (lowered, _, _, html) = parse_and_render_raw(&source, layout, true);
-        assert!(
-            !html.contains("page-rate-widget-box"),
-            "{layout:?}: {html:?}"
-        );
-        assert!(lowered.contains("[[/math]]"), "{layout:?}: {lowered:?}");
+        let (_, _, tree, _, html) = parse_tree_raw(&source, layout, true);
+        let latex = tree.elements.iter().find_map(|element| match element {
+            Element::Math(math) => Some(math.latex_source.as_ref()),
+            _ => None,
+        });
+        assert_eq!(latex, Some("x+1"), "{layout:?}: {html:?}");
     }
 }
 

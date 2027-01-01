@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/mod.rs
+ * conditionals/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -31,6 +31,8 @@ mod controls;
 mod linear_and_crossing;
 #[path = "tests/opaque_blocks/tests.rs"]
 mod opaque_blocks;
+#[path = "tests/parser_boundaries/tests.rs"]
+mod parser_boundaries;
 #[path = "tests/raw_spans/tests.rs"]
 mod raw_spans;
 

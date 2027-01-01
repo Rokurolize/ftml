@@ -70,6 +70,8 @@ struct OpaqueBlock {
 struct SyntaxClosers {
     html: Vec<(usize, usize)>,
     math: Vec<(usize, usize)>,
+    textual_math: Vec<(usize, usize)>,
+    last_own_line_math: Option<usize>,
     embed: Vec<(usize, usize)>,
     form: Vec<(usize, usize)>,
     code: Vec<(usize, usize)>,
@@ -464,6 +466,15 @@ fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
                 closers.html.push((start, end));
             }
         } else if word.eq_ignore_ascii_case("math") {
+            if legacy {
+                closers.textual_math.push((start, end));
+                if start > 0 && bytes[start - 1] == b'\n' {
+                    let tail = syntax[end..].trim_start_matches([' ', '\t']);
+                    if tail.is_empty() || tail.starts_with(['\n', '\r']) {
+                        closers.last_own_line_math = Some(start);
+                    }
+                }
+            }
             if !legacy
                 || (start > 0
                     && bytes[start - 1] == b'\n'
@@ -718,24 +729,38 @@ fn collect_wikidot_html_ranges(
     ranges
 }
 
-fn wikidot_comment_ranges(syntax: &str, closers: &[usize]) -> Vec<Range<usize>> {
+fn wikidot_comment_ranges(
+    syntax: &str,
+    closers: &[usize],
+    excluded: &[Range<usize>],
+) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut cursor = 0usize;
-    let mut closer_idx = 0usize;
+    let mut cursor = 0;
+    let mut closer_idx = 0;
+    let mut excluded_idx = 0;
     while let Some(rel) = syntax[cursor..].find("[!--") {
         let start = cursor + rel;
-        while closers
-            .get(closer_idx)
-            .is_some_and(|&close| close < start + 4)
+        note_scan_step(1);
+        while excluded
+            .get(excluded_idx)
+            .is_some_and(|range| range.end <= start)
         {
-            closer_idx += 1;
+            excluded_idx += 1;
         }
-        let Some(&close) = closers.get(closer_idx) else {
+        if let Some(range) = excluded
+            .get(excluded_idx)
+            .filter(|range| range.start <= start)
+        {
+            cursor = range.end;
+            continue;
+        }
+        let Some(close) = next_offset(closers, &mut closer_idx, start + 4) else {
             break;
         };
-        ranges.push(start..close + 3);
         cursor = close + 3;
-        closer_idx += 1;
+        if !crate::preproc::comment_has_raw_escape(&syntax[start..cursor]) {
+            ranges.push(start..cursor);
+        }
     }
     ranges
 }
@@ -747,6 +772,7 @@ fn find_opaque_blocks(
 ) -> Vec<OpaqueBlock> {
     let bytes = syntax.as_bytes();
     let legacy = layout.legacy();
+    let mut comments = Vec::new();
     let code_candidates = if legacy {
         let candidates = crate::wikidot_code::candidates(syntax);
         let code_ranges =
@@ -763,14 +789,14 @@ fn find_opaque_blocks(
         } else {
             code_ranges
         };
-        let comments = wikidot_comment_ranges(syntax, &closers.comment);
         let raw_ranges: Vec<Range<usize>> = raw_spans(syntax, &code_and_form)
             .into_iter()
             .map(|span| span.start..span.end)
             .collect();
         let pre_html_excluded = merge_sorted_ranges(&code_and_form, &raw_ranges);
         filter_closers_outside(&mut closers.html, &code_and_form);
-        filter_closers_outside(&mut closers.html, &raw_ranges);
+        filter_offsets_outside(&mut closers.comment, &pre_html_excluded);
+        comments = wikidot_comment_ranges(syntax, &closers.comment, &pre_html_excluded);
         let code_form_html = if !closers.html.is_empty()
             && (!closers.math.is_empty() || !closers.comment.is_empty())
         {
@@ -785,9 +811,6 @@ fn find_opaque_blocks(
             code_and_form
         };
         filter_closers_outside(&mut closers.math, &code_form_html);
-        filter_closers_outside(&mut closers.math, &raw_ranges);
-        filter_closers_outside(&mut closers.embed, &raw_ranges);
-        filter_offsets_outside(&mut closers.comment, &code_form_html);
         candidates
     } else {
         std::collections::BTreeMap::new()
@@ -805,7 +828,14 @@ fn find_opaque_blocks(
     let mut rbrackets = NextBytesCursor::new(bytes, b"]");
     let mut open_brackets = NextBytesCursor::new(bytes, b"[[");
     let mut close_brackets = NextBytesCursor::new(bytes, b"]]");
-    let mut footnote_closers = NextBytesCursor::new(bytes, b"[[/footnote]]");
+    let lowercase = legacy.then(|| syntax.to_ascii_lowercase());
+    let mut footnote_closers = NextBytesCursor::new(
+        lowercase.as_deref().unwrap_or(syntax).as_bytes(),
+        b"[[/footnote]]",
+    );
+    let mut textual_math_ci = 0;
+    let mut math_head_end = 0;
+    let mut trimmed_math_head_end = 0;
     let mut linebreaks = NextLineBreakCursor::new(bytes);
     let mut html_ci = 0usize;
     let mut math_ci = 0usize;
@@ -852,9 +882,21 @@ fn find_opaque_blocks(
                 cursor += 1;
             }
             b'[' if bytes[cursor..].starts_with(b"[!--") => {
-                if let Some(close) =
+                let close = if legacy {
+                    while comments
+                        .get(comment_ci)
+                        .is_some_and(|range| range.start < cursor)
+                    {
+                        comment_ci += 1;
+                    }
+                    comments
+                        .get(comment_ci)
+                        .filter(|range| range.start == cursor)
+                        .map(|range| range.end - 3)
+                } else {
                     next_offset(&closers.comment, &mut comment_ci, cursor + 4)
-                {
+                };
+                if let Some(close) = close {
                     let end = close + 3;
                     blocks.push(OpaqueBlock {
                         full: cursor..end,
@@ -928,7 +970,17 @@ fn find_opaque_blocks(
                         next_closer(&closers.math, &mut math_ci, opener_end)
                 {
                     let head_valid = if legacy {
-                        is_valid_wikidot_math_head(&syntax[cursor + 6..opener_end - 2])
+                        let start = cursor + "[[math".len();
+                        let end = opener_end - 2;
+                        if math_head_end != end {
+                            math_head_end = end;
+                            let trimmed = syntax[start..end].trim_end();
+                            trimmed_math_head_end = start + trimmed.len();
+                            note_scan_step(end - trimmed_math_head_end);
+                        }
+                        is_valid_wikidot_math_head(
+                            &syntax[start..trimmed_math_head_end.max(start)],
+                        )
                     } else {
                         linebreaks
                             .next_at(cursor + 6)
@@ -936,10 +988,33 @@ fn find_opaque_blocks(
                     };
                     let rejected_footnote_math = legacy
                         && in_footnote
-                        && !at_line_start
-                        && footnote_closers
-                            .next_at(opener_end)
-                            .is_none_or(|footnote_close| close_start > footnote_close);
+                        && next_closer(
+                            &closers.textual_math,
+                            &mut textual_math_ci,
+                            cursor + "[[math".len(),
+                        )
+                        .is_some_and(
+                            |(first_start, first_end)| {
+                                let adjacent = syntax[first_end..]
+                                    .get(.."[[/footnote]]".len())
+                                    .is_some_and(|tail| {
+                                        tail.eq_ignore_ascii_case("[[/footnote]]")
+                                    });
+                                if at_line_start {
+                                    adjacent
+                                        && closers
+                                            .last_own_line_math
+                                            .is_none_or(|last| last <= first_start)
+                                } else {
+                                    adjacent
+                                        || footnote_closers
+                                            .next_at(cursor + "[[math".len())
+                                            .is_some_and(|footnote_close| {
+                                                first_start > footnote_close
+                                            })
+                                }
+                            },
+                        );
                     if head_valid && !rejected_footnote_math {
                         blocks.push(OpaqueBlock {
                             full: cursor..close_end,
@@ -1111,7 +1186,8 @@ fn wikidot_embed_opener_end(syntax: &str, start: usize) -> Option<usize> {
 }
 
 fn is_valid_wikidot_math_head(text: &str) -> bool {
-    let mut rest = text.trim();
+    let mut rest = text.trim_start();
+    note_scan_step(text.len() - rest.len() + 1);
     if rest.is_empty() {
         return true;
     }
@@ -1125,6 +1201,7 @@ fn is_valid_wikidot_math_head(text: &str) -> bool {
             .bytes()
             .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
             .count();
+        note_scan_step(length);
         let after = &rest[length..];
         if after.is_empty() {
             return true;
@@ -1135,11 +1212,14 @@ fn is_valid_wikidot_math_head(text: &str) -> bool {
     }
 
     loop {
-        rest = rest.trim_start_matches(is_math_head_whitespace);
+        let trimmed = rest.trim_start_matches(is_math_head_whitespace);
+        note_scan_step(rest.len() - trimmed.len());
+        rest = trimmed;
         if rest.is_empty() {
             return true;
         }
         let key_length = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        note_scan_step(key_length + 1);
         if key_length == 0 {
             return false;
         }
@@ -1147,7 +1227,9 @@ fn is_valid_wikidot_math_head(text: &str) -> bool {
         let Some(after_eq) = rest.strip_prefix("=\"") else {
             return false;
         };
-        let Some(end) = after_eq.find('"') else {
+        let close = after_eq.find('"');
+        note_scan_step(close.map_or(after_eq.len(), |end| end + 1));
+        let Some(end) = close else {
             return false;
         };
         rest = &after_eq[end + 1..];

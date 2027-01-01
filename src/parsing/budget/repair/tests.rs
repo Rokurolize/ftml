@@ -1,5 +1,5 @@
 /*
- * parsing/budget/repair_tests.rs
+ * parsing/budget/repair/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team

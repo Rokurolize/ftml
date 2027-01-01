@@ -204,6 +204,7 @@ pub(crate) fn preprocess_and_parse_with_diagnostic_source(
 }
 
 #[cfg(test)]
+#[path = "budget/repair/tests.rs"]
 mod repair_tests;
 #[cfg(test)]
 mod tests;

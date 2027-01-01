@@ -17,7 +17,7 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
-use super::{parse_and_render, parse_and_render_raw, parse_tree_raw, root};
+use super::{parse_and_render, parse_and_render_raw, parse_tree_raw, resolve, root};
 use crate::{layout::Layout, tree::Element};
 
 #[test]
@@ -101,6 +101,80 @@ fn comments_with_kept_raw_escapes_encode_scalars() {
             assert!(!html.contains("<strong>marker</strong>"), "{html}");
         }
     }
+}
+
+#[test]
+fn rejected_math_and_kept_comments_do_not_expose_scalar_block_syntax() {
+    for (template, value) in [
+        (
+            "[[math]]\n%%v%%\n[[/math]]",
+            "\\include{x}\n[[module Rate]]",
+        ),
+        (
+            "[[math]]\n%%v%%\n[[/math]]\n[[/bold]]",
+            "[[bold]]\n[[module Rate]]",
+        ),
+        (
+            "[!-- @@x@@\n[[code]]\n--]\n%%v%%\n[[/code]]",
+            "[[module Rate]]",
+        ),
+        (
+            "[!-- @@x@@\n[[html]]\n--]\n%%v%%\n[[/html]]",
+            "[[module Rate]]",
+        ),
+    ] {
+        let source = root(template)
+            .substitute_row_values(&[("v", value)], 1024)
+            .unwrap();
+        let (_, _, _, html) =
+            if template.contains("[[/bold]]") || template.contains("[!--") {
+                parse_and_render_raw(&source, Layout::Wikidot, true)
+            } else {
+                parse_and_render(&source, Layout::Wikidot)
+            };
+        assert!(!html.contains("page-rate-widget-box"), "{template}: {html}");
+    }
+}
+
+#[test]
+fn rejected_math_scanning_scales_linearly() {
+    use super::super::lowering;
+
+    let mut bold_index = 0;
+    assert!(!lowering::rejected_wikidot_math(
+        "x",
+        "[[/italic]][[/bold]]",
+        0..1,
+        0,
+        &[(11, 20)],
+        &mut bold_index,
+    ));
+
+    for source in [
+        "[[math]]\nx\n[[/math]]\n[[/italic]]",
+        "[[math]]\nx\n[[/math]]\n[[/italic]]\n[[/bold]]",
+    ] {
+        let composed = resolve(&root(source));
+        let lowered = composed
+            .wikitext_for_parse_for_layout(Layout::Wikidot)
+            .into_owned();
+        assert!(lowered.contains("[[math]]\nx\n[[/math]]"));
+    }
+
+    let measure = |count: usize| {
+        let template = "[[math]]\n%%v%%\n[[/math]]\n".repeat(count);
+        let source = root(&template)
+            .substitute_row_values(&[("v", "\\include{x}")], count * 64)
+            .unwrap();
+        let output = resolve(&source);
+        lowering::reset_scan_steps();
+        output.wikitext_for_parse_for_layout(Layout::Wikidot);
+        lowering::scan_steps()
+    };
+
+    let small = measure(64);
+    let large = measure(128);
+    assert!(large <= small * 3, "small={small}, large={large}");
 }
 
 #[test]

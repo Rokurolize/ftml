@@ -57,6 +57,7 @@ enum OpaqueKind {
     Embed,
     Form,
     Comment,
+    KeptComment,
 }
 
 #[derive(Clone)]
@@ -74,6 +75,7 @@ struct SyntaxClosers {
     last_own_line_math: Option<usize>,
     embed: Vec<(usize, usize)>,
     form: Vec<(usize, usize)>,
+    bold: Vec<(usize, usize)>,
     code: Vec<(usize, usize)>,
     raw: Vec<(usize, usize)>,
     comment: Vec<usize>,
@@ -159,7 +161,7 @@ pub(super) fn lower_for_parse(
     let text = source.text();
     let encoded = build_encode_mask(source, syntax);
     let mut closers = index_closers(syntax, layout);
-    let blocks = find_opaque_blocks(syntax, layout, &mut closers);
+    let blocks = find_opaque_blocks(text, syntax, layout, &mut closers);
     debug_assert!(
         blocks
             .windows(2)
@@ -175,7 +177,21 @@ pub(super) fn lower_for_parse(
     let raw_spans = raw_spans(syntax, &opaque_full);
     let raw_block_bodies =
         find_raw_block_bodies(syntax, &opaque_full, &raw_spans, &closers.raw);
-    let hazards = build_hazards(text, &blocks, &raw_block_bodies, &encoded);
+    let comment_raw_spans = if blocks
+        .iter()
+        .any(|block| block.kind == OpaqueKind::KeptComment)
+    {
+        crate::wikidot_raw_escape::raw_spans(syntax, &[])
+    } else {
+        Vec::new()
+    };
+    let hazards = build_hazards(
+        text,
+        &blocks,
+        &raw_block_bodies,
+        &comment_raw_spans,
+        &encoded,
+    );
 
     let mut output = String::with_capacity(text.len());
     let mut cursor = 0usize;
@@ -502,6 +518,8 @@ fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
             closers.code.push((start, end));
         } else if word.eq_ignore_ascii_case("raw") {
             closers.raw.push((start, end));
+        } else if word.eq_ignore_ascii_case("bold") {
+            closers.bold.push((start, end));
         }
     }
 
@@ -758,14 +776,13 @@ fn wikidot_comment_ranges(
             break;
         };
         cursor = close + 3;
-        if !crate::preproc::comment_has_raw_escape(&syntax[start..cursor]) {
-            ranges.push(start..cursor);
-        }
+        ranges.push(start..cursor);
     }
     ranges
 }
 
 fn find_opaque_blocks(
+    text: &str,
     syntax: &str,
     layout: Layout,
     closers: &mut SyntaxClosers,
@@ -841,6 +858,7 @@ fn find_opaque_blocks(
     let mut math_ci = 0usize;
     let mut embed_ci = 0usize;
     let mut form_ci = 0usize;
+    let mut bold_ci = 0usize;
     let mut code_ci = 0usize;
     let mut comment_ci = 0usize;
 
@@ -898,10 +916,16 @@ fn find_opaque_blocks(
                 };
                 if let Some(close) = close {
                     let end = close + 3;
+                    let kind =
+                        if crate::preproc::comment_has_raw_escape(&text[cursor..end]) {
+                            OpaqueKind::KeptComment
+                        } else {
+                            OpaqueKind::Comment
+                        };
                     blocks.push(OpaqueBlock {
                         full: cursor..end,
                         body: cursor + 4..close,
-                        kind: OpaqueKind::Comment,
+                        kind,
                     });
                     cursor = end;
                     after_at = false;
@@ -1015,7 +1039,16 @@ fn find_opaque_blocks(
                                 }
                             },
                         );
-                    if head_valid && !rejected_footnote_math {
+                    let rejected_math = legacy
+                        && rejected_wikidot_math(
+                            text,
+                            syntax,
+                            opener_end..close_start,
+                            close_end,
+                            &closers.bold,
+                            &mut bold_ci,
+                        );
+                    if head_valid && !rejected_footnote_math && !rejected_math {
                         blocks.push(OpaqueBlock {
                             full: cursor..close_end,
                             body: opener_end..close_start,
@@ -1279,6 +1312,49 @@ fn wikijump_form_opener_body_start(syntax: &str, start: usize) -> Option<usize> 
     }
 }
 
+pub(super) fn rejected_wikidot_math(
+    text: &str,
+    syntax: &str,
+    body: Range<usize>,
+    close_end: usize,
+    bold_closers: &[(usize, usize)],
+    bold_ci: &mut usize,
+) -> bool {
+    let body_text = text[body].trim();
+    note_scan_step(body_text.len().saturating_mul(2));
+    if crate::parsing::wikidot_math_has_forbidden_latex(body_text) {
+        return true;
+    }
+
+    let bytes = syntax.as_bytes();
+    let mut suffix_start = close_end;
+    while bytes
+        .get(suffix_start)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0))
+    {
+        note_scan_step(1);
+        suffix_start += 1;
+    }
+    if !bytes
+        .get(suffix_start..)
+        .is_some_and(|suffix| suffix.starts_with(b"[[/"))
+    {
+        return false;
+    }
+    let Some((bold_start, bold_end)) = next_closer(bold_closers, bold_ci, suffix_start)
+    else {
+        return false;
+    };
+    if bold_start != suffix_start {
+        return false;
+    }
+    note_scan_step(bold_end - bold_start);
+    crate::parsing::wikidot_math_crosses_bold_owner_parts(
+        body_text,
+        &syntax[bold_start..bold_end],
+    )
+}
+
 fn footnote_close_end(
     cursor: usize,
     open_brackets: &mut NextBytesCursor<'_>,
@@ -1457,6 +1533,7 @@ fn build_hazards(
     text: &str,
     blocks: &[OpaqueBlock],
     raw_block_bodies: &[Range<usize>],
+    raw_spans: &[RawSpan],
     encoded: &[bool],
 ) -> Vec<bool> {
     let mut hazards = vec![false; text.len()];
@@ -1507,7 +1584,19 @@ fn build_hazards(
                     &["/form", "code", "/code"],
                 );
             }
-            OpaqueKind::Comment => {
+            OpaqueKind::Comment | OpaqueKind::KeptComment => {
+                let mut raw_idx = 0usize;
+                for (offset, _) in text[block.body.clone()].char_indices() {
+                    let pos = block.body.start + offset;
+                    while raw_spans.get(raw_idx).is_some_and(|span| span.end <= pos) {
+                        raw_idx += 1;
+                    }
+                    let in_raw =
+                        raw_spans.get(raw_idx).is_some_and(|span| span.start <= pos);
+                    if block.kind == OpaqueKind::KeptComment && encoded[pos] && !in_raw {
+                        hazards[pos] = true;
+                    }
+                }
                 mark_literal_hazards(
                     text,
                     block.body.clone(),

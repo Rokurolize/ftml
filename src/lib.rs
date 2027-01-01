@@ -152,11 +152,16 @@ pub use self::preproc::{
 };
 pub use self::tokenizer::{Tokenization, tokenize};
 pub use self::utf16::Utf16IndexMap;
-pub use ftml_includes::{ScannedInclude, include, scan_includes};
+pub use ftml_includes::{
+    IncludeApplyError, IncludeOccurrence, IncludeScan, ScannedInclude, apply_includes,
+    include, scan_includes,
+};
 
 pub mod prelude {
     pub use super::data::{PageInfo, ScoreValue};
-    pub use super::includes::{Includer, ScannedInclude, include, scan_includes};
+    pub use super::includes::{
+        IncludeScan, Includer, ScannedInclude, apply_includes, include, scan_includes,
+    };
     pub use super::layout::Layout;
     pub use super::parsing::{ParseError, ParseResult, parse, parse_owned};
     pub use super::render::Render;

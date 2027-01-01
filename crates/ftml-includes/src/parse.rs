@@ -34,7 +34,7 @@ use ftml_core::data::{PageRef, PageRefParseError};
 use ftml_core::layout::Layout;
 use ftml_core::settings::WikitextSettings;
 use pest::Parser;
-use pest::iterators::Pairs;
+use pest::iterators::{Pair, Pairs};
 use std::borrow::Cow;
 
 /// The character set PHP's default `trim()` strips, which is what live applies
@@ -63,14 +63,14 @@ pub fn parse_include_block<'t>(
     text: &'t str,
     start: usize,
 ) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
-    parse_include_block_inner(text, start, false)
+    parse_include_block_inner(text, start, false).map(|(include, end, _)| (include, end))
 }
 
 pub(crate) fn parse_include_block_with_settings<'t>(
     text: &'t str,
     start: usize,
     settings: &WikitextSettings,
-) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
+) -> Result<(IncludeRef<'t>, usize, &'t str), IncludeParseError> {
     let allow_revision =
         settings.layout == Layout::Wikijump && !settings.mode.is_nav_content();
     parse_include_block_inner(text, start, allow_revision)
@@ -80,7 +80,7 @@ fn parse_include_block_inner<'t>(
     text: &'t str,
     start: usize,
     allow_revision: bool,
-) -> Result<(IncludeRef<'t>, usize), IncludeParseError> {
+) -> Result<(IncludeRef<'t>, usize, &'t str), IncludeParseError> {
     ftml_core::work::observe_input(text.len());
     match IncludeParser::parse(Rule::include, &text[start..]) {
         Ok(mut pairs) => {
@@ -89,9 +89,11 @@ fn parse_include_block_inner<'t>(
 
             debug!("Parsed include block");
 
-            let include = process_pairs(first.into_inner(), allow_revision)?;
+            let mut pairs = first.into_inner();
+            let target = pairs.next().ok_or(IncludeParseError)?;
+            let include = process_pairs(&target, pairs, allow_revision)?;
 
-            Ok((include, start + span.end()))
+            Ok((include, start + span.end(), target.as_str()))
         }
         Err(error) => {
             warn!("Include block was invalid: {error}");
@@ -100,11 +102,11 @@ fn parse_include_block_inner<'t>(
     }
 }
 
-fn process_pairs(
-    mut pairs: Pairs<Rule>,
+fn process_pairs<'t>(
+    target: &Pair<'t, Rule>,
+    mut pairs: Pairs<'t, Rule>,
     allow_revision: bool,
-) -> Result<IncludeRef, IncludeParseError> {
-    let target = pairs.next().ok_or(IncludeParseError)?;
+) -> Result<IncludeRef<'t>, IncludeParseError> {
     let page_raw = target.as_str();
     let (base_target, revision, section) = if target.as_rule() == Rule::empty_target {
         ("", None, None)
@@ -806,7 +808,7 @@ mod tests {
             ("[[include :site:cat:box{License}]]", "license"),
             ("[[include box{intro-1_a}]]", "intro-1_a"),
         ] {
-            let (include, _) = parse_include_block_with_settings(source, 0, &wikidot)
+            let (include, _, _) = parse_include_block_with_settings(source, 0, &wikidot)
                 .expect("valid section selector should parse");
             assert_eq!(include.section(), Some(expected), "{source}");
         }
@@ -823,7 +825,8 @@ mod tests {
         ] {
             let result = parse_include_block_with_settings(source, 0, &wikidot);
             if source == "[[include :site:box{1}]]" {
-                let (include, _) = result.expect("site pair with section should parse");
+                let (include, _, _) =
+                    result.expect("site pair with section should parse");
                 assert_eq!(include.page_ref(), &PageRef::page_and_site("site", "box"));
                 assert_eq!(include.section(), Some("1"));
             } else {

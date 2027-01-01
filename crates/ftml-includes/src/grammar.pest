@@ -29,7 +29,7 @@
 // Top-level rule
 // Live rejects any whitespace between "[[" and "include", so the opener is tight.
 include = {
-    SOI ~ // Because we slice from the start of an include block using regex
+    SOI ~
     "[[" ~ ^"include" ~ (empty_target ~ &include_end | whitespace ~
     page_ref ~
     (whitespace ~ stray_open_brackets? ~ argument_tail)?) ~
@@ -39,7 +39,7 @@ include = {
 empty_target = { ("  " | "\t") ~ (" " | "\t")* }
 
 include_end = _{
-    "]]" ~ &(NEWLINE | EOI)
+    "]]" ~ &(line_break | EOI)
 }
 
 argument_tail = {
@@ -62,13 +62,14 @@ page_ref = {
     (":" ~ site_name ~ ":")? ~ page_name |
     ":" ~ site_name ~ ":"
 }
-site_name = _{ (!(" " | "\n" | "\t" | "[" | "|" | "]" | ":" | "\"" | "'" | "\u{85}" | "\u{a0}") ~ ANY)+ }
-page_name = _{ (!(" " | "\n" | "\t" | "[" | "|" | "]" | "\"" | "'" | "\u{85}" | "\u{a0}") ~ ANY)+ }
+site_name = _{ (!(" " | line_break | "\t" | "[" | "|" | "]" | ":" | "\"" | "'" | "\u{85}" | "\u{a0}") ~ ANY)+ }
+page_name = _{ (!(" " | line_break | "\t" | "[" | "|" | "]" | "\"" | "'" | "\u{85}" | "\u{a0}") ~ ANY)+ }
 
 // Helpers
 
 comment = _{ "[!--" ~ (!("--]") ~ ANY)* ~ "--]" }
-space = _{ (" " | "\n" | "\t" | comment)+ }
-whitespace = _{ (" " | "\n" | "\t")+ }
+line_break = _{ "\r\n" | "\n" }
+space = _{ (" " | line_break | "\t" | comment)+ }
+whitespace = _{ (" " | line_break | "\t")+ }
 
 // vim: set fdm=marker foldlevel=0:

@@ -236,7 +236,7 @@ fn list_pages_default_row_follows_empty_and_code_owned_sections() {
     for (source, default_row) in [
         ("", true),
         ("[[body]] \n[[/body]]", true),
-        ("[[code]]\n[[body]]hidden[[/body]]\n[[/code]]", true),
+        ("[[code]]\n[[body]]hidden[[/body]]\n[[/code]]", false),
         ("[[code]]\n[[body]]hidden\n[[/code]]", false),
         (
             "[[code]]\n[[body]]hidden\n[[/code]]\n[[code]]\n[[/body]]\n[[/code]]",
@@ -254,6 +254,44 @@ fn list_pages_default_row_follows_empty_and_code_owned_sections() {
             "{source}"
         );
     }
+}
+
+#[test]
+fn list_pages_template_unclosed_literals_own_section_markers_through_eof() {
+    let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    for source in [
+        "[!--\n[[body]]HIDDEN[[/body]]",
+        "[!-- first [!-- second\n[[body]]HIDDEN[[/body]]",
+        "[[html]]\n[[body]]HIDDEN[[/body]]",
+        "[[html]]\n[[body]]hidden[[/body]]\n[[/html]]",
+        "[[raw]]\n[[/raw]]\n[[raw]]\n[[body]]hidden[[/body]]",
+        "[[code]]\n[[head]]HIDDEN[[/head]]\n[[body]]HIDDEN[[/body]]\n[[foot]]HIDDEN[[/foot]]",
+    ] {
+        let template = parse_list_pages_template(source, &settings);
+        assert!(template.body.is_none(), "{source}");
+        assert!(template.head.is_none(), "{source}");
+        assert!(template.foot.is_none(), "{source}");
+    }
+}
+
+#[test]
+fn list_pages_template_respects_disabled_html_block_ownership() {
+    let mut settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    settings.enable_html_blocks = false;
+    let source = "[[html]]\n[[body]]visible[[/body]]";
+    let template = parse_list_pages_template(source, &settings);
+    assert_eq!(
+        template.body.as_ref().map(|range| &source[range.clone()]),
+        Some("visible")
+    );
+    let malformed = "[[code\n[[body]]visible[[/body]]";
+    assert_eq!(
+        parse_list_pages_template(malformed, &settings)
+            .body
+            .as_ref()
+            .map(|range| &malformed[range.clone()]),
+        Some("visible")
+    );
 }
 
 #[test]

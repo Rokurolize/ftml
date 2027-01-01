@@ -8,7 +8,7 @@ const CLOSER: &str = "[[/module]]";
 
 static INCOMPLETE_HEAD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i-u:^\[\[module[\t ]+listpages)(?P<arguments>(?:[\t ]+[a-z0-9_-]+="(?:\\.|[^"\\])*")*)(?P<open_quote>[\t ]+[a-z0-9_-]+="[^"\[\]]*(?:\][\t ]*\]?)?)?[\t ]*$"#,
+        r#"(?i-u:^\[\[module[\t ]+listpages)(?P<arguments>(?:[\t ]+(?i-u:[a-z0-9_-]+)="(?:\\.|[^"\\])*")*)(?P<open_quote>[\t ]+(?i-u:[a-z0-9_-]+)="[^"\[\]]*(?:\][\t ]*\]?)?)?[\t ]*$"#,
     )
     .unwrap()
 });

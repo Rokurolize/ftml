@@ -160,6 +160,27 @@ fn list_pages_unterminated_head_with_complete_arguments_owns_the_next_raw_closer
 }
 
 #[test]
+fn list_pages_unterminated_head_recovers_camel_case_arguments() {
+    let page = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for source in [
+        "[[module ListPages tags=\"+hiscon2017\" perPage=\"100\" order=\"评分：]\n* row\n[[/module]]",
+        "[[module ListPages perPage=\"100\" prependLine=\"row\"\n\n[[/module]]",
+    ] {
+        let tokens = crate::tokenize(source);
+        let (tree, _) = crate::parse(&tokens, &page, &settings).into();
+        let modules = tree.module_invocations(Layout::Wikidot);
+        assert!(
+            matches!(modules.as_slice(), [item] if matches!(item.module, Module::ListPages { arguments, .. }
+                if arguments.iter().any(|argument| argument.name == "perPage")
+                    && (source.contains("prependLine")
+                        || arguments.iter().any(|argument| argument.name == "tags")))),
+            "{source}: {tree:#?}"
+        );
+    }
+}
+
+#[test]
 fn count_pages_has_a_typed_body_in_wikijump_layout() {
     let page = PageInfo::dummy();
     let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);

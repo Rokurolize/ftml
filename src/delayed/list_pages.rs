@@ -59,12 +59,8 @@ pub fn parse_list_pages_template<'a>(
     source: &'a str,
     settings: &WikitextSettings,
 ) -> ListPagesTemplate<'a> {
-    let owners = LiteralRegionIndex::for_post_comment_parser_functions(source);
-    let mut literal_ranges = owners.ranges().to_vec();
-    literal_ranges.extend(crate::preproc::wikidot_earlier_literal_ranges(
-        source,
-        settings.enable_html_blocks,
-    ));
+    let owners = list_pages_template_literal_ranges(source, settings.enable_html_blocks);
+    let mut literal_ranges = owners.clone();
     for (line_start, line) in source.split_inclusive('\n').scan(0, |offset, line| {
         let start = *offset;
         *offset += line.len();
@@ -72,12 +68,12 @@ pub fn parse_list_pages_template<'a>(
     }) {
         let mut opens = line.match_indices("{{").peekable();
         for (end, _) in line.match_indices("}}") {
-            if owners.contains(line_start + end) {
+            if range_contains(&owners, line_start + end) {
                 continue;
             }
             while opens.peek().is_some_and(|(start, _)| *start < end) {
                 let (start, _) = opens.next().unwrap();
-                if !owners.contains(line_start + start) {
+                if !range_contains(&owners, line_start + start) {
                     literal_ranges.push(line_start + start..line_start + end + 2);
                     while opens.peek().is_some_and(|(start, _)| *start < end + 2) {
                         opens.next();
@@ -91,8 +87,6 @@ pub fn parse_list_pages_template<'a>(
     let mut active_literals = literal_ranges.iter().peekable();
     let mut opens: [Vec<Range<usize>>; 3] = Default::default();
     let mut sections: [Vec<Section>; 3] = Default::default();
-    let mut hidden_body_open = None;
-    let mut hidden_body_pair = false;
     for marker in SECTION_MARKERS.find_iter(source) {
         while active_literals
             .peek()
@@ -100,23 +94,10 @@ pub fn parse_list_pages_template<'a>(
         {
             active_literals.next();
         }
-        if let Some(range) = active_literals
+        if active_literals
             .peek()
-            .filter(|range| range.start < marker.end())
+            .is_some_and(|range| range.start < marker.end())
         {
-            if source
-                .as_bytes()
-                .get(range.start..range.start + 6)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[code"))
-            {
-                if marker.as_str().eq_ignore_ascii_case("[[body]]") {
-                    hidden_body_open = Some(range.start);
-                } else if marker.as_str().eq_ignore_ascii_case("[[/body]]")
-                    && hidden_body_open == Some(range.start)
-                {
-                    hidden_body_pair = true;
-                }
-            }
             continue;
         }
         let contents = marker
@@ -153,7 +134,7 @@ pub fn parse_list_pages_template<'a>(
         head_tail: None,
         literal_ranges,
         repeated_body: None,
-        default_row: source.trim().is_empty() || hidden_body_pair,
+        default_row: source.trim().is_empty(),
     };
     if let Some(body) = bodies.first() {
         let head_gap = &source[..body.opening.start];
@@ -186,4 +167,95 @@ pub fn parse_list_pages_template<'a>(
         template.repeated_body = template.body.clone();
     }
     template
+}
+
+fn list_pages_template_literal_ranges(
+    source: &str,
+    include_html: bool,
+) -> Vec<Range<usize>> {
+    let owners = LiteralRegionIndex::for_post_comment_parser_functions(source);
+    let owner_ranges = owners.ranges();
+    let mut ranges = owners.ranges().to_vec();
+    let bytes = source.as_bytes();
+    let open_finder = memchr::memmem::Finder::new(b"[!--");
+    let mut cursor = 0usize;
+    while let Some(relative_open) = open_finder.find(&bytes[cursor..]) {
+        let open = cursor + relative_open;
+        if range_contains(owner_ranges, open) {
+            cursor = open + 4;
+            continue;
+        }
+        ranges.push(open..source.len());
+        break;
+    }
+    ranges.extend(crate::preproc::wikidot_earlier_literal_ranges(
+        source,
+        include_html,
+    ));
+    let lower = source.to_ascii_lowercase();
+    for (name, close) in [("code", "[[/code]]"), ("raw", "[[/raw]]")] {
+        collect_unclosed_template_blocks(
+            source,
+            &lower,
+            owner_ranges,
+            name,
+            close,
+            &mut ranges,
+        );
+    }
+    if include_html {
+        collect_unclosed_template_blocks(
+            source,
+            &lower,
+            owner_ranges,
+            "html",
+            "[[/html]]",
+            &mut ranges,
+        );
+    }
+    crate::preproc::merge_sorted_ranges(ranges)
+}
+
+fn collect_unclosed_template_blocks(
+    source: &str,
+    lower: &str,
+    owners: &[Range<usize>],
+    name: &str,
+    close: &str,
+    ranges: &mut Vec<Range<usize>>,
+) {
+    let opener = format!("[[{name}");
+    let mut cursor = 0usize;
+    while let Some(relative_open) = lower[cursor..].find(&opener) {
+        let open = cursor + relative_open;
+        let after_name = open + opener.len();
+        if range_contains(owners, open)
+            || (open > 0 && source.as_bytes()[open - 1] != b'\n')
+            || !source
+                .as_bytes()
+                .get(after_name)
+                .is_some_and(|byte| *byte == b']' || byte.is_ascii_whitespace())
+        {
+            cursor = after_name;
+            continue;
+        }
+        let line_end = source[after_name..]
+            .find('\n')
+            .map_or(source.len(), |relative| after_name + relative);
+        let Some(relative_head_end) = source[after_name..line_end].find("]]") else {
+            cursor = after_name;
+            continue;
+        };
+        let body_start = after_name + relative_head_end + 2;
+        let Some(relative_close) = lower[body_start..].find(close) else {
+            ranges.push(open..source.len());
+            break;
+        };
+        cursor = body_start + relative_close + close.len();
+    }
+}
+
+fn range_contains(ranges: &[Range<usize>], offset: usize) -> bool {
+    let insertion = ranges.partition_point(|range| range.start <= offset);
+    insertion > 0 && offset < ranges[insertion - 1].end
 }

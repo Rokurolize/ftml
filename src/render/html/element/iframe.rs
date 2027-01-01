@@ -52,7 +52,11 @@ pub(super) fn iframe_disposition(
     {
         EmbedPolicyOutcome::Default if crate::url::is_script_url(iframe.url) => {
             let Some(source) = iframe.source else {
-                return EmbedPolicyOutcome::Suppress;
+                return if ctx.layout().legacy() {
+                    EmbedPolicyOutcome::Suppress
+                } else {
+                    EmbedPolicyOutcome::Default
+                };
             };
             let mut escaped = String::new();
             if ctx.layout().legacy() {
@@ -77,7 +81,11 @@ pub fn render_iframe(ctx: &mut HtmlContext, element: &Element<'_>) {
     if ctx.layout().legacy() {
         write_legacy_iframe(ctx, iframe, false, &[]);
     } else {
-        let src = normalize_href(iframe.url, None);
+        let src = if crate::url::is_script_url(iframe.url) {
+            Cow::Borrowed("#invalid-url")
+        } else {
+            normalize_href(iframe.url, None)
+        };
         ctx.html().iframe().attr(attr!(
             "src" => &src,
             "crossorigin";;

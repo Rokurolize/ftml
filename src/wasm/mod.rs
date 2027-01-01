@@ -43,4 +43,4 @@ pub use self::settings::WikitextSettings;
 pub use self::tokenizer::{Tokenization, tokenize};
 
 #[cfg(feature = "html")]
-pub use self::render::render_html;
+pub use self::render::{render_html, render_html_with_snapshot};

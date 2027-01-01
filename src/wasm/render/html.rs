@@ -23,6 +23,7 @@ use super::super::parsing::SyntaxTree;
 use super::super::prelude::*;
 use super::super::settings::WikitextSettings;
 use crate::render::Render;
+use crate::render::SnapshotRenderHandle;
 use crate::render::html::{HtmlOutput as RustHtmlOutput, HtmlRender};
 use std::sync::Arc;
 
@@ -44,6 +45,37 @@ export interface IBacklinks {
     included_pages: string[];
     internal_links: string[];
     external_links: string[];
+}
+
+export type IModuleRenderOutcome = { html: string } | "empty" | "unhandled";
+export type IEmbedPolicyOutcome = { allowHtml: string } | "noMatch" | "suppress" | "default";
+export type IFileSource =
+    | { type: "url"; data: string }
+    | { type: "file1"; data: { file: string } }
+    | { type: "file2"; data: { page: string; file: string } }
+    | { type: "file3"; data: { site: string; page: string; file: string } };
+export interface IUserInfo {
+    "user-id": number;
+    "user-slug": string;
+    "user-name": string;
+    "user-karma": number;
+    "user-avatar-data": string;
+    "user-profile-url": string;
+}
+export interface IRenderSnapshot {
+    modules?: Array<{ invocationId: number; outcome: IModuleRenderOutcome }>;
+    pages?: Array<{ site: string; page: string; exists: boolean; title?: string | null }>;
+    users?: Record<string, IUserInfo>;
+    currentPageImages?: string[] | null;
+    fileUrls?: Array<{ source: IFileSource; url: string }>;
+    codeBlockLinkUrls?: Record<string, string>;
+    htmlBlockUrls?: Record<string, string>;
+    embedOutcomes?: Record<string, IEmbedPolicyOutcome>;
+    embedVideoOutcomes?: Record<string, IEmbedPolicyOutcome>;
+    galleryHtml?: Record<string, string>;
+    socialHtml?: Record<string, string>;
+    mailtoEnabled?: boolean;
+    wikidotTabviewInitScript?: string | null;
 }
 "#;
 
@@ -115,3 +147,27 @@ pub fn render_html(
         inner: Arc::new(html),
     }
 }
+
+#[wasm_bindgen]
+pub fn render_html_with_snapshot(
+    syntax_tree: SyntaxTree,
+    page_info: PageInfo,
+    settings: WikitextSettings,
+    snapshot_json: String,
+) -> Result<HtmlOutput, JsValue> {
+    let snapshot: SnapshotRenderHandle =
+        serde_json::from_str(&snapshot_json).map_err(super::super::error::error_to_js)?;
+    let html = HtmlRender.render_with_handle(
+        syntax_tree.get(),
+        page_info.get(),
+        settings.get(),
+        &snapshot,
+    );
+    Ok(HtmlOutput {
+        inner: Arc::new(html),
+    })
+}
+
+#[cfg(test)]
+#[path = "html/tests.rs"]
+mod tests;

@@ -82,7 +82,10 @@ impl fmt::Debug for UserInfoResolverRef<'_> {
 }
 
 /// Deterministic per-render occurrence index of an `Element::Module` in document traversal order.
-#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Serialize, Deserialize, Debug, Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(transparent)]
 pub struct ModuleInvocationId(pub usize);
 
 /// Controlled synchronous context exposed to `ModuleRenderer::render_module`.
@@ -184,7 +187,8 @@ impl<'a> ModuleRenderContext<'a> {
 }
 
 /// Result returned by a host `ModuleRenderer` for one `Element::Module` node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum ModuleRenderOutcome {
     /// Emit trusted host-produced HTML at the module's exact AST position.
     Html(String),
@@ -207,7 +211,8 @@ pub trait ModuleRenderer: Send + Sync {
 }
 
 /// Policy disposition returned by `ResourcePolicyResolver::resolve_embed` and `resolve_embed_video`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub enum EmbedPolicyOutcome {
     /// Emit this allowlisted or rewritten HTML verbatim.
     AllowHtml(String),

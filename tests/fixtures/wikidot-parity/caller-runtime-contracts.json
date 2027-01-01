@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "embedvideo-runtime",
-      "wikijump_test": "services::render::service::tests::fallback::typed_embedvideo_markers_must_match_requirements_exactly_once",
+      "wikijump_test": "services::render::service::tests::wikidot_embed_contracts::typed_embedvideo_markers_must_match_requirements_exactly_once",
       "cases": [
         "tests--fixtures--parity-gaps--block-name-case-embedvideo-title",
         "tests--fixtures--parity-gaps--block-name-case-embedvideo-uppercase",

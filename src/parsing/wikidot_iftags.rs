@@ -18,13 +18,23 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::conditionals::gates::{collect_closed_module_ranges, find_module_head};
+use crate::conditionals::ConditionalPolicy;
+use crate::conditionals::gates::{
+    GateHeadIndex, collect_closed_module_ranges, find_module_head,
+};
 use crate::data::PageInfo;
 use crate::parsing::ElementCondition;
 use crate::parsing::rule::impls::block::blocks::iftags_conditions_match;
 use crate::preproc::{LiteralRegionIndex, merge_sorted_ranges};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+
+impl ConditionalPolicy<'_> {
+    pub(crate) fn tag_conditions_match(spec: &str, tags: &[Cow<'_, str>]) -> bool {
+        iftags_conditions_match(&ElementCondition::parse_with_commas(spec), tags)
+    }
+}
 
 pub(crate) enum WikidotIftagsResolution {
     NotApplicable,
@@ -88,14 +98,10 @@ pub(crate) fn resolve_wikidot_iftags(
             kept_slices.push((last..cand, out_start));
         }
 
-        let spec = &source[matched.spec.clone()];
-        let conditions = if spec.is_empty() {
-            Vec::new()
-        } else {
-            ElementCondition::parse_with_commas(spec)
-        };
-        if iftags_conditions_match(&conditions, &page_info.tags)
-            && !matched.body.is_empty()
+        if ConditionalPolicy::tag_conditions_match(
+            &source[matched.spec.clone()],
+            &page_info.tags,
+        ) && !matched.body.is_empty()
         {
             if output.ends_with('@') && source[matched.body.clone()].starts_with('@') {
                 output.push('\0');
@@ -189,7 +195,7 @@ struct IftagsScanner<'a> {
     source: &'a str,
     opaque: &'a [Range<usize>],
     last_closer: Option<usize>,
-    close_brackets: Vec<usize>,
+    heads: GateHeadIndex,
     block_memo: HashMap<usize, Option<MatchedBlock>>,
     body_memo: HashMap<usize, Option<(usize, usize)>>,
     depth_capped: bool,
@@ -199,11 +205,6 @@ impl<'a> IftagsScanner<'a> {
     fn new(source: &'a str, opaque: &'a [Range<usize>]) -> Self {
         crate::work::record_work(source.len());
         let bytes = source.as_bytes();
-        let close_brackets = bytes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b']').then_some(index))
-            .collect();
         let last_closer = (0..bytes.len().saturating_sub(10))
             .rev()
             .find(|&start| bytes[start..start + 11].eq_ignore_ascii_case(b"[[/iftags]]"));
@@ -211,7 +212,7 @@ impl<'a> IftagsScanner<'a> {
             source,
             opaque,
             last_closer,
-            close_brackets,
+            heads: GateHeadIndex::new(source),
             block_memo: HashMap::new(),
             body_memo: HashMap::new(),
             depth_capped: false,
@@ -226,23 +227,7 @@ impl<'a> IftagsScanner<'a> {
         {
             return None;
         }
-        let after_name = at + 8;
-        if bytes.get(after_name..after_name + 2) == Some(b"]]" as &[u8]) {
-            return Some((after_name..after_name, after_name + 2));
-        }
-        let first = *bytes.get(after_name)?;
-        if !matches!(first, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-            return None;
-        }
-        let index = self
-            .close_brackets
-            .partition_point(|&bracket| bracket < after_name + 1);
-        let cursor = *self.close_brackets.get(index)?;
-        if bytes.get(cursor..cursor + 2) == Some(b"]]" as &[u8]) {
-            Some((after_name..cursor, cursor + 2))
-        } else {
-            None
-        }
+        self.heads.opener(self.source, at + 8)
     }
 
     fn scan_block(&mut self, at: usize, depth: usize) -> Option<MatchedBlock> {

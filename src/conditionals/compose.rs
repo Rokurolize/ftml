@@ -18,8 +18,9 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::ComposedSource;
-use crate::includes::IncludeOccurrence;
+use super::{ComposedSource, SourceSpan};
+use crate::includes::{IncludeOccurrence, IncludeScan};
+use crate::settings::WikitextSettings;
 use regex::Regex;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -37,7 +38,14 @@ pub enum CompositionError {
 }
 
 impl ComposedSource {
-    /// Splice fetched fragments at consecutive, disjoint occurrences from an include scan.
+    /// Discover authored include directives for fetching. Runtime data cannot supply any part of a directive.
+    pub fn scan_includes(&self, settings: &WikitextSettings) -> IncludeScan<'_> {
+        IncludeScan::new_with_syntax(self.text(), &self.syntax(), settings, |range| {
+            self.authorizes_include(range)
+        })
+    }
+
+    /// Splice fetched fragments at consecutive, disjoint occurrences from [Self::scan_includes].
     /// The caller supplies the source and occurrence identities of each fetched fragment.
     pub fn splice_includes(
         &self,
@@ -50,7 +58,7 @@ impl ComposedSource {
             if range.start < cursor
                 || range.is_empty()
                 || self.text().get(range.clone()) != Some(occurrence.raw)
-                || self.syntax_include_head(range.start).is_none()
+                || !self.authorizes_include(range.clone())
             {
                 return Err(CompositionError::InvalidInclude);
             }
@@ -66,13 +74,12 @@ impl ComposedSource {
         Ok(output)
     }
 
-    fn syntax_include_head(&self, start: usize) -> Option<()> {
-        let range = start..start + "[[include".len();
-        let index = self
-            .origins()
-            .partition_point(|span| span.range.end <= start);
-        let span = self.origins().get(index)?;
-        (!span.is_literal() && range.end <= span.range.end).then_some(())
+    fn authorizes_include(&self, range: Range<usize>) -> bool {
+        self.authored_syntax(range.clone())
+            && [range.start.checked_sub(1), Some(range.end)]
+                .into_iter()
+                .flatten()
+                .all(|offset| !self.span_at(offset).is_some_and(SourceSpan::is_literal))
     }
 
     /// Apply defaults followed by the supplied ordered substitutions.
@@ -86,21 +93,31 @@ impl ComposedSource {
     ) -> Result<Self, CompositionError> {
         let provided: HashMap<_, _> = arguments.iter().copied().collect();
         let syntax = self.syntax();
-        let defaults = DEFAULT.captures_iter(&syntax).map(|capture| {
+        let defaults = DEFAULT.captures_iter(&syntax).filter_map(|capture| {
             let placeholder = capture.get_match().range();
             let name = capture.get(1).expect("default variable name").as_str();
             let default = capture.get(2).expect("default value").range();
-            if let Some(value) = provided.get(name) {
+            if !self.authored_syntax(placeholder.start..default.start)
+                || !self.authored_syntax(default.end..placeholder.end)
+            {
+                return None;
+            }
+            Some(if let Some(value) = provided.get(name) {
                 (placeholder, *value, 0..value.text().len())
             } else {
                 (placeholder, self, default)
-            }
+            })
         });
         let mut output = replace_variables(self, defaults, max_output_bytes)?;
         for &(name, value) in arguments {
             let placeholder = format!("{{${name}}}");
             let syntax = output.syntax();
-            let mut ranges = syntax.match_indices(&placeholder).peekable();
+            let mut ranges = syntax
+                .match_indices(&placeholder)
+                .filter(|(start, marker)| {
+                    output.authored_syntax(*start..start + marker.len())
+                })
+                .peekable();
             if ranges.peek().is_none() {
                 continue;
             }
@@ -170,6 +187,9 @@ impl ComposedSource {
                 continue;
             };
             let range = capture.get_match().range();
+            if !self.authored_syntax(range.clone()) {
+                continue;
+            }
             copy_bounded(
                 &mut output,
                 self,

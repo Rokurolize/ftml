@@ -23,7 +23,6 @@ use super::super::{
     ComposedSource, ConditionalPolicy, SourceOrigin, SourceSpan,
     resolve_wikidot_conditionals,
 };
-use crate::includes::IncludeScan;
 use crate::{data::PageInfo, render::Render, render::text::TextRender};
 use std::borrow::Cow;
 
@@ -52,7 +51,7 @@ fn zh_tr_split_iftags_keep_distinct_occurrence_ids_and_exhibit_nested_tokens() {
     let suffix = resolve_wikidot_conditionals(&suffix, suppress);
     assert!(!prefix.origins().iter().any(SourceSpan::is_literal));
     assert!(!suffix.origins().iter().any(SourceSpan::is_literal));
-    let scan = IncludeScan::new(caller.text(), &settings());
+    let scan = caller.scan_includes(&settings());
     let expanded = caller
         .splice_includes(&[
             (&scan.occurrences()[0], &prefix),
@@ -132,7 +131,7 @@ fn final_unmatched_boundaries_are_literal_and_partial_pair_recovers() {
 #[test]
 fn saved_empty_tags_preview_omission_and_category_facts() {
     let source = root(concat!(
-        "[[IFTAGS -x,+]]negative[[/IFTAGS]][[iftags +x]]positive[[/iftags]]",
+        "[[IFTAGS -x]]negative[[/IFTAGS]][[iftags +x]]positive[[/iftags]]",
         "[[iftags]]empty[[/iftags]][[ifcategory +Theme Other -draft]]category[[/ifcategory]]",
         "[[ifcategory +]]invalid[[/ifcategory]][[iftags , ]]comma[[/iftags]]",
     ));
@@ -311,4 +310,26 @@ fn invalid_module_heads_stay_available_to_the_gate_scanner() {
     let output = resolve(&input);
     assert!(output.text().ends_with("可見"));
     assert!(!output.text().contains("[[iftags"));
+}
+
+#[test]
+fn composed_iftags_use_legacy_multiline_heads_and_empty_conditions() {
+    for (input, expected) in [
+        ("[[iftags\n+missing]]SECRET[[/iftags]]", ""),
+        ("[[iftags\n-missing]]visible[[/iftags]]", "visible"),
+        ("[[iftags +]]X[[/iftags]]", ""),
+    ] {
+        assert_eq!(resolve(&root(input)).text(), expected);
+    }
+}
+
+#[test]
+fn discontinuous_gate_heads_and_closers_are_inert() {
+    let mut opener = root("[[iftags");
+    opener.append(&root(" -off]]body[[/iftags]]"));
+    assert_eq!(resolve(&opener).text(), opener.text());
+
+    let mut closer = root("[[iftags -off]]body[[/iftags");
+    closer.append(&root("]]"));
+    assert_eq!(resolve(&closer).text(), closer.text());
 }

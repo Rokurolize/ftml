@@ -242,3 +242,67 @@ fn orphan_closers_and_nested_unresolved_comment_branches_recover_locally() {
     assert_eq!(output.text(), "前[[module Rate]]");
     assert!(!output.wikitext_for_parse().contains("[[module"));
 }
+
+#[test]
+fn runtime_scalar_cannot_manufacture_a_sequential_placeholder() {
+    let mode = ComposedSource::scalar("!");
+    let page = root("[[module Rate]]");
+    let source = root("{$pre{$v}}")
+        .substitute_include_variables(&[("v", &mode), ("prex", &page)], 256)
+        .unwrap();
+
+    assert_eq!(source.text(), "{$pre!}");
+    assert!(!resolve(&source).wikitext_for_parse().contains("[[module"));
+}
+
+#[test]
+fn discontinuous_placeholders_cannot_supply_syntax() {
+    let empty = ComposedSource::scalar("");
+    let page = root("[[module Rate]]");
+    let source = root("{$pre{$v}}")
+        .substitute_include_variables(&[("v", &empty), ("pre", &page)], 256)
+        .unwrap();
+    assert_eq!(source.text(), "{$pre}");
+
+    let source = root("{$pre{$v}|fallback} %%pre{$v}%%")
+        .substitute_include_variables(&[("v", &empty)], 256)
+        .unwrap()
+        .substitute_include_variables(&[("pre", &page)], 256)
+        .unwrap()
+        .substitute_row_values(&[("pre", "row")], 256)
+        .unwrap();
+    assert_eq!(source.text(), "{$pre|fallback} %%pre%%");
+}
+
+#[test]
+fn runtime_scalar_cannot_supply_include_target_arguments_or_terminator() {
+    let mut source = root("[[include ");
+    source.append(&ComposedSource::scalar("example]]"));
+    assert_eq!(source.text(), "[[include example]]");
+
+    let settings = settings();
+    assert!(source.scan_includes(&settings).occurrences().is_empty());
+    let raw = IncludeScan::new(source.text(), &settings);
+    let fetched = root("page");
+    assert_eq!(
+        source.splice_includes(&[(&raw.occurrences()[0], &fetched)]),
+        Err(CompositionError::InvalidInclude),
+    );
+
+    let mut source = root("[[include example ");
+    source.append(&ComposedSource::scalar("|name=value"));
+    source.append(&root("]]\n[[include safe]]"));
+    let scan = source.scan_includes(&settings);
+    assert_eq!(scan.occurrences().len(), 1);
+    assert_eq!(scan.occurrences()[0].raw_target, "safe");
+
+    let mut source = root("line");
+    source.append(&ComposedSource::scalar("\n"));
+    source.append(&root("[[include example]]"));
+    assert!(source.scan_includes(&settings).occurrences().is_empty());
+    let raw = IncludeScan::new(source.text(), &settings);
+    assert_eq!(
+        source.splice_includes(&[(&raw.occurrences()[0], &fetched)]),
+        Err(CompositionError::InvalidInclude),
+    );
+}

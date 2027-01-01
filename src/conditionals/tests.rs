@@ -140,3 +140,17 @@ fn expressions_preserve_multiple_authored_pieces_during_legacy_residual_recovery
     let generated = resolve(&output);
     assert_eq!(generated.text(), "3");
 }
+
+#[test]
+fn runtime_scalar_cannot_manufacture_a_parser_function_name() {
+    let source = root("[[#e%%v%%pr 2+3]]")
+        .substitute_row_values(&[("v", "!")], 256)
+        .unwrap();
+    let output = resolve(&source);
+    assert_eq!(output.text(), "[[#e!pr 2+3]]");
+    assert!(!output.wikitext_for_parse().contains("[[#expr"));
+
+    let mut source = root("[[#expr");
+    source.append(&root(" 2+3]]"));
+    assert_eq!(resolve(&source).text(), "[[#expr 2+3]]");
+}

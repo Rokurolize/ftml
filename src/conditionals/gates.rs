@@ -119,9 +119,44 @@ fn module_head_newline_end(bytes: &[u8], mut after_close: usize) -> Option<usize
 }
 
 static GATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[\[(?i-u:(?P<close>/)?if(?P<kind>tags|category))(?:[ \t]+(?P<spec>[^\[\]\r\n]*))?\]\]")
+    Regex::new(r"\[\[(?i-u:(?P<close>/)?if(?P<kind>tags|category))")
         .expect("conditional boundary")
 });
+
+#[derive(Debug)]
+pub(crate) struct GateHeadIndex(Vec<usize>);
+
+impl GateHeadIndex {
+    pub(crate) fn new(source: &str) -> Self {
+        Self(
+            source
+                .bytes()
+                .enumerate()
+                .filter_map(|(offset, byte)| (byte == b']').then_some(offset))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn opener(
+        &self,
+        source: &str,
+        after_name: usize,
+    ) -> Option<(Range<usize>, usize)> {
+        let bytes = source.as_bytes();
+        if bytes.get(after_name..after_name + 2) == Some(b"]]".as_slice()) {
+            return Some((after_name..after_name, after_name + 2));
+        }
+        if !bytes.get(after_name).is_some_and(|byte| {
+            matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+        }) {
+            return None;
+        }
+        let index = self.0.partition_point(|&position| position <= after_name);
+        let end = *self.0.get(index)?;
+        (bytes.get(end..end + 2) == Some(b"]]".as_slice()))
+            .then_some((after_name..end, end + 2))
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
@@ -144,18 +179,7 @@ enum Head {
     Exhibit,
 }
 
-pub(super) fn tag_conditions_match(
-    spec: &str,
-    tags: &[std::borrow::Cow<'_, str>],
-) -> bool {
-    conditions_match(
-        spec,
-        |tag| tags.iter().any(|value| value.eq_ignore_ascii_case(tag)),
-        false,
-    )
-}
-
-fn conditions_match(spec: &str, contains: impl Fn(&str) -> bool, category: bool) -> bool {
+fn category_conditions_match(spec: &str, category: &str) -> bool {
     let mut present = None;
     let mut seen = false;
     for token in spec
@@ -163,21 +187,17 @@ fn conditions_match(spec: &str, contains: impl Fn(&str) -> bool, category: bool)
         .filter(|token| !token.is_empty())
     {
         seen = true;
-        if let Some(tag) = token.strip_prefix('-') {
-            if (category && tag.is_empty()) || (!tag.is_empty() && contains(tag)) {
-                return false;
-            }
-        } else if let Some(tag) = token.strip_prefix('+') {
-            if category {
-                if tag.is_empty() {
-                    return false;
-                }
-                present = Some(present.unwrap_or(false) || contains(tag));
-            } else if !tag.is_empty() && !contains(tag) {
+        if let Some(name) = token.strip_prefix('-') {
+            if name.is_empty() || name.eq_ignore_ascii_case(category) {
                 return false;
             }
         } else {
-            present = Some(present.unwrap_or(false) || contains(token));
+            let name = token.strip_prefix('+').unwrap_or(token);
+            if name.is_empty() {
+                return false;
+            }
+            present =
+                Some(present.unwrap_or(false) || name.eq_ignore_ascii_case(category));
         }
     }
     seen && present.unwrap_or(true)
@@ -202,22 +222,45 @@ pub(super) fn resolve(
     let mut cursor = 0;
     let mut seams = Vec::new();
     let mut heads = HeadScanner::default();
+    let head_index = GateHeadIndex::new(&syntax);
+    let mut previous_head_end = 0;
 
     for captures in GATE.captures_iter(&syntax) {
         let matched = captures.get(0).expect("full gate");
-        let range = matched.range();
-        let region = opaque.partition_point(|region| region.end <= range.start);
+        let start = matched.start();
+        if start < previous_head_end {
+            continue;
+        }
+        let region = opaque.partition_point(|region| region.end <= start);
         if opaque
             .get(region)
-            .is_some_and(|region| region.start <= range.start)
+            .is_some_and(|region| region.start <= start)
         {
             continue;
         }
         let close = captures.name("close").is_some();
-        let spec = captures.name("spec");
-        if close && spec.is_some() {
-            continue;
-        }
+        let after_name = matched.end();
+        let (spec, end) = if close {
+            if !syntax[after_name..].starts_with("]]")
+                || !source.authored_syntax(start..after_name + 2)
+            {
+                continue;
+            }
+            (after_name..after_name, after_name + 2)
+        } else {
+            let Some((spec, end)) = head_index.opener(&syntax, after_name) else {
+                continue;
+            };
+            let syntax_head_end = (after_name + 1).min(spec.end);
+            if !source.authored_syntax(start..syntax_head_end)
+                || !source.authored_syntax(spec.end..end)
+            {
+                continue;
+            }
+            (spec, end)
+        };
+        previous_head_end = end;
+        let range = start..end;
         let kind = if captures["kind"].eq_ignore_ascii_case("tags") {
             Kind::Tags
         } else {
@@ -226,19 +269,15 @@ pub(super) fn resolve(
         let active = stack.is_empty()
             && !close
             && !policy.preview_omit_branches
-            && spec.is_some_and(|spec| {
-                let spec = &source.text()[spec.range()];
-                match kind {
-                    Kind::Tags => tag_conditions_match(spec, policy.tags),
-                    Kind::Category => policy.category.is_some_and(|category| {
-                        conditions_match(
-                            spec,
-                            |value| value.eq_ignore_ascii_case(category),
-                            true,
-                        )
-                    }),
-                }
-            });
+            && match kind {
+                Kind::Tags => ConditionalPolicy::tag_conditions_match(
+                    &source.text()[spec],
+                    policy.tags,
+                ),
+                Kind::Category => policy.category.is_some_and(|category| {
+                    category_conditions_match(&source.text()[spec], category)
+                }),
+            };
         let head = if !close && stack.is_empty() {
             heads.at(&syntax, range.start)
         } else {

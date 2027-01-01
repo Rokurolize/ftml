@@ -173,7 +173,7 @@ impl ComposedSource {
     pub(crate) fn syntax(&self) -> String {
         let mut syntax = self.text.clone();
         for span in self.origins.iter().filter(|span| span.literal) {
-            syntax.replace_range(span.range.clone(), &"x".repeat(span.range.len()));
+            syntax.replace_range(span.range.clone(), &"\x01".repeat(span.range.len()));
         }
         self.mask_discontinuous_delimiters(&mut syntax);
         syntax
@@ -195,7 +195,7 @@ impl ComposedSource {
                     };
                     let range = start..seam + marker.len() - split;
                     if syntax.get(range.clone()) == Some(*marker) {
-                        syntax.replace_range(start..start + 1, "x");
+                        syntax.replace_range(start..start + 1, "\x01");
                     }
                 }
             }
@@ -206,16 +206,38 @@ impl ComposedSource {
                 && let Some(prefix) = left[..word_start].strip_suffix("[[")
             {
                 let start = pair[0].range.start + prefix.len();
-                syntax.replace_range(start..start + 1, "x");
+                syntax.replace_range(start..start + 1, "\x01");
             }
         }
     }
 
+    pub(crate) fn authored_syntax(&self, range: Range<usize>) -> bool {
+        let first = self.span_index_at(range.start);
+        for (index, span) in self.origins[first..].iter().enumerate() {
+            if span.literal
+                || !matches!(span.origin, SourceOrigin::Authored(_))
+                || (index > 0 && !span.joins_previous)
+            {
+                return false;
+            }
+            if span.range.end >= range.end {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn span_at(&self, offset: usize) -> Option<&SourceSpan> {
+        self.origins.get(self.span_index_at(offset))
+    }
+
+    fn span_index_at(&self, offset: usize) -> usize {
+        self.origins
+            .partition_point(|span| span.range.end <= offset)
+    }
+
     pub(super) fn origin_at(&self, offset: usize) -> Option<SourceOrigin> {
-        let index = self
-            .origins
-            .partition_point(|span| span.range.end <= offset);
-        self.origins.get(index).map(|span| span.origin)
+        self.span_at(offset).map(|span| span.origin)
     }
 
     pub(crate) fn copy(&mut self, source: &Self, range: Range<usize>) {

@@ -77,7 +77,7 @@ pub(super) fn select_documentation(
                 match documentation_body(region) {
                     Some((spec, body)) => {
                         if !policy.preview_omit_branches
-                            && super::gates::tag_conditions_match(
+                            && ConditionalPolicy::tag_conditions_match(
                                 &source.text()[begin + spec.start..begin + spec.end],
                                 policy.tags,
                             )

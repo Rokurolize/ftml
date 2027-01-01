@@ -85,6 +85,7 @@ where
     let mut paragraph_safe = true;
 
     loop {
+        crate::parsing::budget::check().map_err(ParseError::budget)?;
         if parser.current().token == Token::ParagraphBreak
             && parser.evaluate_any(close_conditions)
         {

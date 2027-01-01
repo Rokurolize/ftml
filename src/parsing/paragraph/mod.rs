@@ -211,6 +211,7 @@ where
     let mut quote_collapsible_break_pending = false;
     let mut saw_post_head_hoisted_row = false;
     while !finished {
+        super::budget::check().map_err(ParseError::budget)?;
         // REFCORR359: a deflist line that ends an explicit list item and
         // reaches the list close ends the post-list bare run at its
         // landing line feed (the PHP Deflist rule appends a blank line
@@ -2660,7 +2661,7 @@ fn finish_hidden_boundary(
     close_condition_met: bool,
     error: ParseError,
 ) -> Result<bool, ParseError> {
-    if close_condition_met {
+    if close_condition_met && !error.kind().is_budget_failure() {
         Ok(true)
     } else {
         Err(error)

@@ -2750,6 +2750,9 @@ fn crossed_follower_candidate_pieces<'p>(
     let mut native_tokens: Vec<crate::parsing::ExtractedToken> =
         tokens[..real_closer_index].to_vec();
     native_tokens.push(input_end);
+    if crate::work::exhaustion().is_some() {
+        return None;
+    }
     let native_tokenization = tokenization.with_tokens(native_tokens);
     let mut native_parser =
         crate::parsing::parser::Parser::new(&native_tokenization, page_info, settings);
@@ -10412,6 +10415,20 @@ mod crossed_pipe_follower_tests {
         assert_eq!(rows, 1);
         frag.sort_unstable();
         assert_eq!(frag, vec![(72, 74), (72, 74), (77, 79), (77, 79)]);
+    }
+
+    #[test]
+    fn pieces_round20_stops_on_budget_exhaustion() {
+        let (r, i, n, cs, ce) = round20_args(ROUND20);
+        crate::work::reset_work();
+        assert!(pieces(ROUND20, r, i, "[[/ul]]", n, cs, ce).is_some());
+        let cost = crate::work::work_units() as u64;
+        for limit in 0..cost {
+            let outcome = crate::work::with_limits(None, Some(limit), || {
+                pieces(ROUND20, r, i, "[[/ul]]", n, cs, ce)
+            });
+            assert!(outcome.is_err());
+        }
     }
 
     #[test]

@@ -37,6 +37,22 @@ const DEFAULT_ENABLE_HTML_BLOCKS: bool = true;
 pub struct WikitextSettings {
     pub mode: WikitextMode,
 
+    /// Maximum UTF-8 bytes admitted before lexing or rewriting a document.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "max_parse_bytes"
+    )]
+    pub max_parse_bytes: Option<usize>,
+
+    /// Cumulative work allowance including lexing, nested parses and retries.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "max_work_units"
+    )]
+    pub max_work_units: Option<u64>,
+
     /// Whether top-level delayed ListPages values should remain outside a
     /// paragraph when the caller is composing an inline combined wrapper.
     ///
@@ -119,6 +135,8 @@ impl WikitextSettings {
         match mode {
             WikitextMode::Page => WikitextSettings {
                 mode,
+                max_parse_bytes: None,
+                max_work_units: None,
                 list_pages_inline: false,
                 layout,
                 enable_page_syntax: true,
@@ -131,6 +149,8 @@ impl WikitextSettings {
             },
             WikitextMode::PageNav => WikitextSettings {
                 mode,
+                max_parse_bytes: None,
+                max_work_units: None,
                 list_pages_inline: false,
                 layout,
                 enable_page_syntax: true,
@@ -143,6 +163,8 @@ impl WikitextSettings {
             },
             WikitextMode::Draft => WikitextSettings {
                 mode,
+                max_parse_bytes: None,
+                max_work_units: None,
                 list_pages_inline: false,
                 layout,
                 enable_page_syntax: true,
@@ -155,6 +177,8 @@ impl WikitextSettings {
             },
             WikitextMode::ForumPost | WikitextMode::DirectMessage => WikitextSettings {
                 mode,
+                max_parse_bytes: None,
+                max_work_units: None,
                 list_pages_inline: false,
                 layout,
                 enable_page_syntax: false,
@@ -167,6 +191,8 @@ impl WikitextSettings {
             },
             WikitextMode::List => WikitextSettings {
                 mode,
+                max_parse_bytes: None,
+                max_work_units: None,
                 list_pages_inline: false,
                 layout,
                 enable_page_syntax: true,

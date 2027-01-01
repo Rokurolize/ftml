@@ -22,7 +22,6 @@ use super::page_info::PageInfo;
 use super::prelude::*;
 use super::settings::WikitextSettings;
 use super::tokenizer::Tokenization;
-use crate::Tokenization as RustTokenization;
 use crate::parsing::{ParseError as RustParseError, ParseOutcome as RustParseOutcome};
 use crate::tree::SyntaxTree as RustSyntaxTree;
 use crate::utf16::Utf16IndexMap;
@@ -69,6 +68,15 @@ pub struct ParseOutcome {
 
 #[wasm_bindgen]
 impl ParseOutcome {
+    pub(crate) fn from_rust(
+        tree: RustSyntaxTree<'static>,
+        errors: Vec<RustParseError>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(RustParseOutcome::new(tree, errors)),
+        }
+    }
+
     #[wasm_bindgen]
     pub fn copy(&self) -> ParseOutcome {
         ParseOutcome {
@@ -126,26 +134,30 @@ pub fn parse(
     let tokenization = tokens.get();
     let page_info = page_info.get();
     let settings = settings.get();
-    let (syntax_tree, errors) = crate::parse(tokenization, page_info, settings).into();
+    let (outcome, rewritten) =
+        crate::parsing::parse_with_diagnostic_source(tokenization, page_info, settings);
+    let (syntax_tree, errors) = outcome.into();
 
     let syntax_tree = syntax_tree.to_owned();
 
-    let errors = convert_errors_utf16(tokenization, errors);
+    let diagnostic_source = rewritten
+        .as_deref()
+        .unwrap_or_else(|| tokenization.full_text().inner());
+    let errors = convert_errors_utf16(diagnostic_source, errors);
 
     let inner = Arc::new(RustParseOutcome::new(syntax_tree, errors));
 
     Ok(ParseOutcome { inner })
 }
 
-fn convert_errors_utf16(
-    tokenization: &RustTokenization,
+pub(crate) fn convert_errors_utf16(
+    full_text: &str,
     errors: Vec<RustParseError>,
 ) -> Vec<RustParseError> {
-    if errors.is_empty() {
+    if errors.iter().all(|error| error.span() == (0..0)) {
         return errors;
     }
 
-    let full_text = tokenization.full_text().inner();
     let utf16_map = Utf16IndexMap::new(full_text);
 
     errors

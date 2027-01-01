@@ -76,6 +76,9 @@ pub(crate) fn resolve_wikidot_iftags(
 
     while pos < source.len() {
         crate::work::record_work(1);
+        if crate::work::exhaustion().is_some() {
+            return WikidotIftagsResolution::Unchanged;
+        }
         let Some(cand) = find_iftags_opener_from(source, pos) else {
             break;
         };
@@ -268,6 +271,9 @@ impl<'a> IftagsScanner<'a> {
         let mut visited: Vec<usize> = Vec::new();
         let mut cursor = pos;
         let result = loop {
+            if crate::work::exhaustion().is_some() {
+                return None;
+            }
             if let Some(cached) = self.body_memo.get(&cursor) {
                 break *cached;
             }

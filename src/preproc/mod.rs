@@ -277,9 +277,15 @@ fn preprocess_internal(
         whitespace::expose_wikidot_replacement_markers(text);
         whitespace::preserve_wikidot_terminal_backslash_run(text);
         whitespace::collapse_wikidot_whitespace_only_lines(text);
+        if crate::work::exhaustion().is_some() {
+            return;
+        }
         parser_functions::substitute_wikidot(text);
         whitespace::drop_wikidot_lone_terminal_backslash(text);
         let ends_in_line = !text.ends_with('\n');
+        if crate::work::exhaustion().is_some() {
+            return;
+        }
         comments::substitute_wikidot(text);
         let body = text.trim_end_matches('\n');
         let keep_final_blank_line = ends_in_line
@@ -294,12 +300,18 @@ fn preprocess_internal(
         parser_functions::substitute(text);
         whitespace::substitute(text);
     }
+    if crate::work::exhaustion().is_some() {
+        return;
+    }
     compatibility::substitute_for_layout(text, wikidot_compatibility, enable_html_blocks);
     if wikidot_compatibility {
         compatibility::substitute_wikidot(text);
         compatibility::inject_wikidot_footnote_block_lines(text);
         compatibility::split_wikidot_bibliography_footnoteblock(text);
         comments::keep_markers_from_closing_comments(text);
+        if crate::work::exhaustion().is_some() {
+            return;
+        }
         typography::substitute_wikidot_deferring_conditionals(text);
         whitespace::filter_characters(text, true);
         if text.contains(parser_functions::WIKIDOT_TRUNCATED_UTF8_SENTINEL) {

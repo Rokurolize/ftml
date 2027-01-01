@@ -54,6 +54,8 @@ fn isolate_user_ids() {
 
     let settings = WikitextSettings {
         mode: WikitextMode::Page,
+        max_parse_bytes: None,
+        max_work_units: None,
         list_pages_inline: false,
         layout: Layout::Wikijump,
         enable_page_syntax: true,

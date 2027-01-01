@@ -21,6 +21,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+pub mod document;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WikidotCodeCandidate {
     pub body: Range<usize>,
@@ -228,6 +230,9 @@ fn code_scan_entry(source: &str) -> CodeScanCacheEntry {
 }
 
 pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
+    if crate::work::metered() {
+        return candidates_scan(source);
+    }
     let hit = CODE_SCAN_CACHE.with(|cache| {
         cache
             .borrow()
@@ -245,6 +250,9 @@ pub fn candidates(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
 }
 
 pub fn active_ranges(source: &str) -> Vec<Range<usize>> {
+    if crate::work::metered() {
+        return active_ranges_from_candidates(source, &candidates_scan(source));
+    }
     let hit = CODE_SCAN_CACHE.with(|cache| {
         cache
             .borrow()

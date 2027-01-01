@@ -23,14 +23,22 @@ use crate::parsing::{ExtractedToken, Token};
 use crate::text::FullText;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 /// Struct that represents both a list of tokens and the text the tokens were generated from.
 #[derive(Debug, Clone)]
 pub struct Tokenization<'t> {
-    tokens: Vec<ExtractedToken>,
     full_text: FullText<'t>,
-    delayed_markers: BTreeMap<usize, DelayedMarker>,
+    segments: Option<Box<[InputSegment]>>,
+    lexed: OnceLock<Lexed>,
     footnote_block_consumed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Lexed {
+    tokens: Vec<ExtractedToken>,
+    delayed_markers: BTreeMap<usize, DelayedMarker>,
+    work: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -63,18 +71,79 @@ impl DelayedMarker {
     }
 }
 
-#[cfg(not(tarpaulin))]
+static EMPTY_LEXED: Lexed = Lexed {
+    tokens: Vec::new(),
+    delayed_markers: BTreeMap::new(),
+    work: 0,
+};
+
 impl<'t> Tokenization<'t> {
-    #[inline]
+    fn lex(&self, cancellable: bool) -> Lexed {
+        let text = self.full_text.inner();
+        let ((tokens, delayed_markers), work) =
+            crate::work::measure(|| match self.segments.as_deref() {
+                Some(segments) => lex_segments(text, segments, cancellable),
+                None => (
+                    Token::extract_for_parse(text, false, cancellable),
+                    BTreeMap::new(),
+                ),
+            });
+        Lexed {
+            tokens,
+            delayed_markers,
+            work,
+        }
+    }
+
+    pub(crate) fn prepare(&self) {
+        crate::work::observe_input(self.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return;
+        }
+        if let Some(lexed) = self.lexed.get() {
+            crate::work::charge(lexed.work);
+        } else {
+            let lexed = self.lex(true);
+            if crate::work::exhaustion().is_none() {
+                let _ = self.lexed.set(lexed);
+            }
+        }
+    }
+
+    fn data(&self) -> &Lexed {
+        crate::work::observe_input(self.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return &EMPTY_LEXED;
+        }
+        if let Some(lexed) = self.lexed.get() {
+            return lexed;
+        }
+        let lexed = self.lex(true);
+        if crate::work::exhaustion().is_some() {
+            return &EMPTY_LEXED;
+        }
+        let _ = self.lexed.set(lexed);
+        self.lexed.get().expect("lexed tokens initialized")
+    }
+
     pub fn tokens(&self) -> &[ExtractedToken] {
-        &self.tokens
+        &self.data().tokens
     }
 
     pub(crate) fn with_tokens(&self, tokens: Vec<ExtractedToken>) -> Self {
         Tokenization {
-            tokens,
             full_text: self.full_text,
-            delayed_markers: self.delayed_markers.clone(),
+            segments: None,
+            lexed: OnceLock::from(Lexed {
+                tokens,
+                delayed_markers: if self.segments.is_some() || self.lexed.get().is_some()
+                {
+                    self.delayed_markers().clone()
+                } else {
+                    BTreeMap::new()
+                },
+                work: 0,
+            }),
             footnote_block_consumed: self.footnote_block_consumed,
         }
     }
@@ -96,55 +165,39 @@ impl<'t> Tokenization<'t> {
 
     #[inline]
     pub(crate) fn delayed_markers(&self) -> &BTreeMap<usize, DelayedMarker> {
-        &self.delayed_markers
+        &self.data().delayed_markers
     }
 
     #[inline]
     pub(crate) fn has_generated(&self) -> bool {
-        self.delayed_markers
+        self.delayed_markers()
             .values()
             .any(|marker| marker.generated().is_some())
     }
 }
 
-// Tarpaulin maps the generic impl header as executable unless the first method
-// starts on the same line.
-#[cfg(tarpaulin)]
-#[rustfmt::skip]
-impl<'t> Tokenization<'t> { pub fn tokens<'r>(&'r self) -> &'r [ExtractedToken] { &self.tokens }
-    pub(crate) fn full_text(&self) -> FullText<'t> { self.full_text }
-    pub(crate) fn delayed_markers(&self) -> &BTreeMap<usize, DelayedMarker> { &self.delayed_markers }
-    pub(crate) fn has_generated(&self) -> bool { self.delayed_markers.values().any(|marker| marker.generated().is_some()) }
-    pub(crate) fn footnote_block_consumed(&self) -> bool { self.footnote_block_consumed }
-    pub(crate) fn set_footnote_block_consumed(&mut self) { self.footnote_block_consumed = true; }
-}
-
 impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken> {
-    #[inline]
-    fn from(tokenization: Tokenization<'t>) -> Vec<ExtractedToken> {
-        tokenization.tokens
+    fn from(mut tokenization: Tokenization<'t>) -> Self {
+        crate::work::observe_input(tokenization.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return Vec::new();
+        }
+        tokenization
+            .lexed
+            .take()
+            .unwrap_or_else(|| tokenization.lex(true))
+            .tokens
     }
 }
 
-/// Take an input string and produce a list of tokens for consumption by the parser.
-///
-/// # Panics
-/// Panics if the input's byte length does not fit in `u32`.
-#[track_caller]
+/// Prepare a source for parsing. Lexing starts when tokens are requested or the
+/// parser admits the source, whichever comes first.
 pub fn tokenize(text: &str) -> Tokenization<'_> {
     crate::work::observe_input(text.len());
-    debug!(
-        "Running lexer on text ({} bytes) to produce tokens",
-        text.len(),
-    );
-
-    let tokens = Token::extract_all(text);
-    let full_text = FullText::new(text);
-
     Tokenization {
-        tokens,
-        full_text,
-        delayed_markers: BTreeMap::new(),
+        full_text: FullText::new(text),
+        segments: None,
+        lexed: OnceLock::new(),
         footnote_block_consumed: false,
     }
 }
@@ -153,7 +206,21 @@ pub(crate) fn tokenize_delayed_segments<'t>(
     text: &'t str,
     segments: &[InputSegment],
 ) -> Tokenization<'t> {
-    crate::work::observe_input(text.len());
+    Tokenization {
+        segments: Some(segments.into()),
+        ..tokenize(text)
+    }
+}
+
+fn lex_segments(
+    text: &str,
+    segments: &[InputSegment],
+    cancellable: bool,
+) -> (Vec<ExtractedToken>, BTreeMap<usize, DelayedMarker>) {
+    crate::work::record_work(segments.len());
+    if cancellable && crate::work::exhaustion().is_some() {
+        return (Vec::new(), BTreeMap::new());
+    }
     let mut tokens = vec![ExtractedToken::new(Token::InputStart, &text[..0], 0..0)];
 
     let mut delayed_markers = BTreeMap::new();
@@ -161,6 +228,9 @@ pub(crate) fn tokenize_delayed_segments<'t>(
         trailing_authored_comment_closers(text, segments);
     let mut segment_index = 0;
     while let Some(segment) = segments.get(segment_index) {
+        if cancellable && crate::work::exhaustion().is_some() {
+            break;
+        }
         match segment {
             InputSegment::Text {
                 source_range,
@@ -190,9 +260,10 @@ pub(crate) fn tokenize_delayed_segments<'t>(
                         let trailing_comment_closer =
                             trailing_authored_comment_closers[segment_index];
                         tokens.extend(
-                            Token::extract_all_with_trailing_comment_closer(
+                            Token::extract_for_parse(
                                 segment_text,
                                 trailing_comment_closer,
+                                cancellable,
                             )
                             .into_iter()
                             .filter(|token| {
@@ -240,12 +311,7 @@ pub(crate) fn tokenize_delayed_segments<'t>(
         &text[text.len()..],
         text.len()..text.len(),
     ));
-    Tokenization {
-        tokens,
-        full_text: FullText::new(text),
-        delayed_markers,
-        footnote_block_consumed: false,
-    }
+    (tokens, delayed_markers)
 }
 
 fn trailing_authored_comment_closers(text: &str, segments: &[InputSegment]) -> Vec<bool> {
@@ -282,7 +348,7 @@ mod test {
 
         #[test]
         fn tokenizer_prop(s in ".*") {
-            let _ = tokenize(&s);
+            let _ = tokenize(&s).tokens();
         }
     }
 

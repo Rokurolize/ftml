@@ -252,9 +252,10 @@ impl ComposedSource {
                     end += 2;
                 } else if tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
                     end += 1;
-                    if complete_directives
-                        && (name.eq_ignore_ascii_case("include")
-                            || name.eq_ignore_ascii_case("module"))
+                    if name.starts_with('/')
+                        || (complete_directives
+                            && (name.eq_ignore_ascii_case("include")
+                                || name.eq_ignore_ascii_case("module")))
                     {
                         while closers.next_if(|&close| close < end).is_some() {}
                         if let Some(close) = closers.peek() {

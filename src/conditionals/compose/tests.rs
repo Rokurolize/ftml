@@ -449,6 +449,7 @@ fn discontinuous_structural_arguments_and_terminators_stay_literal() {
         ("[[include exa%%v%%mple]]", "[[include example]]"),
         ("[[div%%v%%]]", "[[div]]"),
         ("[[/div%%v%%]]", "[[/div]]"),
+        ("[[/div %%v%%]]", "[[/div ]]"),
         (
             "[[include %%v%%page |x=[[mo%%v%%dule Rate]]]]",
             "[[include page |x=[[module Rate]]]]",

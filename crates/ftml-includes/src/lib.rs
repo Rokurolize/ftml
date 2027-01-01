@@ -238,21 +238,21 @@ pub fn scan_includes<'t>(
         .collect()
 }
 
+/// Whether the bytes begin with an include closing delimiter at a line ending or EOF.
+pub fn is_include_terminator(bytes: &[u8]) -> bool {
+    bytes.strip_prefix(b"]]").is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(b"\n") || rest.starts_with(b"\r\n")
+    })
+}
+
 fn find_include_end(input: &str, start: usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let mut index = start;
 
     while index + 2 <= input.len() {
         ftml_core::work::record_work(1);
-        let end = index + 2;
-        if bytes[index] == b']'
-            && bytes[index + 1] == b']'
-            && (end == input.len()
-                || bytes.get(end..).is_some_and(|rest| {
-                    rest.starts_with(b"\n") || rest.starts_with(b"\r\n")
-                }))
-        {
-            return Some(end);
+        if is_include_terminator(&bytes[index..]) {
+            return Some(index + 2);
         }
 
         index += 1;

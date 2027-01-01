@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::includes::is_include_terminator;
 use std::borrow::Cow;
 use std::fmt::Write;
 use std::ops::Range;
@@ -233,6 +234,9 @@ impl ComposedSource {
             Regex::new(r"\[\[[A-Za-z0-9#_*/-]+|\{\$[A-Za-z0-9_-]+\}|%%[A-Za-z0-9_-]+%%")
                 .expect("structural heads")
         });
+        static INCLUDE_LINE_END: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"\]\][ \t]*(?:\r?\n|\z)").expect("include line ending")
+        });
         if !self.origins.iter().skip(1).any(|span| !span.joins_previous) {
             return;
         }
@@ -242,24 +246,64 @@ impl ComposedSource {
             .filter_map(|run| run.first().zip(run.last()))
             .peekable();
         let mut closers = memchr::memmem::find_iter(syntax.as_bytes(), b"]]").peekable();
+        let mut include_closers = syntax
+            .match_indices(']')
+            .filter_map(|(start, _)| {
+                is_include_terminator(&syntax.as_bytes()[start..]).then_some(start)
+            })
+            .peekable();
+        let mut padded_closers = None;
         let mut rejected: Vec<Range<usize>> = Vec::new();
         for head in HEADS.find_iter(syntax) {
             let start = head.start();
             let mut end = head.end();
+            let mut mask_end = end;
             if let Some(name) = head.as_str().strip_prefix("[[") {
                 let tail = &syntax[end..];
                 if tail.starts_with("]]") {
                     end += 2;
-                } else if tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
+                    mask_end = end;
+                } else if tail
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|byte| byte.is_ascii_whitespace() || *byte == 0x0b)
+                {
                     end += 1;
-                    if name.starts_with('/')
-                        || (complete_directives
-                            && (name.eq_ignore_ascii_case("include")
-                                || name.eq_ignore_ascii_case("module")))
-                    {
+                    mask_end = end;
+                    let include =
+                        complete_directives && name.eq_ignore_ascii_case("include");
+                    let opaque = ["module", "code", "html", "raw", "form"]
+                        .iter()
+                        .any(|kind| name.eq_ignore_ascii_case(kind));
+                    if include || opaque || name.starts_with('/') {
                         while closers.next_if(|&close| close < end).is_some() {}
-                        if let Some(close) = closers.peek() {
+                        let mut close = closers.peek().copied();
+                        if include {
+                            while include_closers.next_if(|&close| close < end).is_some()
+                            {
+                            }
+                            close = include_closers
+                                .peek()
+                                .copied()
+                                .or_else(|| {
+                                    let padded =
+                                        padded_closers.get_or_insert_with(|| {
+                                            INCLUDE_LINE_END
+                                                .find_iter(syntax)
+                                                .map(|marker| marker.start())
+                                                .peekable()
+                                        });
+                                    while padded.next_if(|&close| close < end).is_some() {
+                                    }
+                                    padded.peek().copied()
+                                })
+                                .or(close);
+                        }
+                        if let Some(close) = close {
                             end = close + 2;
+                        }
+                        if complete_directives || !opaque {
+                            mask_end = end;
                         }
                     }
                 }
@@ -274,9 +318,9 @@ impl ComposedSource {
                 if let Some(last) = rejected.last_mut()
                     && start < last.end
                 {
-                    last.end = last.end.max(end);
+                    last.end = last.end.max(mask_end);
                 } else {
-                    rejected.push(start..end);
+                    rejected.push(start..mask_end);
                 }
             }
         }

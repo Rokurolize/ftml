@@ -190,6 +190,55 @@ fn basalt_bare_and_paired_rate_do_not_own_gate_or_next_module() {
 }
 
 #[test]
+fn discontinuous_opaque_openers_do_not_shield_inactive_includes() {
+    let branch = "[[iftags +missing]]\n[[include example]]\n[[/iftags]]\n";
+    for (open, close) in [
+        ("[[module C%%v%%SS]]\n", "[[/module]]"),
+        ("[[co%%v%%de]]\n", "[[/code]]"),
+        ("[[ht%%v%%ml]]\n", "[[/html]]"),
+        ("[[code type=\"ht%%v%%ml\"]]\n", "[[/code]]"),
+        ("[[module\u{b}C%%v%%SS]]\n", "[[/module]]"),
+        ("[!%%v%%--\nPUBLIC\n", "--]"),
+        ("@%%v%%@\nPUBLIC\n", "@@"),
+        ("@%%v%%<\nPUBLIC\n", ">@"),
+    ] {
+        let source = root(&format!("{open}{branch}{close}"))
+            .substitute_row_values(&[("v", "")], 256)
+            .unwrap();
+        let output = resolve(&source);
+        assert!(!output.text().contains("[[iftags"), "{open}");
+        assert!(!output.text().contains("[[include example]]"), "{open}");
+        if open.contains("PUBLIC") {
+            assert!(output.text().contains("PUBLIC"), "{open}");
+        }
+        assert!(output.scan_includes(&settings()).occurrences().is_empty());
+    }
+
+    for (open, close) in [
+        ("[[module CSS]]", "[[/module]]"),
+        ("[[code type=\"html\"]]", "[[/code]]"),
+        ("[[html]]", "[[/html]]"),
+    ] {
+        let source = root(&format!("{open}\n{branch}{close}"));
+        assert_eq!(resolve(&source).text(), source.text());
+    }
+}
+
+#[test]
+fn masking_a_discontinuous_module_opener_keeps_its_placeholders_available() {
+    let source = root(concat!(
+        "[[module C%%v%%{$tail}]]\n",
+        "[[iftags +missing]]\n[[include example]]\n[[/iftags]]\n[[/module]]",
+    ))
+    .substitute_row_values(&[("v", "")], 256)
+    .unwrap()
+    .substitute_include_variables(&[("tail", &root("SS"))], 256)
+    .unwrap();
+    assert!(source.text().starts_with("[[module CSS]]\n"));
+    assert!(!resolve(&source).text().contains("[[include example]]"));
+}
+
+#[test]
 fn div_heads_select_partial_syntax_and_keep_quoted_exhibits() {
     let source = root(concat!(
         "[[div [[iftags -テーマ]]style=\"display:none\"[[/iftags]]]]\n",

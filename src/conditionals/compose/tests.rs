@@ -448,6 +448,10 @@ fn discontinuous_structural_arguments_and_terminators_stay_literal() {
         ("[[mod%%v%%ule Rate", "[[module Rate"),
         ("[[module Ra%%v%%te]]", "[[module Rate]]"),
         ("[[include exa%%v%%mple]]", "[[include example]]"),
+        (
+            "[[include exa%%v%%mple]]inline",
+            "[[include example]]inline",
+        ),
         ("[[div%%v%%]]", "[[div]]"),
         ("[[/div%%v%%]]", "[[/div]]"),
         ("[[/div %%v%%]]", "[[/div ]]"),
@@ -460,6 +464,50 @@ fn discontinuous_structural_arguments_and_terminators_stay_literal() {
             .substitute_row_values(&[("v", "")], 256)
             .unwrap();
         assert_inert_structure(&source, expected);
+    }
+}
+
+#[test]
+fn include_lowering_checks_discontinuities_past_interior_closing_brackets() {
+    for closing in ["]]", "]]]"] {
+        let source = root(&format!(
+            "[[include example |x=a]]b |y=pre%%v%%post{closing}"
+        ))
+        .substitute_row_values(&[("v", "")], 256)
+        .unwrap();
+        let expected = format!("[[include example |x=a]]b |y=prepost{closing}");
+        let raw = IncludeScan::new(&expected, &settings());
+        assert_eq!(raw.occurrences()[0].range, 0..expected.len());
+        assert_inert_structure(&source, &expected);
+    }
+
+    for (interior, padding) in [(" \r\nb", ""), ("b", " \t")] {
+        let source = root(&format!(
+            "[[include example |x=a]]{interior} |y=pre%%v%%post]]{padding}\r\nAFTER"
+        ))
+        .substitute_row_values(&[("v", "")], 256)
+        .unwrap();
+        let raw = IncludeScan::new(source.text(), &settings());
+        if padding.is_empty() {
+            assert_eq!(
+                raw.occurrences()[0].raw,
+                "[[include example |x=a]] \r\nb |y=prepost]]"
+            );
+        } else {
+            assert!(raw.occurrences().is_empty());
+        }
+        let output = resolve(&source);
+        let wikitext = output.wikitext_for_parse();
+        assert!(
+            wikitext.ends_with(&format!(">@{padding}\r\nAFTER")),
+            "{wikitext}"
+        );
+        assert!(
+            crate::tokenize(&wikitext)
+                .tokens()
+                .iter()
+                .all(|token| token.token != Token::LeftBlock)
+        );
     }
 }
 

@@ -245,8 +245,7 @@ impl<'a> SlotBindings<'a> {
 
     /// Supply the selected page's tags and scalar values for this row.
     ///
-    /// Names exclude the surrounding `%%`. Values are data and cannot contribute
-    /// parser-function delimiters or wikitext syntax. The last duplicate wins.
+    /// Names exclude the surrounding `%%`. Values are data and cannot contribute parser-function delimiters or wikitext syntax; values inserted into enabled `[[html]]` blocks are HTML escaped. The last duplicate wins.
     pub fn with_row_context(
         mut self,
         tags: &'a [Cow<'a, str>],

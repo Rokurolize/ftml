@@ -12,6 +12,34 @@ fn settings() -> WikitextSettings {
     WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot)
 }
 
+#[cfg(feature = "html")]
+#[test]
+fn row_scalar_is_escaped_inside_enabled_html_blocks() {
+    let input = authored(
+        "[[html]]\n<div>\n[[code]]\n%%code%%\n[[/code]]\n%%value%%\n</div>\n[[/html]]",
+    );
+    let page = PageInfo::dummy();
+    let mut settings = settings();
+    settings.enable_html_blocks = true;
+    let template = parse_delayed_list(&input, &page, &settings).unwrap();
+    let bindings = SlotBindings::empty().with_row_context(
+        &[],
+        &[
+            ("value", "<b title=\"x\">ROW's</b> & [[module X]]"),
+            ("code", "<i>code</i>"),
+        ],
+    );
+    let bound = template.bind(&bindings).unwrap();
+    assert!(
+        bound.tree.html_blocks[0].contains(
+            "&lt;b title=&quot;x&quot;&gt;ROW&#39;s&lt;/b&gt; &amp; &#91;&#91;module X&#93;&#93;"
+        ),
+        "{:?}",
+        bound.tree.html_blocks[0]
+    );
+    assert_eq!(bound.tree.code_blocks[0].contents, "\n<i>code</i>\n");
+}
+
 #[test]
 fn nested_failed_expressions_recover_processed_children_in_linear_work() {
     let page = PageInfo::dummy();

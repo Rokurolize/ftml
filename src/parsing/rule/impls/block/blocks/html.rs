@@ -35,6 +35,12 @@ pub const BLOCK_HTML: BlockRule = BlockRule {
     parse_fn,
 };
 
+type HtmlCodeSubstitution<'t> = (
+    Cow<'t, str>,
+    Vec<usize>,
+    Vec<(std::ops::Range<usize>, usize)>,
+);
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -124,6 +130,11 @@ fn parse_fn<'r, 't>(
 
     let body_content_start = parser.current().span_start();
     let html = parser.get_body_text(&BLOCK_HTML)?;
+    let body_content_end = body_content_start + html.len();
+    let runtime_text_ranges =
+        parser.runtime_text_ranges(body_content_start..body_content_end);
+    let mut runtime_text_ranges = runtime_text_ranges;
+    let mut fused_prefix_len = 0;
     let fused_residual = parser.settings().layout.legacy()
         && parser
             .fused_name_residual()
@@ -136,6 +147,7 @@ fn parse_fn<'r, 't>(
             } else {
                 ""
             };
+        fused_prefix_len = 1 + head_break.len();
         Cow::Owned(format!("]{head_break}{html}"))
     } else {
         html
@@ -148,13 +160,30 @@ fn parse_fn<'r, 't>(
             if parser.settings().layout.legacy()
                 && html.to_ascii_lowercase().contains("[[code") =>
         {
-            substitute_wikidot_code_in_html(parser, body_content_start, html)
+            let (html, offsets, replacements) =
+                substitute_wikidot_code_in_html(parser, body_content_start, html);
+            runtime_text_ranges = remap_runtime_text_ranges(
+                &runtime_text_ranges,
+                body_content_start,
+                fused_prefix_len,
+                &replacements,
+            );
+            (html, offsets)
         }
-        _ => (html, Vec::new()),
+        _ => {
+            runtime_text_ranges = remap_runtime_text_ranges(
+                &runtime_text_ranges,
+                body_content_start,
+                fused_prefix_len,
+                &[],
+            );
+            (html, Vec::new())
+        }
     };
+    let html = escape_runtime_text(html, 0, &runtime_text_ranges);
     let html = if parser.settings().layout.legacy() {
         match restore_wikidot_literal_typography_sentinels(&html) {
-            Cow::Borrowed(_) => html,
+            Cow::Borrowed(_) => html.clone(),
             Cow::Owned(restored) => Cow::Owned(restored),
         }
     } else {
@@ -283,11 +312,68 @@ fn parse_fn<'r, 't>(
     ok!(parser.settings().layout.legacy(); element)
 }
 
+fn escape_runtime_text<'a>(
+    html: Cow<'a, str>,
+    source_start: usize,
+    ranges: &[std::ops::Range<usize>],
+) -> Cow<'a, str> {
+    if ranges.is_empty() {
+        return html;
+    }
+    let mut escaped = String::with_capacity(html.len());
+    let mut cursor = 0;
+    for range in ranges {
+        let start = range.start - source_start;
+        let end = range.end - source_start;
+        escaped.push_str(&html[cursor..start]);
+        for character in html[start..end].chars() {
+            match character {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '>' => escaped.push_str("&gt;"),
+                '"' => escaped.push_str("&quot;"),
+                '\'' => escaped.push_str("&#39;"),
+                '[' => escaped.push_str("&#91;"),
+                ']' => escaped.push_str("&#93;"),
+                other => escaped.push(other),
+            }
+        }
+        cursor = end;
+    }
+    escaped.push_str(&html[cursor..]);
+    Cow::Owned(escaped)
+}
+
+fn remap_runtime_text_ranges(
+    ranges: &[std::ops::Range<usize>],
+    source_start: usize,
+    prefix_len: usize,
+    replacements: &[(std::ops::Range<usize>, usize)],
+) -> Vec<std::ops::Range<usize>> {
+    ranges
+        .iter()
+        .filter_map(|range| {
+            let mut shift = prefix_len as isize;
+            for (replaced, replacement_len) in replacements {
+                if replaced.start <= range.start && range.end <= replaced.end {
+                    return None;
+                }
+                if replaced.end <= range.start {
+                    shift += *replacement_len as isize - replaced.len() as isize;
+                }
+            }
+            let start = (range.start - source_start) as isize + shift;
+            let end = (range.end - source_start) as isize + shift;
+            Some(start as usize..end as usize)
+        })
+        .collect()
+}
+
 fn substitute_wikidot_code_in_html<'t>(
     parser: &mut Parser<'_, 't>,
     body_start: usize,
     html: &'t str,
-) -> (Cow<'t, str>, Vec<usize>) {
+) -> HtmlCodeSubstitution<'t> {
     let body_end = body_start + html.len();
     let source = parser.full_text().inner();
     let candidates = crate::wikidot_code::candidates(source);
@@ -301,16 +387,18 @@ fn substitute_wikidot_code_in_html<'t>(
         }
     }
     if selected.is_empty() {
-        return (Cow::Borrowed(html), Vec::new());
+        return (Cow::Borrowed(html), Vec::new(), Vec::new());
     }
 
     let base = parser.code_block_count();
     let mut output = String::with_capacity(html.len());
     let mut offsets = Vec::new();
+    let mut replacements = Vec::new();
     let mut cursor = body_start;
     let mut blocks = Vec::with_capacity(selected.len());
     for (opener, body, owner_end) in selected {
         output.push_str(&source[cursor..opener]);
+        let replacement_start = output.len();
         let index = base + blocks.len() + 1;
         let digits = index.to_string();
         output.push_str("\n\n");
@@ -334,13 +422,14 @@ fn substitute_wikidot_code_in_html<'t>(
         if cursor < body_end && source.as_bytes().get(cursor) == Some(&b'\n') {
             cursor += 1;
         }
+        replacements.push((opener..cursor, output.len() - replacement_start));
     }
     output.push_str(&source[cursor..body_end]);
 
     for block in blocks {
         parser.push_code_block(block);
     }
-    (Cow::Owned(output), offsets)
+    (Cow::Owned(output), offsets, replacements)
 }
 
 fn wikidot_html_contains_non_iftags_closer(html: &str) -> bool {

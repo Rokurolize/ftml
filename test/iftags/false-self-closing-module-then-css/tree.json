@@ -1,8 +1,15 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": ".f2-test-2244 { color: red; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".f2-test-2244 { color: red; }",
+                    "is_scss": false
+                }
+            }
         }
     ]
 }

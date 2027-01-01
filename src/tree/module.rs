@@ -54,6 +54,12 @@ pub enum Module<'t> {
         include_hidden: bool,
     },
 
+    Css {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+        is_scss: bool,
+    },
+
     Join {
         button_text: Option<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
@@ -123,6 +129,11 @@ enum ModuleSer<'a, 't> {
     Categories {
         include_hidden: bool,
     },
+    Css {
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
+        is_scss: bool,
+    },
     #[serde(rename_all = "kebab-case")]
     Join {
         button_text: &'a Option<Cow<'t, str>>,
@@ -170,6 +181,14 @@ enum ModuleTaggedDe<'t> {
     #[serde(rename_all = "kebab-case")]
     Categories {
         include_hidden: bool,
+    },
+    Css {
+        #[serde(default)]
+        arguments: Vec<RawModuleArgument<'t>>,
+        #[serde(default)]
+        body: Cow<'t, str>,
+        #[serde(default)]
+        is_scss: bool,
     },
     #[serde(rename_all = "kebab-case")]
     Join {
@@ -229,6 +248,15 @@ impl Serialize for Module<'_> {
             Module::Categories { include_hidden } => ModuleSer::Categories {
                 include_hidden: *include_hidden,
             },
+            Module::Css {
+                arguments,
+                body,
+                is_scss,
+            } => ModuleSer::Css {
+                arguments,
+                body,
+                is_scss: *is_scss,
+            },
             Module::Join {
                 button_text,
                 attributes,
@@ -282,6 +310,15 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
             ModuleDe::Tagged(ModuleTaggedDe::Categories { include_hidden }) => {
                 Ok(Module::Categories { include_hidden })
             }
+            ModuleDe::Tagged(ModuleTaggedDe::Css {
+                arguments,
+                body,
+                is_scss,
+            }) => Ok(Module::Css {
+                arguments,
+                body,
+                is_scss,
+            }),
             ModuleDe::Tagged(ModuleTaggedDe::Join {
                 button_text,
                 attributes,
@@ -333,6 +370,7 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
 const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "AdSenseUnit",
     "ChildPages",
+    "BanSearch",
     "Clone",
     "Comments",
     "CountPages",
@@ -348,6 +386,7 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "FrontForum",
     "ListDrafts",
     "ListUsers",
+    "LoggedOut",
     "MailForm",
     "ManageSite",
     "Members",
@@ -374,6 +413,7 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "SiteGrid",
     "ThemePreviewer",
     "UserInfo",
+    "UserLists",
     "WantedPages",
     "Watchers",
     "WhoInvited",
@@ -409,6 +449,15 @@ impl Module<'_> {
             },
             Module::Categories { include_hidden } => Module::Categories {
                 include_hidden: *include_hidden,
+            },
+            Module::Css {
+                arguments,
+                body,
+                is_scss,
+            } => Module::Css {
+                arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
+                body: string_to_owned(body),
+                is_scss: *is_scss,
             },
             Module::Join {
                 button_text,
@@ -500,6 +549,14 @@ mod tests {
             Module::Categories {
                 include_hidden: true,
             },
+            Module::Css {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("show"),
+                    value: Cow::Borrowed("true"),
+                }],
+                body: Cow::Borrowed(".x { color: red; }"),
+                is_scss: true,
+            },
             Module::Join {
                 button_text: Some(Cow::Borrowed("Join")),
                 attributes: AttributeMap::new(),
@@ -536,6 +593,30 @@ mod tests {
             let encoded = serde_json::to_string(&variant).unwrap();
             let decoded: Module<'static> = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, variant.to_owned());
+        }
+    }
+
+    #[test]
+    fn wikidot_standard_runtime_modules_include_host_rendered_modules() {
+        for name in [
+            "ChildPages",
+            "Clone",
+            "PageCalendar",
+            "NewPage",
+            "RatedPages",
+            "PagesByTag",
+            "Members",
+            "Watchers",
+            "UserLists",
+            "ThemePreviewer",
+            "BanSearch",
+            "LoggedOut",
+            "RecentThreads",
+            "SiteGrid",
+            "ForumMiniRecentThreads",
+            "ForumThread",
+        ] {
+            assert!(Module::is_wikidot_standard_runtime_name(name), "{name}");
         }
     }
 }

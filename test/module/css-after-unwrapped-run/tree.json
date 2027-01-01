@@ -54,8 +54,15 @@
                         }
                     },
                     {
-                        "element": "style",
-                        "data": ".x { color: red; }"
+                        "element": "module",
+                        "data": {
+                            "module": "css",
+                            "data": {
+                                "arguments": [],
+                                "body": ".x { color: red; }",
+                                "is_scss": false
+                            }
+                        }
                     }
                 ]
             }

@@ -21,9 +21,30 @@ pub fn render_module(ctx: &mut HtmlContext, module: &Module<'_>) {
     match outcome {
         ModuleRenderOutcome::Html(html) => ctx.push_raw_str(&html),
         ModuleRenderOutcome::Empty => {}
-        ModuleRenderOutcome::Unhandled => match (ctx.layout(), module) {
-            (Layout::Wikidot, Module::Runtime { name, .. })
-                if !Module::is_wikidot_standard_runtime_name(name) =>
+        ModuleRenderOutcome::Unhandled => match module {
+            Module::Css {
+                arguments, body, ..
+            } => {
+                super::render_style(ctx, body);
+                if ctx.layout().legacy()
+                    && arguments.iter().any(|argument| {
+                        argument.name.eq_ignore_ascii_case("show")
+                            && argument.value.trim().eq_ignore_ascii_case("true")
+                    })
+                {
+                    super::render_code(
+                        ctx,
+                        &crate::tree::CodeBlock {
+                            contents: body.clone(),
+                            language: Some("css".into()),
+                            ..crate::tree::CodeBlock::default()
+                        },
+                    );
+                }
+            }
+            Module::Runtime { name, .. }
+                if ctx.layout() == Layout::Wikidot
+                    && !Module::is_wikidot_standard_runtime_name(name) =>
             {
                 ctx.html()
                     .div()

@@ -9,8 +9,15 @@
             }
         },
         {
-            "element": "style",
-            "data": ""
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": "",
+                    "is_scss": false
+                }
+            }
         },
         {
             "element": "container",

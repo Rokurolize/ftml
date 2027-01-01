@@ -28,6 +28,7 @@ extern crate log;
 extern crate pest_derive;
 #[macro_use]
 extern crate serde;
+#[cfg(test)]
 #[macro_use]
 extern crate str_macro;
 
@@ -35,10 +36,12 @@ extern crate str_macro;
 #[cfg(test)]
 mod test;
 
+mod apply;
 mod include_ref;
 mod includer;
 mod parse;
 
+pub use self::apply::{IncludeApplyError, apply_includes, include};
 pub use self::include_ref::{IncludeArguments, IncludeRef};
 pub use self::includer::{DebugIncluder, FetchedPage, Includer, NullIncluder};
 
@@ -46,18 +49,14 @@ use self::parse::parse_include_block_with_settings;
 use ftml_core::data::PageRef;
 use ftml_core::layout::Layout;
 use ftml_core::settings::WikitextSettings;
-use ftml_core::wikidot_literal::{
-    LiteralRegion, LiteralRegionKind, scan_literal_regions,
-};
+use ftml_core::wikidot_literal::{LiteralRegionKind, scan_literal_regions};
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 use std::sync::LazyLock;
 
 static INCLUDE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    RegexBuilder::new(r"^[ \t]*\[\[include\s+")
+    RegexBuilder::new(r"\[\[include\s")
         .case_insensitive(true)
-        .multi_line(true)
-        .dot_matches_new_line(true)
         .build()
         .unwrap()
 });
@@ -69,209 +68,163 @@ pub struct ScannedInclude<'t> {
     pub include: IncludeRef<'t>,
 }
 
-/// Scans source text for executable include blocks outside literal regions.
+/// Physical line endings adjacent to a directive. Absent at the source boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IncludeLine {
+    pub before: Option<&'static str>,
+    pub after: Option<&'static str>,
+}
+
+impl IncludeLine {
+    fn at(source: &str, start: usize, end: usize) -> Self {
+        let before = match &source[..start] {
+            "" => None,
+            prefix if prefix.ends_with("\r\n") => Some("\r\n"),
+            _ => Some("\n"),
+        };
+        let after = match &source[end..] {
+            "" => None,
+            suffix if suffix.starts_with("\r\n") => Some("\r\n"),
+            _ => Some("\n"),
+        };
+        Self { before, after }
+    }
+}
+
+/// One executable directive, in source order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncludeOccurrence<'src> {
+    pub range: Range<usize>,
+    pub raw: &'src str,
+    /// Authored target before site normalization and selector extraction.
+    pub raw_target: &'src str,
+    pub include: IncludeRef<'src>,
+    pub line: IncludeLine,
+    pub owner: Option<LiteralRegionKind>,
+}
+
+/// Why a candidate opener was left in the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncludeExclusion {
+    NotColumnZero,
+    HiddenLiteral,
+    Malformed,
+}
+
+/// A skipped opener, never part of the fetch list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExcludedInclude {
+    pub offset: usize,
+    pub owner: Option<LiteralRegionKind>,
+    pub reason: IncludeExclusion,
+}
+
+/// Immutable fetch and substitution plan for one source and settings pair.
+#[derive(Debug)]
+pub struct IncludeScan<'src> {
+    source: &'src str,
+    occurrences: Vec<IncludeOccurrence<'src>>,
+    excluded: Vec<ExcludedInclude>,
+}
+
+impl<'src> IncludeScan<'src> {
+    /// Scan once before fetching. Only Wikijump hides non-comment literal regions.
+    pub fn new(source: &'src str, settings: &WikitextSettings) -> Self {
+        ftml_core::work::observe_input(source.len());
+        let mut scan = Self {
+            source,
+            occurrences: Vec::new(),
+            excluded: Vec::new(),
+        };
+        if !settings.enable_page_syntax {
+            return scan;
+        }
+
+        let mut regions = scan_literal_regions(source).into_iter().peekable();
+        let mut cursor = 0;
+        let mut terminator = 0;
+        while let Some(marker) = INCLUDE_REGEX.find_at(source, cursor) {
+            ftml_core::work::record_work(1);
+            let start = marker.start();
+            while regions
+                .next_if(|region| region.range.end <= start)
+                .is_some()
+            {}
+            let owner = regions
+                .peek()
+                .filter(|region| region.range.start <= start)
+                .map(|region| region.kind);
+            cursor = marker.end();
+            let reason = if start != 0 && source.as_bytes()[start - 1] != b'\n' {
+                IncludeExclusion::NotColumnZero
+            } else if settings.layout == Layout::Wikijump
+                && owner.is_some_and(|kind| kind != LiteralRegionKind::Comment)
+            {
+                IncludeExclusion::HiddenLiteral
+            } else {
+                if terminator <= cursor {
+                    terminator = find_include_end(source, cursor).unwrap_or(0);
+                }
+                if terminator != 0
+                    && let Ok((include, end, raw_target)) =
+                        parse_include_block_with_settings(source, start, settings)
+                {
+                    scan.occurrences.push(IncludeOccurrence {
+                        range: start..end,
+                        raw: &source[start..end],
+                        raw_target,
+                        include,
+                        line: IncludeLine::at(source, start, end),
+                        owner,
+                    });
+                    cursor = end;
+                    continue;
+                }
+                IncludeExclusion::Malformed
+            };
+            scan.excluded.push(ExcludedInclude {
+                offset: start,
+                owner,
+                reason,
+            });
+            if reason == IncludeExclusion::Malformed && terminator == 0 {
+                break;
+            }
+        }
+        scan
+    }
+
+    /// Fetch exactly once per occurrence, including repeated page references.
+    pub fn occurrences(&self) -> &[IncludeOccurrence<'src>] {
+        &self.occurrences
+    }
+
+    /// Diagnostic openers encountered outside consumed directives.
+    pub fn excluded(&self) -> &[ExcludedInclude] {
+        &self.excluded
+    }
+}
+
+/// Returns executable directives for callers that only need discovery.
 pub fn scan_includes<'t>(
     input: &'t str,
     settings: &WikitextSettings,
 ) -> Vec<ScannedInclude<'t>> {
-    ftml_core::work::observe_input(input.len());
-    if !settings.enable_page_syntax {
-        debug!("Includes are disabled for this input, skipping");
-        return Vec::new();
-    }
-    let literal_regions = scan_literal_regions(input);
-    let mut includes = Vec::new();
-    let mut search_start = 0;
-
-    loop {
-        ftml_core::work::record_work(1);
-        let Some(mtch) = INCLUDE_REGEX.find_at(input, search_start) else {
-            break;
-        };
-        let start = mtch.start();
-
-        let slice = mtch.as_str();
-        trace!("Found include regex match (start {start}, slice '{slice}')");
-
-        if settings.layout == Layout::Wikijump
-            && let Some(region) = hidden_literal_region(&literal_regions, start)
-        {
-            search_start = region.range.end.max(next_line_start(input, start));
-            continue;
-        }
-
-        if find_include_end(input, mtch.end(), input.len()).is_none() {
-            warn!("Unable to find include terminator, skipping remaining input");
-            search_start = input.len();
-            continue;
-        }
-
-        match parse_include_block_with_settings(input, start, settings) {
-            Ok((include, end)) => {
-                includes.push(ScannedInclude {
-                    range: start..end,
-                    include,
-                });
-                search_start = end;
-            }
-            Err(_) => {
-                search_start = next_line_start(input, start);
-                warn!("Unable to parse include regex match, resuming at {search_start}");
-            }
-        }
-    }
-
-    includes
-}
-
-fn hidden_literal_region(
-    regions: &[LiteralRegion],
-    offset: usize,
-) -> Option<&LiteralRegion> {
-    let index = regions.partition_point(|region| region.range.start <= offset);
-    let region = index
-        .checked_sub(1)
-        .and_then(|previous| regions.get(previous))?;
-    (offset < region.range.end && region.kind != LiteralRegionKind::Comment)
-        .then_some(region)
-}
-
-/// Replaces the include blocks in a string with the content of the pages referenced by those
-/// blocks.
-#[track_caller]
-pub fn include<'t, I, E, F>(
-    input: &'t str,
-    settings: &WikitextSettings,
-    mut includer: I,
-    invalid_return: F,
-) -> Result<(String, Vec<PageRef>), E>
-where
-    I: Includer<'t, Error = E>,
-    F: FnOnce() -> E,
-{
-    ftml_core::work::observe_input(input.len());
-    if !settings.enable_page_syntax {
-        debug!("Includes are disabled for this input, skipping");
-
-        let output = str!(input);
-        let pages = vec![];
-        return Ok((output, pages));
-    }
-
-    let input_len = input.len();
-    debug!("Inserting text for all include blocks in text ({input_len} bytes)");
-
-    let scanned = scan_includes(input, settings);
-    let mut ranges = Vec::with_capacity(scanned.len());
-    let mut includes = Vec::with_capacity(scanned.len());
-    for scanned in scanned {
-        ranges.push(scanned.range);
-        includes.push(scanned.include);
-    }
-
-    let fetched_pages = includer.include_pages(&includes)?;
-
-    if includes.len() != fetched_pages.len() {
-        return Err(invalid_return());
-    }
-
-    let mut replacements: Vec<_> = ranges
+    IncludeScan::new(input, settings)
+        .occurrences
         .into_iter()
-        .zip(includes.into_iter().zip(fetched_pages))
-        .collect();
-    replacements.sort_unstable_by_key(|(range, _)| range.start);
-
-    substitute_replacements(input, replacements, &mut includer, invalid_return)
+        .map(|occurrence| ScannedInclude {
+            range: occurrence.range,
+            include: occurrence.include,
+        })
+        .collect()
 }
 
-type IncludeReplacement<'t> = (std::ops::Range<usize>, (IncludeRef<'t>, FetchedPage<'t>));
-
-fn substitute_replacements<'t, I, E, F>(
-    input: &str,
-    replacements: Vec<IncludeReplacement<'t>>,
-    includer: &mut I,
-    invalid_return: F,
-) -> Result<(String, Vec<PageRef>), E>
-where
-    I: Includer<'t, Error = E>,
-    F: FnOnce() -> E,
-{
-    let mut output = String::from(input);
-    let mut pages = Vec::new();
-
-    for (range, (include, fetched)) in replacements.into_iter().rev() {
-        ftml_core::work::record_work(1);
-        let (page_ref, arguments): (PageRef, IncludeArguments<'t>) = include.into();
-
-        let range_start = range.start;
-        let range_end = range.end;
-        debug!("Replacing range for included page ({range_start}..{range_end})");
-
-        if page_ref != fetched.page_ref {
-            return Err(invalid_return());
-        }
-
-        let replace_with = match fetched.content {
-            Some(mut content) => {
-                replace_variables(content.to_mut(), &arguments);
-                content
-            }
-
-            None => includer.no_such_include(&page_ref)?,
-        };
-        pages.push(page_ref);
-
-        if replace_with.is_empty() {
-            output.replace_range(range, "");
-        } else {
-            let before = (range.start > 0).then(|| {
-                if input[..range.start].ends_with("\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                }
-            });
-            let after = (range.end < input.len()).then(|| {
-                if input[range.end..].starts_with("\r\n") {
-                    "\r\n"
-                } else {
-                    "\n"
-                }
-            });
-            let mut separated = String::with_capacity(
-                replace_with.len()
-                    + before.map_or(0, str::len)
-                    + after.map_or(0, str::len),
-            );
-            if let Some(line_ending) = before {
-                separated.push_str(line_ending);
-            }
-            separated.push_str(&replace_with);
-            if let Some(line_ending) = after {
-                separated.push_str(line_ending);
-            }
-
-            output.replace_range(range, &separated);
-        }
-    }
-
-    pages.reverse();
-
-    Ok((output, pages))
-}
-
-fn next_line_start(input: &str, line_start: usize) -> usize {
-    match input[line_start..].find('\n') {
-        Some(index) => line_start + index + 1,
-        None => input.len(),
-    }
-}
-
-fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize> {
+fn find_include_end(input: &str, start: usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let mut index = start;
 
-    while index + 2 <= end_bound {
+    while index + 2 <= input.len() {
         ftml_core::work::record_work(1);
         let end = index + 2;
         if bytes[index] == b']'
@@ -288,14 +241,4 @@ fn find_include_end(input: &str, start: usize, end_bound: usize) -> Option<usize
     }
 
     None
-}
-
-fn replace_variables(content: &mut String, arguments: &IncludeArguments<'_>) {
-    for (key, value) in arguments {
-        ftml_core::work::record_work(1);
-        let placeholder = format!("{{${key}}}");
-        if content.contains(&placeholder) {
-            *content = content.replace(&placeholder, value);
-        }
-    }
 }

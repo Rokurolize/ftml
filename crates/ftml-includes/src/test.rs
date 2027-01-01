@@ -19,10 +19,12 @@
  */
 
 use super::{
-    DebugIncluder, FetchedPage, IncludeRef, Includer, PageRef, include, scan_includes,
+    DebugIncluder, FetchedPage, IncludeApplyError, IncludeExclusion, IncludeRef,
+    IncludeScan, Includer, PageRef, apply_includes, include, scan_includes,
 };
 use ftml_core::layout::Layout;
 use ftml_core::settings::{WikitextMode, WikitextSettings};
+use ftml_core::wikidot_literal::LiteralRegionKind;
 use std::borrow::Cow;
 use std::convert::Infallible;
 
@@ -1110,4 +1112,283 @@ fn include_without_stray_brackets_is_unchanged() {
             "argument {expected} must still be parsed: {output}"
         );
     }
+}
+
+fn fetched(page: &str, content: &'static str) -> FetchedPage<'static> {
+    FetchedPage {
+        page_ref: PageRef::page_only(page),
+        content: Some(Cow::Borrowed(content)),
+    }
+}
+
+#[test]
+fn only_column_zero_enters_the_fetch_list() {
+    let source = concat!(
+        "[[INCLUDE leaf]]\n",
+        " [[include one]]\n",
+        "  [[include two]]\n",
+        "\t[[include tab]]\n",
+        "前[[include inline]]\n",
+        "> [[include quote]]\n",
+        ">>[[include nested]]\n",
+        "[!-- [[include commented]] --]\n",
+        "@@[[include raw]]@@\n",
+        "[[include leaf]]",
+    );
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let scan = IncludeScan::new(source, &settings);
+        assert_eq!(scan.occurrences().len(), 2);
+        assert_eq!(scan.excluded().len(), 8);
+        for skipped in scan.excluded() {
+            assert_eq!(skipped.reason, IncludeExclusion::NotColumnZero);
+            assert!(source[skipped.offset..].starts_with("[[include "));
+        }
+        assert_eq!(scan.excluded()[6].owner, Some(LiteralRegionKind::Comment));
+        assert_eq!(scan.excluded()[7].owner, Some(LiteralRegionKind::RawInline));
+        let (text, pages) = apply_includes(
+            source,
+            &scan,
+            vec![fetched("leaf", "first"), fetched("leaf", "last")],
+        )
+        .unwrap();
+        assert_eq!(
+            pages,
+            [PageRef::page_only("leaf"), PageRef::page_only("leaf")]
+        );
+        assert_eq!(
+            text,
+            source
+                .replace("[[INCLUDE leaf]]", "first\n")
+                .replace("[[include leaf]]", "\nlast")
+        );
+    }
+}
+
+#[test]
+fn wikidot_expands_before_comment_removal() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for close in ["--]\n", ""] {
+        let source = format!("[!--\n[[include leaf]]\n{close}sibling");
+        let scan = IncludeScan::new(&source, &settings);
+        assert_eq!(
+            scan.occurrences()[0].owner,
+            Some(LiteralRegionKind::Comment)
+        );
+        for body in ["hidden", "--] PROBE_COMMENT_ESCAPED_20270101 [!--"] {
+            let (text, _) =
+                apply_includes(&source, &scan, vec![fetched("leaf", body)]).unwrap();
+            assert_eq!(text, format!("[!--\n\n{body}\n\n{close}sibling"));
+        }
+    }
+}
+
+#[test]
+fn layout_controls_literal_ownership_without_changing_line_rules() {
+    let wikidot = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let wikijump = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    for (tag, kind) in [
+        ("code", LiteralRegionKind::Code),
+        ("html", LiteralRegionKind::Html),
+        ("raw", LiteralRegionKind::RawBlock),
+        ("form", LiteralRegionKind::Form),
+    ] {
+        let source =
+            format!("[[{tag}]]\n[[include leaf]]\n [[include other]]\n[[/{tag}]]");
+        let scan = IncludeScan::new(&source, &wikidot);
+        assert_eq!(scan.occurrences()[0].owner, Some(kind));
+        let (text, _) =
+            apply_includes(&source, &scan, vec![fetched("leaf", "expanded")]).unwrap();
+        assert_eq!(text, source.replace("[[include leaf]]", "\nexpanded\n"));
+        let scan = IncludeScan::new(&source, &wikijump);
+        assert!(scan.occurrences().is_empty());
+        assert_eq!(scan.excluded()[0].reason, IncludeExclusion::HiddenLiteral);
+        assert_eq!(scan.excluded()[0].owner, Some(kind));
+        assert_eq!(
+            apply_includes(&source, &scan, vec![]).unwrap(),
+            (source.clone(), vec![])
+        );
+    }
+}
+
+#[test]
+fn multiline_raw_delimiters_and_embed_bodies_allow_wikidot_includes() {
+    for (open, close) in [
+        ("@@", "@@"),
+        ("@<", ">@"),
+        ("@@", ""),
+        ("@<", ""),
+        ("[[embed]]", "[[/embed]]"),
+        ("[[embedvideo]]", "[[/embedvideo]]"),
+        ("[[embedaudio]]", "[[/embedaudio]]"),
+    ] {
+        let source = format!("{open}\n[[include leaf]]\n{close}");
+        assert_eq!(
+            include_with_fixed_content(&source, "expanded"),
+            format!("{open}\n\nexpanded\n\n{close}")
+        );
+    }
+}
+
+#[test]
+fn scan_keeps_argument_ownership_and_recovers_after_invalid_targets() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    for close in ["--]\n", ""] {
+        let source = format!(
+            "[[include echo\nval=[!--\n[[include child]]\n{close}]]\n[[include \"quoted\"]]\n[[include bad.page\n[[include echo val=\"quoted\"]]"
+        );
+        let scan = IncludeScan::new(&source, &settings);
+        let items = scan.occurrences();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].raw, "[[include echo\nval=[!--\n[[include child]]");
+        assert_eq!(items[1].include.variables()["val"], "\"quoted\"");
+        assert_eq!(scan.excluded().len(), 2);
+        assert!(
+            scan.excluded()
+                .iter()
+                .all(|skip| skip.reason == IncludeExclusion::Malformed)
+        );
+        let (text, _) = apply_includes(
+            &source,
+            &scan,
+            vec![fetched("echo", "{$val}"), fetched("echo", "{$val}")],
+        )
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "[!--\n[[include child\n\n{close}]]\n[[include \"quoted\"]]\n[[include bad.page\n\n\"quoted\""
+            )
+        );
+    }
+}
+
+#[test]
+fn scan_preserves_crlf_ranges_raw_target_and_ordered_arguments() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let raw = "[[include :site.wikidot.com:cat:box@rev=7\r\n|x={$y}|x=ignored|y=値\r\n]]";
+    let source = format!("前\r\n{raw}\r\n後");
+    let scan = IncludeScan::new(&source, &settings);
+    let item = &scan.occurrences()[0];
+    assert_eq!(item.range, "前\r\n".len().."前\r\n".len() + raw.len());
+    assert_eq!(item.raw, raw);
+    assert_eq!(item.raw_target, ":site.wikidot.com:cat:box@rev=7");
+    assert_eq!(item.line.before, Some("\r\n"));
+    assert_eq!(item.line.after, Some("\r\n"));
+    assert_eq!(item.owner, None);
+    assert_eq!(item.include.revision(), Some(7));
+    assert_eq!(item.include.arguments().len(), 3);
+    let page_ref = PageRef::page_and_site("site", "cat:box");
+    let batch = vec![FetchedPage {
+        page_ref: page_ref.clone(),
+        content: Some(Cow::Borrowed("{$x}")),
+    }];
+    assert_eq!(
+        apply_includes(&source, &scan, batch).unwrap(),
+        ("前\r\n\r\n値\r\n\r\n後".into(), vec![page_ref])
+    );
+}
+
+#[test]
+fn selectors_and_spaced_empty_arguments_remain_positional() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    let source = concat!(
+        "[[include box@rev=0]]\n",
+        "[[include box@rev=2147483647 | \t]]\n",
+        "[[include box{0}]]\n",
+        "[[include box{License} |rev=2|revision=1]]",
+    );
+    let scan = IncludeScan::new(source, &settings);
+    let items = scan.occurrences();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0].include.revision(), Some(0));
+    assert_eq!(items[1].include.revision(), Some(i32::MAX as u32));
+    assert!(items[1].include.has_spaced_empty_separator());
+    assert_eq!(items[2].include.section(), Some("0"));
+    assert_eq!(items[3].include.section(), Some("license"));
+    assert_eq!(items[3].include.revision(), None);
+    let batch = ["zero", "maximum", "section", "{$rev}/{$revision}"]
+        .map(|text| fetched("box", text));
+    let (text, pages) = apply_includes(source, &scan, batch.into()).unwrap();
+    assert_eq!(text, "zero\n\n\nmaximum\n\n\nsection\n\n\n2/1");
+    assert_eq!(pages, vec![PageRef::page_only("box"); 4]);
+}
+
+#[test]
+fn invalid_or_disabled_revisions_do_not_consume_later_directives() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+    for target in [
+        "box@rev=-1",
+        "box@rev=2147483648",
+        "box@rev=4294967296",
+        "box@rev=3|x=y",
+        "box@rev=1{a}",
+        "box{a}@rev=1",
+    ] {
+        let source = format!("[[include {target}]]\r\n[[include valid]]");
+        let scan = IncludeScan::new(&source, &settings);
+        assert_eq!(scan.occurrences().len(), 1, "{target}");
+        assert_eq!(scan.occurrences()[0].raw, "[[include valid]]");
+    }
+    for (mode, layout) in [
+        (WikitextMode::Page, Layout::Wikidot),
+        (WikitextMode::PageNav, Layout::Wikijump),
+    ] {
+        let settings = WikitextSettings::from_mode(mode, layout);
+        assert!(
+            IncludeScan::new("[[include box@rev=1]]", &settings)
+                .occurrences()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn apply_rejects_stale_source_wrong_count_wrong_identity_and_unresolved_pages() {
+    use IncludeApplyError::*;
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "A\n[[include first]]\n[[include second]]";
+    let scan = IncludeScan::new(source, &settings);
+    let mut batch = vec![fetched("first", "one"), fetched("second", "two")];
+    assert_eq!(
+        apply_includes(&source.replace('A', "B"), &scan, batch.clone()),
+        Err(SourceMismatch)
+    );
+    assert_eq!(apply_includes(source, &scan, vec![]), Err(CountMismatch));
+    batch.push(fetched("extra", ""));
+    assert_eq!(
+        apply_includes(source, &scan, batch.clone()),
+        Err(CountMismatch)
+    );
+    batch.pop();
+    batch.swap(0, 1);
+    assert_eq!(
+        apply_includes(source, &scan, batch.clone()),
+        Err(PageMismatch)
+    );
+    batch.swap(0, 1);
+    batch[0].content = None;
+    assert_eq!(apply_includes(source, &scan, batch), Err(MissingContent));
+}
+
+#[test]
+fn apply_rejects_invalid_utf8_boundaries_raw_slices_and_overlap() {
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "値\n[[include leaf]]\n[[include leaf]]";
+    let mut scan = IncludeScan::new(source, &settings);
+    let batch = vec![fetched("leaf", "first"), fetched("leaf", "second")];
+    let original = scan.occurrences[0].range.clone();
+    for range in [1..original.end, 0..0, 0..usize::MAX, 0..original.end] {
+        scan.occurrences[0].range = range;
+        assert_eq!(
+            apply_includes(source, &scan, batch.clone()),
+            Err(IncludeApplyError::InvalidRange)
+        );
+    }
+    scan.occurrences[0].range = original.clone();
+    scan.occurrences[1].range = original;
+    assert_eq!(
+        apply_includes(source, &scan, batch),
+        Err(IncludeApplyError::Overlap)
+    );
 }

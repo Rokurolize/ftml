@@ -1243,11 +1243,10 @@ fn collect_module_ranges(
     }
 }
 
-fn module_opener_body_start(
+pub(crate) fn wikidot_module_name_range(
     source: &str,
     offset: usize,
-    skip_bodyless: bool,
-) -> Option<usize> {
+) -> Option<Range<usize>> {
     let tail = source.get(offset..)?;
     if !tail
         .get(.."[[module".len())
@@ -1268,48 +1267,53 @@ fn module_opener_body_start(
     if name_len == 0 {
         return None;
     }
-    let name = &after_ws[..name_len];
+    let start = source.len() - after_ws.len();
+    Some(start..start + name_len)
+}
+
+fn after_line_ended_block_closer(tail: &str) -> Option<&str> {
+    let after_close = tail.strip_prefix("]]")?.trim_start_matches([' ', '\t']);
+    after_close
+        .strip_prefix("\r\n")
+        .or_else(|| after_close.strip_prefix('\n'))
+        .or_else(|| after_close.is_empty().then_some(after_close))
+}
+
+pub(crate) fn wikidot_line_ended_block_closers(
+    source: &str,
+) -> impl Iterator<Item = Range<usize>> {
+    source.match_indices(']').filter_map(|(start, _)| {
+        let rest = after_line_ended_block_closer(&source[start..])?;
+        Some(start..source.len() - rest.len())
+    })
+}
+
+fn module_opener_body_start(
+    source: &str,
+    offset: usize,
+    skip_bodyless: bool,
+) -> Option<usize> {
+    let name = wikidot_module_name_range(source, offset)?;
+    let after_name = &source[name.end..];
     if skip_bodyless
         && BODYLESS_MODULES
             .iter()
-            .any(|bodyless| name.eq_ignore_ascii_case(bodyless))
+            .any(|bodyless| source[name.clone()].eq_ignore_ascii_case(bodyless))
     {
         return None;
     }
-    let after_name = &after_ws[name_len..];
-    if let Some(after_close) = after_name.strip_prefix("]]") {
-        let nl_rel = after_close.find('\n')?;
-        let before_nl = after_close[..nl_rel]
-            .strip_suffix('\r')
-            .unwrap_or(&after_close[..nl_rel]);
-        if !before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
-            return None;
-        }
-        let consumed = source.len() - after_close[nl_rel + 1..].len();
-        return Some(consumed);
-    }
-    if !after_name
+    let end = if after_name.starts_with("]]") {
+        source.len() - after_line_ended_block_closer(after_name)?.len()
+    } else if after_name
         .as_bytes()
         .first()
         .is_some_and(u8::is_ascii_whitespace)
     {
+        name.end + wikidot_line_ended_block_closers(after_name).next()?.end
+    } else {
         return None;
-    }
-    let mut search = 0usize;
-    while let Some(rel) = after_name[search..].find("]]") {
-        let head_close = search + rel;
-        let after_close = &after_name[head_close + 2..];
-        let nl_rel = after_close.find('\n')?;
-        let before_nl = after_close[..nl_rel]
-            .strip_suffix('\r')
-            .unwrap_or(&after_close[..nl_rel]);
-        if before_nl.bytes().all(|byte| matches!(byte, b' ' | b'\t')) {
-            let consumed = source.len() - after_close[nl_rel + 1..].len();
-            return Some(consumed);
-        }
-        search = head_close + 1;
-    }
-    None
+    };
+    (source.as_bytes()[end - 1] == b'\n').then_some(end)
 }
 
 fn form_opener_body_start(source: &str, opener_start: usize) -> Option<usize> {

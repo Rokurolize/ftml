@@ -3501,9 +3501,9 @@
   ],
   "src/preproc/parser_functions/mod.rs": [
     [
-      577,
+      709,
       "resolve_conditional_candidate",
-      "d6d69e8cf2161f5a",
+      "e6921dfb139ec23a",
       "The only caller dispatches If and IfExpr here and sends Expr to its own resolver."
     ]
   ],

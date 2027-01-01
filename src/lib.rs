@@ -130,6 +130,7 @@ pub mod wasm;
 
 pub use ftml_core::{data, layout, settings, work};
 pub use ftml_includes as includes;
+pub mod conditionals;
 pub mod delayed;
 pub mod info;
 pub mod parsing;

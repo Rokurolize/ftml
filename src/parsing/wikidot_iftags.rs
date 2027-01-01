@@ -18,12 +18,23 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use crate::conditionals::ConditionalPolicy;
+use crate::conditionals::gates::{
+    GateHeadIndex, collect_closed_module_ranges, find_module_head,
+};
 use crate::data::PageInfo;
 use crate::parsing::ElementCondition;
 use crate::parsing::rule::impls::block::blocks::iftags_conditions_match;
 use crate::preproc::{LiteralRegionIndex, merge_sorted_ranges};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+
+impl ConditionalPolicy<'_> {
+    pub(crate) fn tag_conditions_match(spec: &str, tags: &[Cow<'_, str>]) -> bool {
+        iftags_conditions_match(&ElementCondition::parse_with_commas(spec), tags)
+    }
+}
 
 pub(crate) enum WikidotIftagsResolution {
     NotApplicable,
@@ -87,14 +98,10 @@ pub(crate) fn resolve_wikidot_iftags(
             kept_slices.push((last..cand, out_start));
         }
 
-        let spec = &source[matched.spec.clone()];
-        let conditions = if spec.is_empty() {
-            Vec::new()
-        } else {
-            ElementCondition::parse_with_commas(spec)
-        };
-        if iftags_conditions_match(&conditions, &page_info.tags)
-            && !matched.body.is_empty()
+        if ConditionalPolicy::tag_conditions_match(
+            &source[matched.spec.clone()],
+            &page_info.tags,
+        ) && !matched.body.is_empty()
         {
             if output.ends_with('@') && source[matched.body.clone()].starts_with('@') {
                 output.push('\0');
@@ -188,7 +195,7 @@ struct IftagsScanner<'a> {
     source: &'a str,
     opaque: &'a [Range<usize>],
     last_closer: Option<usize>,
-    close_brackets: Vec<usize>,
+    heads: GateHeadIndex,
     block_memo: HashMap<usize, Option<MatchedBlock>>,
     body_memo: HashMap<usize, Option<(usize, usize)>>,
     depth_capped: bool,
@@ -198,11 +205,6 @@ impl<'a> IftagsScanner<'a> {
     fn new(source: &'a str, opaque: &'a [Range<usize>]) -> Self {
         crate::work::record_work(source.len());
         let bytes = source.as_bytes();
-        let close_brackets = bytes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, byte)| (*byte == b']').then_some(index))
-            .collect();
         let last_closer = (0..bytes.len().saturating_sub(10))
             .rev()
             .find(|&start| bytes[start..start + 11].eq_ignore_ascii_case(b"[[/iftags]]"));
@@ -210,7 +212,7 @@ impl<'a> IftagsScanner<'a> {
             source,
             opaque,
             last_closer,
-            close_brackets,
+            heads: GateHeadIndex::new(source),
             block_memo: HashMap::new(),
             body_memo: HashMap::new(),
             depth_capped: false,
@@ -225,23 +227,7 @@ impl<'a> IftagsScanner<'a> {
         {
             return None;
         }
-        let after_name = at + 8;
-        if bytes.get(after_name..after_name + 2) == Some(b"]]" as &[u8]) {
-            return Some((after_name..after_name, after_name + 2));
-        }
-        let first = *bytes.get(after_name)?;
-        if !matches!(first, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-            return None;
-        }
-        let index = self
-            .close_brackets
-            .partition_point(|&bracket| bracket < after_name + 1);
-        let cursor = *self.close_brackets.get(index)?;
-        if bytes.get(cursor..cursor + 2) == Some(b"]]" as &[u8]) {
-            Some((after_name..cursor, cursor + 2))
-        } else {
-            None
-        }
+        self.heads.opener(self.source, at + 8)
     }
 
     fn scan_block(&mut self, at: usize, depth: usize) -> Option<MatchedBlock> {
@@ -330,101 +316,8 @@ fn range_containing(ranges: &[Range<usize>], index: usize) -> Option<&Range<usiz
 fn collect_opaque_ranges(source: &str) -> Vec<Range<usize>> {
     let base = LiteralRegionIndex::for_parser_functions(source);
     let mut ranges = base.ranges().to_vec();
-    collect_closed_module_ranges(source, &base, &mut ranges);
+    collect_closed_module_ranges(source, &base, &mut ranges, true);
     merge_sorted_ranges(ranges)
-}
-
-fn collect_closed_module_ranges(
-    source: &str,
-    base: &LiteralRegionIndex,
-    out: &mut Vec<Range<usize>>,
-) {
-    let bytes = source.as_bytes();
-    let mut openers: Vec<(usize, usize)> = Vec::new();
-    let mut line_start = 0usize;
-    while line_start < source.len() {
-        let line_end = source[line_start..]
-            .find('\n')
-            .map_or(source.len(), |rel| line_start + rel);
-        if !base.contains(line_start) {
-            if bytes
-                .get(line_start..line_start + 11)
-                .is_some_and(|slice| slice.eq_ignore_ascii_case(b"[[/module]]"))
-            {
-                if let Some(&(opener_start, body_start)) = openers.last()
-                    && line_start > body_start
-                    && !source[body_start..line_start].trim().is_empty()
-                {
-                    openers.pop();
-                    out.push(opener_start..line_start + 11);
-                }
-            } else if bytes
-                .get(line_start..line_start + 8)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"[[module"))
-                && bytes.get(line_start + 8).is_some_and(|b| {
-                    matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-                })
-                && let Some(body_start) = find_module_head_newline_end(source, line_start)
-            {
-                openers.push((line_start, body_start));
-                line_start = body_start;
-                continue;
-            }
-        }
-        line_start = if line_end < source.len() {
-            line_end + 1
-        } else {
-            source.len()
-        };
-    }
-}
-
-fn find_module_head_close_end(source: &str, opener: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut cursor = opener + 8;
-    let ws_start = cursor;
-    while cursor < bytes.len()
-        && matches!(bytes[cursor], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-    {
-        cursor += 1;
-    }
-    if cursor == ws_start {
-        return None;
-    }
-    let name_start = cursor;
-    while cursor < bytes.len()
-        && (bytes[cursor].is_ascii_alphanumeric()
-            || matches!(bytes[cursor], b'_' | b'-' | b'/'))
-    {
-        cursor += 1;
-    }
-    if cursor == name_start {
-        return None;
-    }
-    if bytes.get(cursor..cursor + 2) == Some(b"]]" as &[u8]) {
-        return Some(cursor + 2);
-    }
-    if !bytes
-        .get(cursor)
-        .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c))
-    {
-        return None;
-    }
-    let rel_close = source[cursor..].find("]]")?;
-    Some(cursor + rel_close + 2)
-}
-
-fn find_module_head_newline_end(source: &str, opener: usize) -> Option<usize> {
-    let bytes = source.as_bytes();
-    let mut after_close = find_module_head_close_end(source, opener)?;
-    while after_close < bytes.len() && bytes[after_close] == b' ' {
-        after_close += 1;
-    }
-    if bytes.get(after_close) == Some(&b'\n') {
-        Some(after_close + 1)
-    } else {
-        None
-    }
 }
 
 fn map_surviving_pre_iftags_starts(
@@ -455,7 +348,7 @@ fn collect_line_start_module_openers(source: &str, out: &mut Vec<usize>) {
         let rest = &line[trimmed_start..];
         if rest.len() >= 8 && rest.as_bytes()[..8].eq_ignore_ascii_case(b"[[module") {
             let opener = offset + trimmed_start;
-            if find_module_head_close_end(source, opener).is_some() {
+            if find_module_head(source, opener).is_some() {
                 out.push(opener);
             }
         }

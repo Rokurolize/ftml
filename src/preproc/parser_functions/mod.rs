@@ -28,7 +28,9 @@ use self::expression::{
 pub(crate) use self::literal::{
     LiteralRegionIndex, collect_wikidot_module_body_ranges,
     wikidot_earlier_literal_ranges, wikidot_form_block_end,
+    wikidot_line_ended_block_closers, wikidot_module_name_range,
 };
+use crate::conditionals::ComposedSource;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -48,6 +50,82 @@ pub enum WikidotZeroOperatorPolicy {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WikidotParserFunctionOptions {
     pub zero_operator_policy: WikidotZeroOperatorPolicy,
+}
+
+impl WikidotParserFunctionOptions {
+    pub(crate) fn resolve_composed(self, composed: &ComposedSource) -> ComposedSource {
+        let syntax = composed.syntax();
+        if !has_effective_parser_function_candidate(&syntax) {
+            return composed.clone();
+        }
+        let source = FunctionSource {
+            syntax: &syntax,
+            values: composed.text(),
+            provenance: Some(composed),
+        };
+        let mut budget = CandidateBudget::default();
+        let mut scan_budget = ConditionalScanBudget::new(syntax.len());
+        let literal_regions = LiteralRegionIndex::for_parser_functions(&syntax);
+        let mut output = ComposedSource::default();
+        let mut cursor = 0;
+        for (range, replacement) in scan_replacements(
+            source,
+            self,
+            false,
+            false,
+            &literal_regions,
+            &mut budget,
+            &mut scan_budget,
+        ) {
+            output.copy(composed, cursor..range.start);
+            match replacement {
+                FunctionValue::Authored(first, tail) => {
+                    output.copy(composed, first);
+                    if let Some(tail) = tail {
+                        output.copy(composed, tail);
+                    }
+                }
+                FunctionValue::Generated(text) => {
+                    output.append(&ComposedSource::generated(&text))
+                }
+            }
+            cursor = range.end;
+        }
+        output.copy(composed, cursor..syntax.len());
+        output
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FunctionSource<'a> {
+    syntax: &'a str,
+    values: &'a str,
+    provenance: Option<&'a ComposedSource>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FunctionValue {
+    Authored(Range<usize>, Option<Range<usize>>),
+    Generated(String),
+}
+
+impl FunctionValue {
+    fn into_text(self, source: &str) -> String {
+        match self {
+            Self::Authored(first, tail) => {
+                let mut text = source[first].to_owned();
+                if let Some(tail) = tail {
+                    text.push_str(&source[tail]);
+                }
+                text
+            }
+            Self::Generated(text) => text,
+        }
+    }
+
+    fn empty() -> Self {
+        Self::Generated(String::new())
+    }
 }
 
 /// Resolve parser functions using Wikidot's generic runtime-error behavior.
@@ -152,11 +230,13 @@ impl ConditionalScanBudget {
     }
 
     fn take(&mut self) -> bool {
-        if self.remaining == 0 {
-            return false;
-        }
-        self.remaining -= 1;
-        true
+        self.charge(1)
+    }
+
+    fn charge(&mut self, units: usize) -> bool {
+        let admitted = self.remaining >= units;
+        self.remaining = self.remaining.saturating_sub(units);
+        admitted
     }
 }
 
@@ -305,7 +385,40 @@ fn resolve_function_pass(
     } else {
         LiteralRegionIndex::for_parser_functions(source)
     };
-    let delimiter_index = WikidotDelimiterIndex::new(source, &literal_regions);
+    let replacements = scan_replacements(
+        FunctionSource {
+            syntax: source,
+            values: source,
+            provenance: None,
+        },
+        options,
+        wikidot_html_barrier,
+        guard_synthesized_delimiters,
+        &literal_regions,
+        budget,
+        scan_budget,
+    )
+    .into_iter()
+    .map(|(range, value)| (range, value.into_text(source)))
+    .collect();
+    if guard_synthesized_delimiters {
+        apply_replacements_with_guards(source, replacements, &literal_regions)
+    } else {
+        apply_replacements(source, replacements)
+    }
+}
+
+fn scan_replacements(
+    input: FunctionSource<'_>,
+    options: WikidotParserFunctionOptions,
+    wikidot_html_barrier: bool,
+    guard_synthesized_delimiters: bool,
+    literal_regions: &LiteralRegionIndex,
+    budget: &mut CandidateBudget,
+    scan_budget: &mut ConditionalScanBudget,
+) -> Vec<(Range<usize>, FunctionValue)> {
+    let source = input.syntax;
+    let delimiter_index = WikidotDelimiterIndex::new(source, literal_regions);
     let mut replacements = Vec::new();
     let mut search_start = 0usize;
     let function_finder = memchr::memmem::Finder::new(b"[[#");
@@ -323,7 +436,11 @@ fn resolve_function_pass(
             continue;
         };
 
-        if literal_regions.contains(function_start) {
+        if literal_regions.contains(function_start)
+            || input.provenance.is_some_and(|composed| {
+                !composed.authored_syntax(function_start..candidate.body_start)
+            })
+        {
             continue;
         }
         if matches!(
@@ -331,23 +448,38 @@ fn resolve_function_pass(
             ParserFunctionKind::If | ParserFunctionKind::IfExpr
         ) && delimiter_index.is_unmatched_opener(function_start)
         {
-            if let Some(end) =
-                recover_unmatched_conditional_prefix(source, function_start)
-            {
-                replacements.push((function_start..end, String::new()));
-                search_start = end;
-                continue;
-            }
-            let first_close = find_first_non_literal_close(
+            match recover_unmatched_conditional_prefix(
                 source,
-                candidate.body_start,
-                &literal_regions,
-            );
-            if candidate.kind == ParserFunctionKind::IfExpr
-                && first_close < source.len()
-                && !source[candidate.body_start..first_close].contains('|')
-            {
-                continue;
+                function_start,
+                scan_budget,
+            ) {
+                ScanResult::Found(end) => {
+                    replacements.push((function_start..end, FunctionValue::empty()));
+                    search_start = end;
+                    continue;
+                }
+                ScanResult::NotFound => {}
+                ScanResult::Exhausted => break,
+            }
+            if candidate.kind == ParserFunctionKind::IfExpr {
+                match find_closer(
+                    source,
+                    candidate.body_start,
+                    literal_regions,
+                    scan_budget,
+                ) {
+                    ScanResult::Found(first_close) => {
+                        let condition = &source[candidate.body_start..first_close];
+                        if !scan_budget.charge(condition.len()) {
+                            break;
+                        }
+                        if !condition.contains('|') {
+                            continue;
+                        }
+                    }
+                    ScanResult::NotFound => {}
+                    ScanResult::Exhausted => break,
+                }
             }
         }
 
@@ -359,41 +491,39 @@ fn resolve_function_pass(
         let resolution = match candidate.kind {
             ParserFunctionKind::If | ParserFunctionKind::IfExpr => {
                 resolve_conditional_candidate(
-                    source,
+                    input,
                     candidate,
                     options,
                     truncated_utf8_marker,
-                    &literal_regions,
+                    literal_regions,
                     &delimiter_index,
                     scan_budget,
                 )
             }
             ParserFunctionKind::Expr => resolve_expression_candidate(
-                source,
+                input,
                 candidate,
                 options,
                 truncated_utf8_marker,
-                &literal_regions,
+                literal_regions,
                 scan_budget,
             ),
             ParserFunctionKind::Unsupported
-            | ParserFunctionKind::UnsupportedEmptyName => {
-                resolve_unsupported_candidate(source, candidate, scan_budget)
-            }
+            | ParserFunctionKind::UnsupportedEmptyName => ScanResult::NotFound,
             ParserFunctionKind::WrongCase => {
-                resolve_empty_candidate(source, candidate, &literal_regions, scan_budget)
+                resolve_empty_candidate(source, candidate, literal_regions, scan_budget)
             }
         };
 
         match resolution {
             ScanResult::Found((end, replacement)) => {
                 let replacement = if wikidot_html_barrier {
-                    neutralize_synthesized_html_openers(
+                    FunctionValue::Generated(neutralize_synthesized_html_openers(
                         source,
                         function_start..end,
-                        replacement,
-                        &literal_regions,
-                    )
+                        replacement.into_text(source),
+                        literal_regions,
+                    ))
                 } else {
                     replacement
                 };
@@ -408,77 +538,78 @@ fn resolve_function_pass(
                             | ParserFunctionKind::IfExpr
                             | ParserFunctionKind::Expr
                     )
-                    && has_same_line_literal_close_bracket(
+                {
+                    match scan_same_line_literal_close_bracket(
                         source,
                         candidate.body_start,
-                        &literal_regions,
-                    )
-                {
-                    replacements
-                        .push((function_start..function_start + 2, "[[@@@@".to_owned()));
+                        literal_regions,
+                        scan_budget,
+                    ) {
+                        ScanResult::Found(()) => replacements.push((
+                            function_start..function_start + 2,
+                            FunctionValue::Generated("[[@@@@".to_owned()),
+                        )),
+                        ScanResult::NotFound => {}
+                        ScanResult::Exhausted => break,
+                    }
                 }
             }
             ScanResult::Exhausted => break,
         }
     }
 
-    if guard_synthesized_delimiters {
-        apply_replacements_with_guards(source, replacements, &literal_regions)
-    } else {
-        apply_replacements(source, replacements)
-    }
+    replacements
 }
 
-fn find_first_non_literal_close(
+fn scan_same_line_literal_close_bracket(
     source: &str,
     start: usize,
     literal_regions: &LiteralRegionIndex,
-) -> usize {
-    let mut cursor = start;
-    while let Some(rel) = source[cursor..].find("]]") {
-        let pos = cursor + rel;
-        if let Some(end) = literal_regions.range_end_containing(pos) {
-            cursor = end;
-        } else {
-            return pos;
+    scan_budget: &mut ConditionalScanBudget,
+) -> ScanResult<()> {
+    for (relative, &byte) in source.as_bytes()[start..].iter().enumerate() {
+        if !scan_budget.take() {
+            return ScanResult::Exhausted;
+        }
+        if byte == b'\n' {
+            break;
+        }
+        if byte == b']' && literal_regions.contains(start + relative) {
+            return ScanResult::Found(());
         }
     }
-    source.len()
+    ScanResult::NotFound
 }
 
-fn has_same_line_literal_close_bracket(
+fn recover_unmatched_conditional_prefix(
     source: &str,
     start: usize,
-    literal_regions: &LiteralRegionIndex,
-) -> bool {
-    let line_end = source[start..]
-        .find('\n')
-        .map_or(source.len(), |rel| start + rel);
-    source.as_bytes()[start..line_end]
-        .iter()
-        .enumerate()
-        .any(|(rel, &byte)| byte == b']' && literal_regions.contains(start + rel))
-}
-
-fn recover_unmatched_conditional_prefix(source: &str, start: usize) -> Option<usize> {
+    scan_budget: &mut ConditionalScanBudget,
+) -> ScanResult<usize> {
+    const IF_EXPR: &str = "[[#ifexpr ";
+    const IF: &str = "[[#if ";
     let mut cursor = start;
-    let mut count = 0usize;
     loop {
+        if !scan_budget.charge(IF_EXPR.len()) {
+            return ScanResult::Exhausted;
+        }
         let suffix = &source[cursor..];
-        let prefix = if suffix.starts_with("[[#ifexpr ") {
-            "[[#ifexpr "
-        } else if suffix.starts_with("[[#if ") {
-            "[[#if "
+        if suffix.starts_with(IF_EXPR) {
+            cursor += IF_EXPR.len();
+        } else if suffix.starts_with(IF) {
+            cursor += IF.len();
         } else {
             break;
-        };
-        count += 1;
-        cursor += prefix.len();
+        }
     }
-    if count == 0 || !source[cursor..].starts_with("[[a ") {
-        return None;
+    if cursor == start || !source[cursor..].starts_with("[[a ") {
+        return ScanResult::NotFound;
     }
-    source[cursor..].find("]]").map(|close| cursor + close + 2)
+    match find_bytes(source, cursor, b"]]", scan_budget) {
+        ScanResult::Found(close) => ScanResult::Found(close + 2),
+        ScanResult::NotFound => ScanResult::NotFound,
+        ScanResult::Exhausted => ScanResult::Exhausted,
+    }
 }
 
 fn classify_candidate(source: &str, start: usize) -> Option<ParserFunctionCandidate> {
@@ -516,14 +647,15 @@ fn classify_candidate(source: &str, start: usize) -> Option<ParserFunctionCandid
 }
 
 fn resolve_conditional_candidate(
-    source: &str,
+    input: FunctionSource<'_>,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
     truncated_utf8_marker: char,
     literal_regions: &LiteralRegionIndex,
     delimiter_index: &WikidotDelimiterIndex,
     scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, String)> {
+) -> ScanResult<(usize, FunctionValue)> {
+    let source = input.syntax;
     let flat_parts = match find_flat_conditional_parts(
         source,
         candidate.body_start,
@@ -583,11 +715,11 @@ fn resolve_conditional_candidate(
         }
     };
 
-    let raw_condition = &source[parts.condition.clone()];
+    let raw_condition = &input.values[parts.condition.clone()];
     let truth = match candidate.kind {
         ParserFunctionKind::If => {
             if !has_branches {
-                return ScanResult::Found((parts.end, String::new()));
+                return ScanResult::Found((parts.end, FunctionValue::empty()));
             }
             Ok(simple_condition(raw_condition))
         }
@@ -595,7 +727,7 @@ fn resolve_conditional_candidate(
             let raw_expr = if has_branches {
                 raw_condition
             } else {
-                &source[candidate.body_start..parts.end - 2]
+                &input.values[candidate.body_start..parts.end - 2]
             };
             match evaluate_ifexpr_condition(raw_expr, options, truncated_utf8_marker) {
                 Some(result) => result,
@@ -611,45 +743,43 @@ fn resolve_conditional_candidate(
         return ScanResult::NotFound;
     }
 
-    let replacement = match truth {
-        Ok(true) if has_branches => {
-            let branch = &source[parts.when_true];
-            if parts.when_true_at_close {
-                branch.trim_end_matches([' ', '\t']).to_owned()
-            } else {
-                branch.to_owned()
-            }
+    let (branch, trim_end) = match truth {
+        Ok(true) if has_branches => (Some(parts.when_true), parts.when_true_at_close),
+        Ok(false) if has_branches => (parts.when_false, parts.when_false_at_close),
+        Ok(_) => (None, false),
+        Err(message) => {
+            return ScanResult::Found((parts.end, FunctionValue::Generated(message)));
         }
-        Ok(false) if has_branches => {
-            let branch = parts.when_false.map_or("", |range| &source[range]);
-            if parts.when_false_at_close {
-                branch.trim_end_matches([' ', '\t']).to_owned()
-            } else {
-                branch.to_owned()
-            }
-        }
-        Ok(_) => String::new(),
-        Err(message) => message,
     };
+    let Some(mut branch) = branch else {
+        return ScanResult::Found((parts.end, FunctionValue::empty()));
+    };
+    if trim_end {
+        branch.end = branch.start
+            + input.values[branch.clone()]
+                .trim_end_matches([' ', '\t'])
+                .len();
+    }
     if let Some(recovered) = recover_branch_residual(
         source,
         parts.end,
-        &replacement,
+        branch.clone(),
         literal_regions,
         scan_budget,
     ) {
         return ScanResult::Found(recovered);
     }
-    ScanResult::Found((parts.end, replacement))
+    ScanResult::Found((parts.end, FunctionValue::Authored(branch, None)))
 }
 
 fn recover_branch_residual(
     source: &str,
     replacement_end: usize,
-    replacement: &str,
+    branch: Range<usize>,
     literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
-) -> Option<(usize, String)> {
+) -> Option<(usize, FunctionValue)> {
+    let replacement = &source[branch.clone()];
     for prefix in ["[[#expr ", "[[#if "] {
         let Some(payload) = replacement.strip_prefix(prefix) else {
             continue;
@@ -671,7 +801,13 @@ fn recover_branch_residual(
         if !is_safe_legacy_payload(suffix) {
             return None;
         }
-        return Some((close_start + 2, format!("{prefix}{payload}{suffix}]]")));
+        return Some((
+            close_start + 2,
+            FunctionValue::Authored(
+                branch.start..branch.start + prefix.len() + payload.len(),
+                Some(replacement_end..close_start + 2),
+            ),
+        ));
     }
 
     let opener = replacement.strip_prefix("[[")?;
@@ -705,7 +841,7 @@ fn recover_branch_residual(
     }
     Some((
         outer_close + 2,
-        format!("{replacement}{before_closing}{closing}{after_closing}]]"),
+        FunctionValue::Authored(branch, Some(replacement_end..outer_close + 2)),
     ))
 }
 
@@ -880,20 +1016,24 @@ fn contains_wikidot_double_bracket_link(
 }
 
 fn resolve_expression_candidate(
-    source: &str,
+    input: FunctionSource<'_>,
     candidate: ParserFunctionCandidate,
     options: WikidotParserFunctionOptions,
     truncated_utf8_marker: char,
     literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, String)> {
-    let close_start =
-        match find_closer(source, candidate.body_start, literal_regions, scan_budget) {
-            ScanResult::Found(close_start) => close_start,
-            ScanResult::NotFound => return ScanResult::NotFound,
-            ScanResult::Exhausted => return ScanResult::Exhausted,
-        };
-    let raw = &source[candidate.body_start..close_start];
+) -> ScanResult<(usize, FunctionValue)> {
+    let close_start = match find_closer(
+        input.syntax,
+        candidate.body_start,
+        literal_regions,
+        scan_budget,
+    ) {
+        ScanResult::Found(close_start) => close_start,
+        ScanResult::NotFound => return ScanResult::NotFound,
+        ScanResult::Exhausted => return ScanResult::Exhausted,
+    };
+    let raw = &input.values[candidate.body_start..close_start];
     let normalized: Cow<'_, str> = if raw.contains(" _\n") {
         Cow::Owned(raw.replace(" _\n", "\n"))
     } else {
@@ -928,15 +1068,7 @@ fn resolve_expression_candidate(
             }
         }
     };
-    ScanResult::Found((close_start + 2, replacement))
-}
-
-fn resolve_unsupported_candidate(
-    _source: &str,
-    _candidate: ParserFunctionCandidate,
-    _scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, String)> {
-    ScanResult::NotFound
+    ScanResult::Found((close_start + 2, FunctionValue::Generated(replacement)))
 }
 
 fn resolve_empty_candidate(
@@ -944,10 +1076,10 @@ fn resolve_empty_candidate(
     candidate: ParserFunctionCandidate,
     literal_regions: &LiteralRegionIndex,
     scan_budget: &mut ConditionalScanBudget,
-) -> ScanResult<(usize, String)> {
+) -> ScanResult<(usize, FunctionValue)> {
     match find_closer(source, candidate.body_start, literal_regions, scan_budget) {
         ScanResult::Found(close_start) => {
-            ScanResult::Found((close_start + 2, String::new()))
+            ScanResult::Found((close_start + 2, FunctionValue::empty()))
         }
         ScanResult::NotFound => ScanResult::NotFound,
         ScanResult::Exhausted => ScanResult::Exhausted,
@@ -1386,6 +1518,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn function_pass_keeps_legacy_invalid_candidate_recovery() {
+        let options = WikidotParserFunctionOptions::default();
+        assert_eq!(
+            resolve_wikidot_parser_functions_with_options(
+                "[[#IF test | yes | no]] [[#unsupported x]]",
+                options,
+            ),
+            " [[#unsupported x]]",
+        );
+        assert_eq!(
+            resolve_wikidot_parser_functions_with_options(
+                "[[#if [[#ifexpr [[a href=\"/x\" | link]]tail",
+                options,
+            ),
+            "tail",
+        );
+
+        let mut guarded = "[[#if 1 | @@]]@@".to_owned();
+        substitute_wikidot(&mut guarded);
+        assert_eq!(guarded, "[[@@@@#if 1 | @@]]@@");
+    }
+
+    #[test]
     fn resolves_expr_ifexpr_and_simple_if() {
         let source = concat!(
             "[[#expr 7*6]] ",
@@ -1820,6 +1975,72 @@ mod tests {
     }
 
     #[test]
+    fn unmatched_ifexpr_prefix_recovery_spends_a_document_budget() {
+        let source = "[[#ifexpr ".repeat(60_000) + "]]";
+        let regions = LiteralRegionIndex::for_parser_functions(&source);
+        let mut candidates = CandidateBudget::default();
+        let mut scan_budget = ConditionalScanBudget::new(source.len());
+
+        let replacements = scan_replacements(
+            FunctionSource {
+                syntax: &source,
+                values: &source,
+                provenance: None,
+            },
+            WikidotParserFunctionOptions::default(),
+            false,
+            false,
+            &regions,
+            &mut candidates,
+            &mut scan_budget,
+        );
+
+        assert!(replacements.is_empty());
+        assert_eq!(scan_budget.remaining, 0);
+        assert!(candidates.remaining > MAX_DOCUMENT_CANDIDATES / 2);
+    }
+
+    #[test]
+    fn incomplete_parser_function_recovery_stops_at_the_scan_budget() {
+        let two_probes = 2 * "[[#ifexpr ".len();
+        for (source, remaining) in [
+            ("[[#if [[a href=x]]", two_probes),
+            ("[[#ifexpr [[a]]", two_probes - 1),
+            ("[[#ifexpr [[a]]", two_probes),
+            ("[[#ifexpr [[a]]", two_probes + "[[a]".len()),
+            ("[[#expr x", 0),
+        ] {
+            let regions = LiteralRegionIndex::for_parser_functions(source);
+            let mut budget = ConditionalScanBudget { remaining };
+            let replacements = scan_replacements(
+                FunctionSource {
+                    syntax: source,
+                    values: source,
+                    provenance: None,
+                },
+                WikidotParserFunctionOptions::default(),
+                false,
+                true,
+                &regions,
+                &mut CandidateBudget::default(),
+                &mut budget,
+            );
+            assert!(replacements.is_empty(), "{source}");
+            assert_eq!(budget.remaining, 0, "{source}");
+        }
+        let options = WikidotParserFunctionOptions::default();
+        for source in ["[[#if [[a href=x", "[[#ifexpr missing"] {
+            assert_eq!(
+                resolve_wikidot_parser_functions_with_options(source, options),
+                source
+            );
+        }
+        let mut source = "[[#expr \n".to_owned();
+        substitute_wikidot(&mut source);
+        assert_eq!(source, "[[#expr \n");
+    }
+
+    #[test]
     fn standard_preprocess_resolves_before_quote_compatibility_and_typography() {
         let mut source =
             concat!(">[[#expr 7*6]]\n", "> [[#if 1 | ``selected'' | hidden]]\n",)
@@ -2072,7 +2293,17 @@ mod targeted_parser_function_edge_tests {
             remaining: close - body_start + 1,
         };
         let result = resolve_conditional_candidate(
-            source, candidate, options, '\u{fffd}', &literal, &delimiter, &mut scan,
+            FunctionSource {
+                syntax: source,
+                values: source,
+                provenance: None,
+            },
+            candidate,
+            options,
+            '\u{fffd}',
+            &literal,
+            &delimiter,
+            &mut scan,
         );
         assert!(matches!(result, ScanResult::Exhausted));
 
@@ -2088,7 +2319,17 @@ mod targeted_parser_function_edge_tests {
             remaining: close - body_start + 1,
         };
         let result = resolve_conditional_candidate(
-            crossing, candidate, options, '\u{fffd}', &literal, &delimiter, &mut scan,
+            FunctionSource {
+                syntax: crossing,
+                values: crossing,
+                provenance: None,
+            },
+            candidate,
+            options,
+            '\u{fffd}',
+            &literal,
+            &delimiter,
+            &mut scan,
         );
         assert!(matches!(result, ScanResult::Exhausted));
     }
@@ -2104,7 +2345,11 @@ mod targeted_parser_function_edge_tests {
         };
         let mut scan = ConditionalScanBudget::new(source.len());
         let result = resolve_conditional_candidate(
-            source,
+            FunctionSource {
+                syntax: source,
+                values: source,
+                provenance: None,
+            },
             candidate,
             WikidotParserFunctionOptions::default(),
             '\u{fffd}',
@@ -2120,12 +2365,12 @@ mod targeted_parser_function_edge_tests {
         let literal = LiteralRegionIndex::for_parser_functions("]]");
         let mut scan = ConditionalScanBudget::new(8);
         assert_eq!(
-            recover_branch_residual("]]", 0, "[[#expr a@]]", &literal, &mut scan),
+            recover_branch_residual("[[#expr a@]]", 12, 0..12, &literal, &mut scan),
             None,
         );
         let mut scan = ConditionalScanBudget::new(8);
         assert_eq!(
-            recover_branch_residual("a@]]", 0, "[[#expr 1", &literal, &mut scan),
+            recover_branch_residual("[[#expr 1a@]]", 9, 0..9, &literal, &mut scan),
             None,
         );
         assert_eq!(find_syntax_error_offset("abc", ""), None);
@@ -2154,7 +2399,11 @@ mod targeted_parser_function_edge_tests {
         let mut scan = ConditionalScanBudget { remaining: 0 };
         assert!(matches!(
             resolve_expression_candidate(
-                "[[#expr 1]]",
+                FunctionSource {
+                    syntax: "[[#expr 1]]",
+                    values: "[[#expr 1]]",
+                    provenance: None,
+                },
                 candidate,
                 WikidotParserFunctionOptions::default(),
                 '\u{fffd}',

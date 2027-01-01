@@ -41,6 +41,7 @@ pub(crate) use self::compatibility::{
 };
 pub(crate) use self::parser_functions::{
     LiteralRegionIndex, wikidot_earlier_literal_ranges, wikidot_form_block_end,
+    wikidot_line_ended_block_closers, wikidot_module_name_range,
 };
 
 pub(crate) fn substitute_wikidot_post_iftags(

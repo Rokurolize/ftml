@@ -130,20 +130,33 @@ pub struct IncludeScan<'src> {
 impl<'src> IncludeScan<'src> {
     /// Scan once before fetching. Only Wikijump hides non-comment literal regions.
     pub fn new(source: &'src str, settings: &WikitextSettings) -> Self {
+        Self::new_with_syntax(source, source, settings, |_| true)
+    }
+
+    /// Discover executable directives against a byte-aligned syntax view of the original source.
+    ///
+    /// The caller's predicate must authorize the entire directive before it can appear in the fetch plan.
+    /// Mismatched source and syntax lengths produce an empty plan.
+    pub fn new_with_syntax(
+        source: &'src str,
+        syntax: &str,
+        settings: &WikitextSettings,
+        authorize: impl Fn(Range<usize>) -> bool,
+    ) -> Self {
         ftml_core::work::observe_input(source.len());
         let mut scan = Self {
             source,
             occurrences: Vec::new(),
             excluded: Vec::new(),
         };
-        if !settings.enable_page_syntax {
+        if !settings.enable_page_syntax || source.len() != syntax.len() {
             return scan;
         }
 
-        let mut regions = scan_literal_regions(source).into_iter().peekable();
+        let mut regions = scan_literal_regions(syntax).into_iter().peekable();
         let mut cursor = 0;
         let mut terminator = 0;
-        while let Some(marker) = INCLUDE_REGEX.find_at(source, cursor) {
+        while let Some(marker) = INCLUDE_REGEX.find_at(syntax, cursor) {
             ftml_core::work::record_work(1);
             let start = marker.start();
             while regions
@@ -155,7 +168,7 @@ impl<'src> IncludeScan<'src> {
                 .filter(|region| region.range.start <= start)
                 .map(|region| region.kind);
             cursor = marker.end();
-            let reason = if start != 0 && source.as_bytes()[start - 1] != b'\n' {
+            let reason = if start != 0 && syntax.as_bytes()[start - 1] != b'\n' {
                 IncludeExclusion::NotColumnZero
             } else if settings.layout == Layout::Wikijump
                 && owner.is_some_and(|kind| kind != LiteralRegionKind::Comment)
@@ -163,11 +176,16 @@ impl<'src> IncludeScan<'src> {
                 IncludeExclusion::HiddenLiteral
             } else {
                 if terminator <= cursor {
-                    terminator = find_include_end(source, cursor).unwrap_or(0);
+                    terminator = find_include_end(syntax, cursor).unwrap_or(0);
                 }
                 if terminator != 0
+                    && authorize(start..terminator)
+                    && let Some(prefix) = source.get(..terminator)
+                    && prefix.is_char_boundary(start)
                     && let Ok((include, end, raw_target)) =
-                        parse_include_block_with_settings(source, start, settings)
+                        parse_include_block_with_settings(prefix, start, settings)
+                    && end == terminator
+                    && source[start..end] == syntax[start..end]
                 {
                     scan.occurrences.push(IncludeOccurrence {
                         range: start..end,
@@ -220,21 +238,21 @@ pub fn scan_includes<'t>(
         .collect()
 }
 
+/// Whether the bytes begin with an include closing delimiter at a line ending or EOF.
+pub fn is_include_terminator(bytes: &[u8]) -> bool {
+    bytes.strip_prefix(b"]]").is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(b"\n") || rest.starts_with(b"\r\n")
+    })
+}
+
 fn find_include_end(input: &str, start: usize) -> Option<usize> {
     let bytes = input.as_bytes();
     let mut index = start;
 
     while index + 2 <= input.len() {
         ftml_core::work::record_work(1);
-        let end = index + 2;
-        if bytes[index] == b']'
-            && bytes[index + 1] == b']'
-            && (end == input.len()
-                || bytes.get(end..).is_some_and(|rest| {
-                    rest.starts_with(b"\n") || rest.starts_with(b"\r\n")
-                }))
-        {
-            return Some(end);
+        if is_include_terminator(&bytes[index..]) {
+            return Some(index + 2);
         }
 
         index += 1;

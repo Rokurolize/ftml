@@ -293,6 +293,9 @@ impl FromStr for WikitextMode {
 }
 
 #[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 mod test {
     use super::*;
 

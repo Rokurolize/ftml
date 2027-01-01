@@ -3488,15 +3488,15 @@ impl<'r, 't> Parser<'r, 't> {
                             | BlockKind::AlignRight
                             | BlockKind::AlignJustify
                     );
-                    let bibliography_fused_footnote_close = block_rule.kind
-                        == BlockKind::Bibliography
+                    let fused_footnote_close = (strict_line_end
+                        || block_rule.kind == BlockKind::Bibliography)
                         && parser.in_footnote()
                         && !parser.wikidot_footnote_zone_blocks(end_start)
                         && parser.full_text().inner()[parser.current().span_start()..]
                             .starts_with("[[/footnote]]");
                     if parser.settings().layout.legacy()
                         && !parser.discarding_hidden_body()
-                        && !bibliography_fused_footnote_close
+                        && !fused_footnote_close
                         && (matches!(
                             block_rule.kind,
                             BlockKind::Code | BlockKind::Math | BlockKind::Bibliography
@@ -12540,6 +12540,14 @@ impl<'r, 't> Parser<'r, 't> {
             parse_wikidot_attribute_field,
             false,
         )
+    }
+
+    pub(in crate::parsing::rule::impls::block) fn authored_module_arguments(
+        &self,
+        span: std::ops::Range<usize>,
+    ) -> Arguments<'t> {
+        let head = CommentElidedText::new(self.full_text().inner(), span, Vec::new());
+        parse_wikidot_module_argument_field(&head, &|| None)
     }
 
     pub(crate) fn get_module_head_name_map_with_body_start_wikidot(

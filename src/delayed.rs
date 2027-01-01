@@ -4,12 +4,17 @@
 //! therefore cannot terminate or create authored syntax while FTML is parsing
 //! the List-mode stream.
 
+mod list_pages;
 mod seam;
 #[cfg(all(test, feature = "html"))]
 mod seam_equivalence;
 #[cfg(test)]
 mod tests;
 mod toc;
+
+pub use self::list_pages::{
+    ListPagesRepeatedBody, ListPagesTemplate, parse_list_pages_template,
+};
 
 use crate::data::{PageInfo, PageRef};
 use crate::layout::Layout;
@@ -38,92 +43,6 @@ use std::ops::Range;
     Serialize, Deserialize, Debug, Copy, Clone, Hash, PartialEq, Eq, PartialOrd, Ord,
 )]
 pub struct SlotId(u32);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListPagesTemplate<'a> {
-    pub source: &'a str,
-    pub head: Option<Range<usize>>,
-    pub body: Option<Range<usize>>,
-    pub foot: Option<Range<usize>>,
-    pub literal_ranges: Vec<Range<usize>>,
-    pub repeated_body: Option<Range<usize>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListPagesRepeatedBody {
-    pub source_range: Range<usize>,
-    pub repetitions: usize,
-}
-
-impl ListPagesTemplate<'_> {
-    pub fn body_for_rows(&self, row_count: usize) -> Option<ListPagesRepeatedBody> {
-        self.body.as_ref().map(|range| ListPagesRepeatedBody {
-            source_range: range.clone(),
-            repetitions: row_count,
-        })
-    }
-}
-
-pub fn parse_list_pages_template<'a>(
-    body: &'a str,
-    settings: &WikitextSettings,
-) -> ListPagesTemplate<'a> {
-    let literals =
-        crate::preproc::wikidot_earlier_literal_ranges(body, settings.enable_html_blocks);
-    let mut sections: [Option<Range<usize>>; 3] = [None, None, None];
-    for (index, name) in ["head", "body", "foot"].into_iter().enumerate() {
-        let open = format!("[[{name}]]");
-        let close = format!("[[/{name}]]");
-        if let Some(start) = find_ascii_case_insensitive_from(body, &open, 0, &literals)
-            && let Some(end) = find_ascii_case_insensitive_from(
-                body,
-                &close,
-                start + open.len(),
-                &literals,
-            )
-        {
-            sections[index] = Some(start + open.len()..end);
-        }
-    }
-    let repeated_body = sections[1].clone();
-    ListPagesTemplate {
-        source: body,
-        head: sections[0].clone(),
-        body: sections[1].clone(),
-        foot: sections[2].clone(),
-        literal_ranges: literals,
-        repeated_body,
-    }
-}
-
-fn find_ascii_case_insensitive_from(
-    source: &str,
-    needle: &str,
-    from: usize,
-    literal_ranges: &[Range<usize>],
-) -> Option<usize> {
-    source.get(from..)?;
-    let width = needle.len();
-    let mut index = from;
-    let mut range_index = literal_ranges.partition_point(|range| range.end <= from);
-    while index <= source.len().saturating_sub(width) {
-        if let Some(range) = literal_ranges.get(range_index)
-            && range.contains(&index)
-        {
-            index = range.end;
-            range_index += 1;
-            continue;
-        }
-        if source.is_char_boundary(index)
-            && source.is_char_boundary(index + width)
-            && source[index..index + width].eq_ignore_ascii_case(needle)
-        {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
-}
 
 impl SlotId {
     #[inline]
@@ -908,6 +827,7 @@ impl BoundDelayedSyntaxTree {
         SealedFragment {
             output: HtmlRender.render_with_handle(&tree, page_info, settings, handle),
             html_blocks: tree.html_blocks,
+            footnote_count: tree.footnotes.len(),
         }
     }
 
@@ -952,6 +872,7 @@ impl BoundDelayedSyntaxTree {
 pub struct SealedFragment {
     output: HtmlOutput,
     html_blocks: Vec<Cow<'static, str>>,
+    footnote_count: usize,
 }
 
 #[cfg(feature = "html")]
@@ -962,6 +883,11 @@ impl SealedFragment {
 
     pub fn html_blocks(&self) -> &[Cow<'static, str>] {
         &self.html_blocks
+    }
+
+    /// Number of footnotes owned by the fragment's syntax tree.
+    pub fn footnote_count(&self) -> usize {
+        self.footnote_count
     }
 
     pub fn resource_requirements(

@@ -66,6 +66,7 @@ pub enum Module<'t> {
     ListPages {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
+        /// Authored tail consumed by recovery of a malformed Wikidot head.
         legacy_tail: Cow<'t, str>,
     },
 

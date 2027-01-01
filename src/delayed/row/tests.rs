@@ -370,63 +370,17 @@ fn repeated_invalid_expression_recovery_cannot_rescan_unbounded_source() {
     assert!(html.contains(&"1".repeat(20_000)));
 }
 
+#[cfg(feature = "html")]
 #[test]
-fn nested_failed_expressions_recover_processed_children_in_linear_work() {
+fn recovered_child_condition_is_truthy_for_if() {
+    let input = authored("[[#if [[#expr () 1]] | yes | no]]");
     let page = PageInfo::dummy();
     let settings = settings();
-    for source in [
-        "[[#expr [[#expr () 1]]]]",
-        "[[#ifexpr [[#expr () 1]] > 0 | yes | no]]",
-        "[[#expr [[#expr 1 + 1]] ()]]",
-    ] {
-        let input = authored(source);
-        let template = parse_delayed_list(&input, &page, &settings).unwrap();
-        assert!(template.bind(&SlotBindings::empty()).is_ok(), "{source}");
-    }
-    let mut previous = 0;
-    for depth in [32, 64, 128, 256] {
-        let source = format!("{}() 1{}", "[[#expr ".repeat(depth), "]]".repeat(depth));
-        let input = authored(&source);
-        let template = parse_delayed_list(&input, &page, &settings).unwrap();
-        let (bound, work) =
-            crate::work::measure(|| template.bind(&SlotBindings::empty()));
-        assert!(bound.is_ok(), "{bound:?}");
-        if previous != 0 {
-            assert!(
-                work <= previous * 3,
-                "depth={depth}, work={work}, previous={previous}"
-            );
-        }
-        previous = work;
-    }
-    previous = 0;
-    for depth in [32, 64, 128, 256] {
-        let source = format!(
-            "{}() 1 | yes | no{}",
-            "[[#ifexpr ".repeat(depth),
-            "]]".repeat(depth)
-        );
-        let input = authored(&source);
-        let template = parse_delayed_list(&input, &page, &settings).unwrap();
-        let (bound, work) =
-            crate::work::measure(|| template.bind(&SlotBindings::empty()));
-        assert!(bound.is_ok(), "{bound:?}");
-        if previous != 0 {
-            assert!(
-                work <= previous * 3,
-                "ifexpr depth={depth}, work={work}, previous={previous}"
-            );
-        }
-        previous = work;
-    }
-    let input = authored("[[#expr () 1]]");
     let template = parse_delayed_list(&input, &page, &settings).unwrap();
-    let mut limited = settings.clone();
-    limited.max_work_units = Some(1);
-    assert!(matches!(
-        template.bind_with_settings(&SlotBindings::empty(), &limited),
-        Err(DelayedError::WorkBudgetExceeded)
-    ));
+    assert_eq!(
+        render(&template, &SlotBindings::empty(), &page, &settings),
+        "<p>yes</p>",
+    );
 }
 
 #[cfg(feature = "html")]

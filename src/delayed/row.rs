@@ -11,6 +11,8 @@ use std::sync::LazyLock;
 mod compile;
 
 #[cfg(test)]
+mod recovery;
+#[cfg(test)]
 mod tests;
 
 static ROW_VARIABLE: LazyLock<Regex> =
@@ -225,7 +227,12 @@ impl RowTemplate<'_> {
                     let options = WikidotParserFunctionOptions::default();
                     let recovered_child =
                         output.has_runtime_literal(condition_start..output.text.len());
-                    let (branch, generated) = if recovered_child {
+                    let preserve_recovered_child = recovered_child
+                        && matches!(
+                            function.kind,
+                            ParserFunctionKind::Expr | ParserFunctionKind::IfExpr
+                        );
+                    let (branch, generated) = if preserve_recovered_child {
                         (None, None)
                     } else {
                         match function.kind {
@@ -263,7 +270,7 @@ impl RowTemplate<'_> {
                             output.push_text(&text, TextOrigin::RuntimeScalar)?
                         }
                         _ => {
-                            if !recovered_child {
+                            if !preserve_recovered_child {
                                 output.make_runtime_scalar(
                                     condition_start..output.text.len(),
                                 );
@@ -321,6 +328,7 @@ impl RowOutput<'_, '_> {
             .segments
             .partition_point(|segment| segment.source_range().end <= range.start);
         for segment in &mut self.segments[start..] {
+            crate::work::record_work(1);
             match segment {
                 InputSegment::Text {
                     source_range,
@@ -347,18 +355,22 @@ impl RowOutput<'_, '_> {
         let start = self
             .segments
             .partition_point(|segment| segment.source_range().end <= range.start);
-        self.segments[start..]
-            .iter()
-            .take_while(|segment| segment.source_range().start < range.end)
-            .any(|segment| {
-                matches!(
-                    segment,
-                    InputSegment::Text {
-                        source_range,
-                        origin: TextOrigin::RuntimeLiteral,
-                    } if source_range.start < range.end && range.start < source_range.end
-                )
-            })
+        for segment in &self.segments[start..] {
+            if segment.source_range().start >= range.end {
+                break;
+            }
+            crate::work::record_work(1);
+            if matches!(
+                segment,
+                InputSegment::Text {
+                    source_range,
+                    origin: TextOrigin::RuntimeLiteral,
+                } if source_range.start < range.end && range.start < source_range.end
+            ) {
+                return true;
+            }
+        }
+        false
     }
 
     fn rewind(&mut self, text_start: usize, segment_start: usize) {

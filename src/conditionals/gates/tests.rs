@@ -333,3 +333,12 @@ fn discontinuous_gate_heads_and_closers_are_inert() {
     closer.append(&root("]]"));
     assert_eq!(resolve(&closer).text(), closer.text());
 }
+
+#[test]
+fn malformed_gate_heads_do_not_create_overlapping_boundaries() {
+    let nested_prefix = "[[iftags [[iftags -off]]body[[/iftags]]";
+    assert_eq!(resolve(&root(nested_prefix)).text(), "");
+
+    let single_bracket = "[[iftags +off]body[[/iftags]]";
+    assert_eq!(resolve(&root(single_bracket)).text(), single_bracket);
+}

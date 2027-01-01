@@ -154,3 +154,10 @@ fn runtime_scalar_cannot_manufacture_a_parser_function_name() {
     source.append(&root(" 2+3]]"));
     assert_eq!(resolve(&source).text(), "[[#expr 2+3]]");
 }
+
+#[test]
+fn authored_syntax_cannot_extend_past_the_end_of_the_composition() {
+    let source = root("前");
+    assert!(source.authored_syntax(0..source.text().len()));
+    assert!(!source.authored_syntax(0..source.text().len() + 1));
+}

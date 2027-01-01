@@ -115,6 +115,14 @@ fn rejected_math_and_kept_comments_do_not_expose_scalar_block_syntax() {
             "[[bold]]\n[[module Rate]]",
         ),
         (
+            "[[math]]\n[[bold]]\n%%v%%\n[[/math]]\n[[/ bold ]]",
+            "[[module Rate]]",
+        ),
+        (
+            "[[math]]\n[[bold]]\n%%v%%\n[[/math]]\n[[/bold ]]",
+            "[[module Rate]]",
+        ),
+        (
             "[!-- @@x@@\n[[code]]\n--]\n%%v%%\n[[/code]]",
             "[[module Rate]]",
         ),
@@ -126,12 +134,14 @@ fn rejected_math_and_kept_comments_do_not_expose_scalar_block_syntax() {
         let source = root(template)
             .substitute_row_values(&[("v", value)], 1024)
             .unwrap();
-        let (_, _, _, html) =
-            if template.contains("[[/bold]]") || template.contains("[!--") {
-                parse_and_render_raw(&source, Layout::Wikidot, true)
-            } else {
-                parse_and_render(&source, Layout::Wikidot)
-            };
+        let (_, _, _, html) = if template.contains("[[/bold")
+            || template.contains("[[/ bold")
+            || template.contains("[!--")
+        {
+            parse_and_render_raw(&source, Layout::Wikidot, true)
+        } else {
+            parse_and_render(&source, Layout::Wikidot)
+        };
         assert!(!html.contains("page-rate-widget-box"), "{template}: {html}");
     }
 }
@@ -141,14 +151,18 @@ fn rejected_math_scanning_scales_linearly() {
     use super::super::lowering;
 
     let mut bold_index = 0;
-    assert!(!lowering::rejected_wikidot_math(
-        "x",
-        "[[/italic]][[/bold]]",
-        0..1,
-        0,
-        &[(11, 20)],
-        &mut bold_index,
-    ));
+    let mut suffix_cache = None;
+    for _ in 0..2 {
+        assert!(!lowering::rejected_wikidot_math(
+            "x",
+            "[[/italic]][[/bold]]",
+            0..1,
+            0,
+            &[(11, 20)],
+            &mut bold_index,
+            &mut suffix_cache,
+        ));
+    }
 
     for source in [
         "[[math]]\nx\n[[/math]]\n[[/italic]]",
@@ -175,6 +189,32 @@ fn rejected_math_scanning_scales_linearly() {
     let small = measure(64);
     let large = measure(128);
     assert!(large <= small * 3, "small={small}, large={large}");
+}
+
+#[test]
+fn kept_comment_raw_span_scanning_scales_linearly() {
+    use super::super::lowering;
+
+    let measure = |count: usize| {
+        let template = "[!-- @@x@@ %%v%% --]\n".repeat(count);
+        let source = root(&template)
+            .substitute_row_values(&[("v", "[[module Rate]]")], count * 64)
+            .unwrap();
+        let output = resolve(&source);
+        lowering::reset_scan_steps();
+        output.wikitext_for_parse_for_layout(Layout::Wikidot);
+        lowering::scan_steps()
+    };
+
+    let small = measure(64);
+    let large = measure(128);
+    assert!(large <= small * 3, "small={small}, large={large}");
+}
+
+#[test]
+fn active_rate_module_sets_the_rendered_module_marker() {
+    let (_, _, _, html) = parse_and_render(&root("[[module Rate]]"), Layout::Wikidot);
+    assert!(html.contains("page-rate-widget-box"), "{html}");
 }
 
 #[test]

@@ -457,6 +457,9 @@ fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
 
     for start in memchr::memmem::find_iter(bytes, b"[[/") {
         note_scan_step(1);
+        if legacy && let Some(end) = bold_closer_end(syntax, start) {
+            closers.bold.push((start, end));
+        }
         let mut pos = start + 3;
         if !legacy {
             while bytes.get(pos).is_some_and(|b| matches!(b, b' ' | b'\t')) {
@@ -518,8 +521,6 @@ fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
             closers.code.push((start, end));
         } else if word.eq_ignore_ascii_case("raw") {
             closers.raw.push((start, end));
-        } else if word.eq_ignore_ascii_case("bold") {
-            closers.bold.push((start, end));
         }
     }
 
@@ -531,6 +532,35 @@ fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
     }
 
     closers
+}
+
+fn bold_closer_end(syntax: &str, start: usize) -> Option<usize> {
+    let mut pos = start + 3;
+    while let Some(character) = syntax[pos..].chars().next()
+        && character.is_whitespace()
+    {
+        note_scan_step(character.len_utf8());
+        pos += character.len_utf8();
+    }
+    let word_start = pos;
+    while syntax
+        .as_bytes()
+        .get(pos)
+        .is_some_and(u8::is_ascii_alphabetic)
+    {
+        note_scan_step(1);
+        pos += 1;
+    }
+    if !syntax[word_start..pos].eq_ignore_ascii_case("bold") {
+        return None;
+    }
+    while let Some(character) = syntax[pos..].chars().next()
+        && character.is_whitespace()
+    {
+        note_scan_step(character.len_utf8());
+        pos += character.len_utf8();
+    }
+    syntax[pos..].starts_with("]]").then_some(pos + 2)
 }
 
 fn filter_closers_outside(closers: &mut Vec<(usize, usize)>, excluded: &[Range<usize>]) {
@@ -859,6 +889,7 @@ fn find_opaque_blocks(
     let mut embed_ci = 0usize;
     let mut form_ci = 0usize;
     let mut bold_ci = 0usize;
+    let mut math_suffix_cache = None;
     let mut code_ci = 0usize;
     let mut comment_ci = 0usize;
 
@@ -1047,6 +1078,7 @@ fn find_opaque_blocks(
                             close_end,
                             &closers.bold,
                             &mut bold_ci,
+                            &mut math_suffix_cache,
                         );
                     if head_valid && !rejected_footnote_math && !rejected_math {
                         blocks.push(OpaqueBlock {
@@ -1319,6 +1351,7 @@ pub(super) fn rejected_wikidot_math(
     close_end: usize,
     bold_closers: &[(usize, usize)],
     bold_ci: &mut usize,
+    suffix_cache: &mut Option<(usize, usize)>,
 ) -> bool {
     let body_text = text[body].trim();
     note_scan_step(body_text.len().saturating_mul(2));
@@ -1327,14 +1360,23 @@ pub(super) fn rejected_wikidot_math(
     }
 
     let bytes = syntax.as_bytes();
-    let mut suffix_start = close_end;
-    while bytes
-        .get(suffix_start)
-        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0))
-    {
-        note_scan_step(1);
-        suffix_start += 1;
-    }
+    let suffix_start = match suffix_cache {
+        Some((cached_close_end, suffix_start)) if *cached_close_end == close_end => {
+            *suffix_start
+        }
+        _ => {
+            let mut suffix_start = close_end;
+            while bytes
+                .get(suffix_start)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | 0))
+            {
+                note_scan_step(1);
+                suffix_start += 1;
+            }
+            *suffix_cache = Some((close_end, suffix_start));
+            suffix_start
+        }
+    };
     if !bytes
         .get(suffix_start..)
         .is_some_and(|suffix| suffix.starts_with(b"[[/"))
@@ -1537,6 +1579,7 @@ fn build_hazards(
     encoded: &[bool],
 ) -> Vec<bool> {
     let mut hazards = vec![false; text.len()];
+    let mut raw_idx = 0usize;
     for block in blocks {
         match block.kind {
             OpaqueKind::Code => {
@@ -1554,7 +1597,7 @@ fn build_hazards(
                     block.body.clone(),
                     encoded,
                     &mut hazards,
-                    &["/html", "code", "/code", "gallery"],
+                    &["/html", "code", "/code", "gallery", "module"],
                 );
             }
             OpaqueKind::Math => {
@@ -1585,16 +1628,19 @@ fn build_hazards(
                 );
             }
             OpaqueKind::Comment | OpaqueKind::KeptComment => {
-                let mut raw_idx = 0usize;
-                for (offset, _) in text[block.body.clone()].char_indices() {
-                    let pos = block.body.start + offset;
-                    while raw_spans.get(raw_idx).is_some_and(|span| span.end <= pos) {
-                        raw_idx += 1;
-                    }
-                    let in_raw =
-                        raw_spans.get(raw_idx).is_some_and(|span| span.start <= pos);
-                    if block.kind == OpaqueKind::KeptComment && encoded[pos] && !in_raw {
-                        hazards[pos] = true;
+                if block.kind == OpaqueKind::KeptComment {
+                    for (offset, _) in text[block.body.clone()].char_indices() {
+                        note_scan_step(1);
+                        let pos = block.body.start + offset;
+                        while raw_spans.get(raw_idx).is_some_and(|span| span.end <= pos) {
+                            note_scan_step(1);
+                            raw_idx += 1;
+                        }
+                        let in_raw =
+                            raw_spans.get(raw_idx).is_some_and(|span| span.start <= pos);
+                        if encoded[pos] && !in_raw {
+                            hazards[pos] = true;
+                        }
                     }
                 }
                 mark_literal_hazards(
@@ -1654,8 +1700,13 @@ fn mark_tag_hazards(
             has_slash == want_slash
                 && text[word_start..pos].eq_ignore_ascii_case(want_word)
         });
-        if matched && encoded[start..pos].iter().any(|&flag| flag) {
-            for index in start..pos {
+        let end = if bytes.get(pos..pos + 2) == Some(&b"]]"[..]) {
+            pos + 2
+        } else {
+            pos
+        };
+        if matched && encoded[start..end].iter().any(|&flag| flag) {
+            for index in start..end {
                 if encoded[index] {
                     hazards[index] = true;
                 }

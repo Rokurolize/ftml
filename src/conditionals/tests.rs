@@ -21,9 +21,12 @@ use super::*;
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::preproc::WikidotZeroOperatorPolicy;
-use crate::render::{Render, html::HtmlRender};
+use crate::render::{
+    ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver,
+    Render, ResourcePolicyResolver, UserInfoResolver, html::HtmlRender,
+};
 use crate::settings::{WikitextMode, WikitextSettings};
-use crate::tree::SyntaxTree;
+use crate::tree::{Module, SyntaxTree};
 
 #[path = "tests/controls/tests.rs"]
 mod controls;
@@ -56,6 +59,47 @@ pub(super) fn root(text: &str) -> ComposedSource {
 
 pub(super) fn settings() -> WikitextSettings {
     WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+}
+
+struct ConditionalModuleHandle;
+
+impl PageExistenceResolver for ConditionalModuleHandle {
+    fn page_exists(&self, _site: &str, _page: &str) -> bool {
+        false
+    }
+}
+
+impl UserInfoResolver for ConditionalModuleHandle {
+    fn user_info(&self, _name: &str) -> Option<crate::data::UserInfo<'static>> {
+        None
+    }
+}
+
+impl ModuleRenderer for ConditionalModuleHandle {
+    fn render_module(
+        &self,
+        module: &Module<'_>,
+        _context: &mut ModuleRenderContext<'_>,
+    ) -> ModuleRenderOutcome {
+        match module {
+            Module::Rate { .. } => ModuleRenderOutcome::Html(
+                r#"<span class="page-rate-widget-box"></span>"#.into(),
+            ),
+            _ => ModuleRenderOutcome::Unhandled,
+        }
+    }
+}
+
+impl ResourcePolicyResolver for ConditionalModuleHandle {}
+
+fn render_test_html(
+    tree: &SyntaxTree<'_>,
+    info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+) -> String {
+    HtmlRender
+        .render_with_handle(tree, info, settings, &ConditionalModuleHandle)
+        .body
 }
 
 pub(super) fn assert_origins(composed: &ComposedSource) {
@@ -101,7 +145,7 @@ where
         "{layout:?}: {lowered:?} -> {text:?}: {errors:?}"
     );
     let plain = Render::render(&crate::render::text::TextRender, &tree, &info, &settings);
-    let html = Render::render(&HtmlRender, &tree, &info, &settings).body;
+    let html = render_test_html(&tree, &info, &settings);
     (lowered, text, tree, plain, html)
 }
 
@@ -123,7 +167,7 @@ pub(super) fn parse_and_render_raw(
         "{layout:?}: {lowered:?} -> {text:?}: {errors:?}"
     );
     let plain = Render::render(&crate::render::text::TextRender, &tree, &info, &settings);
-    let html = Render::render(&HtmlRender, &tree, &info, &settings).body;
+    let html = render_test_html(&tree, &info, &settings);
     (lowered, text, plain, html)
 }
 

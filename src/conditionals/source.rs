@@ -239,6 +239,7 @@ impl ComposedSource {
         let mut runs = self
             .origins
             .chunk_by(|_, right| right.joins_previous)
+            .filter_map(|run| run.first().zip(run.last()))
             .peekable();
         let mut closers = memchr::memmem::find_iter(syntax.as_bytes(), b"]]").peekable();
         let mut rejected: Vec<Range<usize>> = Vec::new();
@@ -262,15 +263,12 @@ impl ComposedSource {
                     }
                 }
             }
-            while runs
-                .next_if(|run| run[run.len() - 1].range.end <= start)
-                .is_some()
-            {}
-            if !runs.peek().is_some_and(|run| {
-                run[0].range.start <= start
-                    && !run[0].literal
-                    && matches!(run[0].origin, SourceOrigin::Authored(_))
-                    && end <= run[run.len() - 1].range.end
+            while runs.next_if(|(_, last)| last.range.end <= start).is_some() {}
+            if !runs.peek().is_some_and(|(first, last)| {
+                first.range.start <= start
+                    && !first.literal
+                    && matches!(first.origin, SourceOrigin::Authored(_))
+                    && end <= last.range.end
             }) {
                 if let Some(last) = rejected.last_mut()
                     && start < last.end

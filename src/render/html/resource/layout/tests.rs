@@ -176,13 +176,38 @@ fn suppressed_standalone_embed_keeps_following_inline_iframe_in_paragraph() {
         ..Policy::default()
     };
     let standalone = "x [[embed]]z[[/embed]] before [[iframe https://example.test/ width=\"1\"]] after";
-    let inline_comment = "x [[embed]]<!-- -->[[/embed]] before [[iframe https://example.test/ width=\"1\"]] after";
-    for policy in [&suppressed, &suppressed_and_rejected] {
-        assert_eq!(
-            render(standalone, Layout::Wikidot, policy).body,
-            render(inline_comment, Layout::Wikidot, policy).body,
-        );
-    }
+    let suppressed_inline = "x [[embed]]<iframe src=\"javascript:alert(1)\"></iframe>[[/embed]] before [[iframe https://example.test/ width=\"1\"]] after";
+    let expected_standalone_default = concat!(
+        "<p>x  before",
+        "<iframe src=\"https://example.test/\" align=\"\" frameborder=\"\" height=\"\" scrolling=\"\" width=\"1\" class=\"\" style=\"\"></iframe>",
+        " after</p>",
+    );
+    let expected_inline_default = concat!(
+        "<p>x  before ",
+        "<iframe src=\"https://example.test/\" align=\"\" frameborder=\"\" height=\"\" scrolling=\"\" width=\"1\" class=\"\" style=\"\"></iframe>",
+        " after</p>",
+    );
+    let expected_rejected = concat!(
+        "<p>x  before</p>\n",
+        "<div class=\"error-block\">Sorry, no match for the embedded content.</div>\n",
+        "after",
+    );
+    assert_eq!(
+        render(standalone, Layout::Wikidot, &suppressed).body,
+        expected_standalone_default,
+    );
+    assert_eq!(
+        render(suppressed_inline, Layout::Wikidot, &suppressed).body,
+        expected_inline_default,
+    );
+    assert_eq!(
+        render(standalone, Layout::Wikidot, &suppressed_and_rejected).body,
+        expected_rejected,
+    );
+    assert_eq!(
+        render(suppressed_inline, Layout::Wikidot, &suppressed_and_rejected).body,
+        expected_rejected,
+    );
 
     let approved = Policy {
         approve_embeds: true,

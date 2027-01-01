@@ -48,6 +48,7 @@ enum PlannedResource<'a> {
 
 impl PlannedResource<'_> {
     fn suppressed(&self) -> bool {
+        crate::work::record_work(1);
         match self {
             Self::Leaf(output) => matches!(output, EmbedOutput::Empty),
             Self::Wrapper(_, children) => children.suppressed(),
@@ -55,6 +56,7 @@ impl PlannedResource<'_> {
     }
 
     fn breaks_paragraph(&self) -> bool {
+        crate::work::record_work(1);
         match self {
             Self::Leaf(output) => matches!(output, EmbedOutput::Error),
             Self::Wrapper(InlineWrapper::Container(_), children) => {

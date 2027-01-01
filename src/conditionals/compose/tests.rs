@@ -445,6 +445,7 @@ fn discontinuous_heads_across_joined_spans_stay_literal_in_legacy_parsing() {
 #[test]
 fn discontinuous_structural_arguments_and_terminators_stay_literal() {
     for (template, expected) in [
+        ("[[mod%%v%%ule Rate", "[[module Rate"),
         ("[[module Ra%%v%%te]]", "[[module Rate]]"),
         ("[[include exa%%v%%mple]]", "[[include example]]"),
         ("[[div%%v%%]]", "[[div]]"),

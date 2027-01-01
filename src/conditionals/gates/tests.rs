@@ -219,6 +219,11 @@ fn div_heads_select_partial_syntax_and_keep_quoted_exhibits() {
             .wikitext_for_parse()
             .starts_with("[[div]]\n[[div_ class=\"x\"]]\n")
     );
+    let missing_separator = resolve(&root(
+        "[[div [[iftags +missing]]style=\"x\"[[/iftags]]class=\"y\"]]",
+    ));
+    assert_eq!(missing_separator.text(), "[[divclass=\"y\"]]");
+    assert!(!missing_separator.wikitext_for_parse().contains("[[div"));
     let simple = resolve(&root("普通"));
     assert!(matches!(simple.wikitext_for_parse(), Cow::Borrowed("普通")));
 }
@@ -336,6 +341,21 @@ fn discontinuous_gate_heads_and_closers_are_inert() {
     let mut closer = root("[[iftags +missing]]SECRET[[/iftags");
     closer.append(&root("]]"));
     assert_literal_gate(&closer);
+}
+
+#[test]
+fn lowering_masks_rejected_boundaries_and_keeps_authored_ones() {
+    let authored = "[[iftags -keep]]visible[[/iftags]]";
+    let mut source = root(&format!("{authored}\n[[iftags"));
+    source.append(&root(" +missing]]SECRET[[/iftags"));
+    source.append(&root("]]"));
+
+    let mut syntax = source.syntax();
+    super::mask_rejected_boundaries(&source, &mut syntax);
+    let (_, rejected) = syntax.split_once('\n').unwrap();
+    assert!(syntax.starts_with(authored));
+    assert!(!rejected.contains("[["));
+    assert!(rejected.contains("SECRET"));
 }
 
 fn assert_literal_gate(source: &ComposedSource) {

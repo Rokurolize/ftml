@@ -181,9 +181,6 @@ impl ComposedSource {
                 continue;
             };
             let range = capture.get_match().range();
-            if !self.authored_syntax(range.clone()) {
-                continue;
-            }
             copy_bounded(&mut output, self, cursor..range.start, max_output_bytes)?;
             copy_bounded(
                 &mut output,

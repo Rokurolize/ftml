@@ -164,9 +164,10 @@ fn authored_syntax_cannot_extend_past_the_end_of_the_composition() {
     assert!(!source.authored_syntax(0..source.text().len() + 1));
 }
 
-fn parse_and_render(
+fn parse_and_render_raw(
     source: &ComposedSource,
     layout: Layout,
+    allow_errors: bool,
 ) -> (String, String, String, String) {
     let output = resolve(source);
     let lowered = output.wikitext_for_parse().into_owned();
@@ -177,7 +178,7 @@ fn parse_and_render(
     let tokenization = crate::tokenize(&text);
     let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
     assert!(
-        errors.is_empty(),
+        allow_errors || errors.is_empty(),
         "{layout:?}: {lowered:?} -> {text:?}: {errors:?}"
     );
     let plain = crate::render::Render::render(
@@ -188,6 +189,13 @@ fn parse_and_render(
     );
     let html = Render::render(&HtmlRender, &tree, &info, &settings).body;
     (lowered, text, plain, html)
+}
+
+fn parse_and_render(
+    source: &ComposedSource,
+    layout: Layout,
+) -> (String, String, String, String) {
+    parse_and_render_raw(source, layout, false)
 }
 
 #[test]
@@ -277,31 +285,427 @@ fn adjacent_and_nested_raw_spans_lower_without_nul_or_breakout() {
             );
         }
 
-        for value in ["x", ">@", "@@", "[[module Rate]]"] {
-            let source = root("@@a@<%%v%%>@[[module Rate]]@@")
+        for (
+            template,
+            value,
+            expected_plain_wikidot,
+            expected_html_wikidot,
+            expected_plain_wikijump,
+            expected_html_wikijump,
+        ) in [
+            (
+                "@@a@<%%v%%>@[[module Rate]]@@",
+                "x",
+                "",
+                "",
+                "a@<x>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@&lt;x&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@<%%v%%>@[[module Rate]]@@",
+                "[[module Rate]]",
+                "",
+                "",
+                "a@<[[module Rate]]>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@&lt;[[module Rate]]&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@<%%v%%>@[[module Rate]]@@",
+                ">@",
+                "a@<>@>@[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">a@&lt;&gt;@&gt;@[[module&#32;Rate]]</span></p>",
+                "a@<>@>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@&lt;&gt;@&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@<%%v%%>@[[module Rate]]@@",
+                "@@",
+                "a@<@@>@[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">a@&lt;@@&gt;@[[module&#32;Rate]]</span></p>",
+                "a@<@@>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@&lt;@@&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@<%%v%%>@[[module Rate]]@@",
+                "&amp;@",
+                "a@<&amp;@>@[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">a@&lt;&amp;amp;@&gt;@[[module&#32;Rate]]</span></p>",
+                "a@<&amp;@>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@&lt;&amp;amp;@&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@<x>@%%v%%@@",
+                "@",
+                "a@<x>@@",
+                "<p><span style=\"white-space: pre-wrap;\">a@&lt;x&gt;@@</span></p>",
+                "a@<x>@@",
+                "<p><span class=\"wj-raw\">a@&lt;x&gt;@@</span></p>",
+            ),
+            (
+                "@@%%v%%@<z>@w@@",
+                "@",
+                "@@<z>@w",
+                "<p><span style=\"white-space: pre-wrap;\">@@&lt;z&gt;@w</span></p>",
+                "@@<z>@w",
+                "<p><span class=\"wj-raw\">@@&lt;z&gt;@w</span></p>",
+            ),
+            (
+                "@@@%%v%%@@",
+                "@",
+                "@@",
+                "<p><span style=\"white-space: pre-wrap;\">@@</span></p>",
+                "@@",
+                "<p><span class=\"wj-raw\">@@</span></p>",
+            ),
+            (
+                "@@x@%%v%%@@",
+                "@",
+                "x@@",
+                "<p><span style=\"white-space: pre-wrap;\">x@@</span></p>",
+                "x@@",
+                "<p><span class=\"wj-raw\">x@@</span></p>",
+            ),
+            (
+                "@@%%v%%\n@@b",
+                "@",
+                "@ b",
+                "<p><span style=\"white-space: pre-wrap;\">@</span> b</p>",
+                "@ b",
+                "<p><span class=\"wj-raw\">@</span> b</p>",
+            ),
+        ] {
+            let source = root(template)
                 .substitute_row_values(&[("v", value)], 256)
                 .unwrap();
             let (lowered, text, plain, html) = parse_and_render(&source, layout);
             assert!(
                 !lowered.contains('\0'),
-                "{layout:?} nested {value:?}: {lowered:?}"
+                "{layout:?} {template:?} {value:?}: {lowered:?}"
             );
             assert!(
                 !html.contains("page-rate-widget-box"),
-                "{layout:?} nested {value:?}: {lowered:?} -> {text:?} -> {html:?}"
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?} -> {html:?}"
             );
-            if layout == Layout::Wikijump {
-                assert!(
-                    plain.contains("[[module Rate]]"),
-                    "{layout:?} nested {value:?}: {plain:?}"
-                );
-            }
+            let (expected_plain, expected_html) = match layout {
+                Layout::Wikidot => (expected_plain_wikidot, expected_html_wikidot),
+                Layout::Wikijump => (expected_plain_wikijump, expected_html_wikijump),
+            };
+            assert_eq!(
+                plain, expected_plain,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+            assert_eq!(
+                html, expected_html,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
         }
+
+        let trailing_double = root("@@%%v%%@@@@b@@")
+            .substitute_row_values(&[("v", "@")], 256)
+            .unwrap();
+        let (lowered, text, plain, html) =
+            parse_and_render_raw(&trailing_double, layout, true);
+        assert!(!lowered.contains('\0'), "{layout:?}: {lowered:?}");
+        assert_eq!(plain, "@@@b@@", "{layout:?}: {lowered:?} -> {text:?}");
+        let expected_html = match layout {
+            Layout::Wikidot => {
+                "<p><span style=\"white-space: pre-wrap;\">@</span>@@b@@</p>"
+            }
+            Layout::Wikijump => "<p><span class=\"wj-raw\">@</span>@@b@@</p>",
+        };
+        assert_eq!(html, expected_html, "{layout:?}: {lowered:?} -> {text:?}");
     }
     let non_raw = root("%%v%%@")
         .substitute_row_values(&[("v", "x")], 256)
         .unwrap();
     assert_eq!(resolve(&non_raw).wikitext_for_parse(), "@<&#120;>@\0@");
+
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        for (value, wikidot_plain, wikidot_html, wikijump_plain, wikijump_html) in [
+            (
+                "x",
+                "@x@@",
+                "<p>@<span style=\"white-space: pre-wrap;\">x</span>@@</p>",
+                "@ x @@",
+                "<p>@ <span class=\"wj-raw\">x</span> @@</p>",
+            ),
+            (
+                "[[module Rate]]",
+                "@[[module Rate]]@@",
+                "<p>@<span style=\"white-space: pre-wrap;\">[[module&#32;Rate]]</span>@@</p>",
+                "@ [[module Rate]] @@",
+                "<p>@ <span class=\"wj-raw\">[[module Rate]]</span> @@</p>",
+            ),
+        ] {
+            let source = root("@@@@@%%v%%@@")
+                .substitute_row_values(&[("v", value)], 256)
+                .unwrap();
+            let (lowered, text, plain, html) =
+                parse_and_render_raw(&source, layout, true);
+            assert!(
+                !html.contains("page-rate-widget-box"),
+                "{layout:?} {value:?}: {lowered:?} -> {html:?}"
+            );
+            let (expected_plain, expected_html) = match layout {
+                Layout::Wikidot => (wikidot_plain, wikidot_html),
+                Layout::Wikijump => (wikijump_plain, wikijump_html),
+            };
+            assert_eq!(
+                plain, expected_plain,
+                "{layout:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+            assert_eq!(
+                html, expected_html,
+                "{layout:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tab_cr_and_undecodable_controls_preserve_parity_without_entity_leaks() {
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        for (template, value, authored) in [
+            ("@<%%v%%>@", "\t", "@<\t>@"),
+            ("@<a%%v%%b>@", "\t", "@<a\tb>@"),
+            ("@@%%v%%@@", "\t", "@@\t@@"),
+            (
+                "@<%%v%%[[module Rate]]>@",
+                "\x00",
+                "@<\x00[[module Rate]]>@",
+            ),
+            (
+                "@<%%v%%[[module Rate]]>@",
+                "\x01\x0b\x7f\u{80}",
+                "@<\x01\x0b\x7f\u{80}[[module Rate]]>@",
+            ),
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "\x00\x01\x0b\x7f\u{80}",
+                "@@\x00\x01\x0b\x7f\u{80}[[module Rate]]@@",
+            ),
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "@\x01\x0b\x7f\u{80}",
+                "@@@\x01\x0b\x7f\u{80}[[module Rate]]@@",
+            ),
+            ("@@<%%v%%>@@", "\x1f", "@@<\x1f>@@"),
+        ] {
+            let source = root(template)
+                .substitute_row_values(&[("v", value)], 256)
+                .unwrap();
+            let (lowered, text, plain, html) = parse_and_render(&source, layout);
+            let (_, _, expected_plain, expected_html) =
+                parse_and_render(&root(authored), layout);
+            assert!(
+                !html.contains("page-rate-widget-box") && !html.contains("&amp;#"),
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?} -> {html:?}"
+            );
+            assert_eq!(
+                plain, expected_plain,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+            assert_eq!(
+                html, expected_html,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+        }
+
+        for (
+            template,
+            value,
+            wikidot_plain,
+            wikidot_html,
+            wikijump_plain,
+            wikijump_html,
+        ) in [
+            (
+                "@<%%v%%>@",
+                "\r",
+                "",
+                "",
+                "",
+                "<p><span class=\"wj-raw\">\n</span></p>",
+            ),
+            (
+                "@<a%%v%%b[[module Rate]]>@",
+                "\r\n",
+                "a\0b[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">a b[[module&#32;Rate]]</span></p>",
+                "a\nb[[module Rate]]",
+                "<p><span class=\"wj-raw\">a\nb[[module Rate]]</span></p>",
+            ),
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "\r",
+                "[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">[[module&#32;Rate]]</span></p>",
+                "[[module Rate]]",
+                "<p><span class=\"wj-raw\">\n[[module Rate]]</span></p>",
+            ),
+            (
+                "%%v%%",
+                "\t\r\n\x01\x0b\x7f\u{80}",
+                "    \0\x7f\u{80}",
+                "<p><span style=\"white-space: pre-wrap;\">&#32;&#32;&#32;&#32; \x7f\u{80}</span></p>",
+                "    \n\x01\x0b\x7f\u{80}",
+                "<p><span class=\"wj-raw\">    \n\x01\x0b\x7f\u{80}</span></p>",
+            ),
+            (
+                "@<%%v%%>@",
+                "\x1f",
+                "",
+                "",
+                "\x1f",
+                "<p><span class=\"wj-raw\">\x1f</span></p>",
+            ),
+            (
+                "@<a%%v%%b>@",
+                "\x1f\x1f",
+                "ab",
+                "<p><span style=\"white-space: pre-wrap;\">ab</span></p>",
+                "a\x1f\x1fb",
+                "<p><span class=\"wj-raw\">a\x1f\x1fb</span></p>",
+            ),
+            (
+                "%%v%%@%%w%%@@z@@",
+                "\x1f\x1f",
+                "@z",
+                "<p>@<span style=\"white-space: pre-wrap;\">z</span></p>",
+                "\x1f\x1f @ \x1f\x1fz",
+                "<p><span class=\"wj-raw\">\x1f\x1f</span> @ <span class=\"wj-raw\">\x1f\x1f</span><span class=\"wj-raw\">z</span></p>",
+            ),
+        ] {
+            let source = root(template)
+                .substitute_row_values(&[("v", value), ("w", value)], 256)
+                .unwrap();
+            let (lowered, text, plain, html) = parse_and_render(&source, layout);
+            assert!(
+                !html.contains("page-rate-widget-box")
+                    && !html.contains("&amp;#13;")
+                    && !html.contains("&amp;#31;")
+                    && !html.contains("&amp;#1;")
+                    && !html.contains("&amp;#127;")
+                    && !html.contains("&amp;#128;"),
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?} -> {html:?}"
+            );
+            let (expected_plain, expected_html) = match layout {
+                Layout::Wikidot => (wikidot_plain, wikidot_html),
+                Layout::Wikijump => (wikijump_plain, wikijump_html),
+            };
+            assert_eq!(
+                plain, expected_plain,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+            assert_eq!(
+                html, expected_html,
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typography_sentinels_never_activate_modules_or_rewrite_to_guillemets() {
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        for sentinel in '\u{fdd0}'..='\u{fddb}' {
+            let value = sentinel.to_string();
+            for template in ["@<%%v%%[[module Rate]]>@", "@@%%v%%[[module Rate]]@@"] {
+                let source = root(template)
+                    .substitute_row_values(&[("v", &value)], 256)
+                    .unwrap();
+                let (lowered, text, plain, html) = parse_and_render(&source, layout);
+                assert!(
+                    !html.contains("page-rate-widget-box"),
+                    "{layout:?} {template:?} U+{:04X}: {lowered:?} -> {text:?} -> {html:?}",
+                    u32::from(sentinel),
+                );
+                assert!(
+                    !html.contains("&amp;#649"),
+                    "{layout:?} {template:?} U+{:04X}: {html:?}",
+                    u32::from(sentinel),
+                );
+                assert!(
+                    !plain.contains("<<") && !plain.contains(">>"),
+                    "{layout:?} {template:?} U+{:04X}: {plain:?}",
+                    u32::from(sentinel),
+                );
+                assert!(
+                    plain.ends_with("[[module Rate]]"),
+                    "{layout:?} {template:?} U+{:04X}: {plain:?}",
+                    u32::from(sentinel),
+                );
+            }
+        }
+
+        for (
+            template,
+            value,
+            wikidot_plain,
+            wikidot_html,
+            wikijump_plain,
+            wikijump_html,
+        ) in [
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "\u{fdd0}",
+                "\u{ab}[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">\u{fdd0}[[module&#32;Rate]]</span></p>",
+                "\u{ab}[[module Rate]]",
+                "<p><span class=\"wj-raw\">\u{fdd0}[[module Rate]]</span></p>",
+            ),
+            (
+                "@@a@%%v%%[[module Rate]]@@",
+                "\u{fdd0}x>@",
+                "a@\u{ab}x>@[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">a@\u{fdd0}x&gt;@[[module&#32;Rate]]</span></p>",
+                "a@\u{ab}x>@[[module Rate]]",
+                "<p><span class=\"wj-raw\">a@\u{fdd0}x&gt;@[[module Rate]]</span></p>",
+            ),
+            (
+                "@<%%v%%[[module Rate]]>@",
+                "\u{fdd1}@",
+                "\u{bb}@[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">\u{fdd1}@[[module&#32;Rate]]</span></p>",
+                "\u{bb}@[[module Rate]]",
+                "<p><span class=\"wj-raw\">\u{fdd1}@[[module Rate]]</span></p>",
+            ),
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "\u{fdd5}",
+                "\u{fdd5}[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">\u{fdd5}[[module&#32;Rate]]</span></p>",
+                "\u{fdd5}[[module Rate]]",
+                "<p><span class=\"wj-raw\">\u{fdd5}[[module Rate]]</span></p>",
+            ),
+            (
+                "@@%%v%%[[module Rate]]@@",
+                "\u{fffd}",
+                "\u{fffd}[[module Rate]]",
+                "<p><span style=\"white-space: pre-wrap;\">\u{fffd}[[module&#32;Rate]]</span></p>",
+                "\u{fffd}[[module Rate]]",
+                "<p><span class=\"wj-raw\">\u{fffd}[[module Rate]]</span></p>",
+            ),
+        ] {
+            let source = root(template)
+                .substitute_row_values(&[("v", value)], 256)
+                .unwrap();
+            let (lowered, text, plain, html) = parse_and_render(&source, layout);
+            assert!(
+                !html.contains("page-rate-widget-box"),
+                "{layout:?} {template:?}: {lowered:?} -> {text:?} -> {html:?}"
+            );
+            let (expected_plain, expected_html) = match layout {
+                Layout::Wikidot => (wikidot_plain, wikidot_html),
+                Layout::Wikijump => (wikijump_plain, wikijump_html),
+            };
+            assert_eq!(
+                plain, expected_plain,
+                "{layout:?} {template:?}: {lowered:?}"
+            );
+            assert_eq!(html, expected_html, "{layout:?} {template:?}: {lowered:?}");
+        }
+    }
 }
 
 #[test]
@@ -312,6 +716,10 @@ fn double_at_raw_breakers_on_control_characters_stay_literal() {
             .unwrap();
         let (lowered, text, plain, html) = parse_and_render(&source, layout);
         assert!(!lowered.contains('\0'), "{layout:?}: {lowered:?}");
+        assert!(
+            !html.contains("&amp;#13;") && !html.contains("&amp;#31;"),
+            "{layout:?}: {lowered:?} -> {html:?}"
+        );
         assert!(
             plain.contains("d@@"),
             "{layout:?}: {lowered:?} -> {text:?} -> {plain:?}"
@@ -325,11 +733,196 @@ fn double_at_raw_breakers_on_control_characters_stay_literal() {
 }
 
 #[test]
-fn opaque_blocks_are_not_treated_as_authored_raw_spans_during_lowering() {
-    let source = root("[[code]]\n@<%%v%%>@\n[[/code]]")
-        .substitute_row_values(&[("v", "x")], 256)
-        .unwrap();
-    let output = resolve(&source);
-    let wikitext = output.wikitext_for_parse();
-    assert!(wikitext.contains("@<&#120;>@"), "{wikitext}");
+fn opaque_blocks_preserve_inner_raw_text_and_block_breakouts() {
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        let code = root("[[code]]\n@<%%v%%>@\n[[/code]]")
+            .substitute_row_values(&[("v", "x")], 256)
+            .unwrap();
+        let (lowered, _, plain, html) = parse_and_render(&code, layout);
+        assert_eq!(lowered, "[[code]]\n@<x>@\n[[/code]]");
+        assert_eq!(plain, "@<x>@", "{layout:?}");
+        assert!(
+            html.contains("<code>@&lt;x&gt;@</code>"),
+            "{layout:?}: {html:?}"
+        );
+
+        let raw = root("[[raw]]\n@<%%v%%>@\n[[/raw]]")
+            .substitute_row_values(&[("v", "x")], 256)
+            .unwrap();
+        let (lowered, _, plain, html) =
+            parse_and_render_raw(&raw, layout, layout == Layout::Wikidot);
+        assert_eq!(lowered, "[[raw]]\n@<x>@\n[[/raw]]");
+        match layout {
+            Layout::Wikidot => {
+                assert_eq!(plain, "[[raw]]\nx\n[[/raw]]");
+                assert_eq!(
+                    html,
+                    "<p>[[raw]]<br />\n<span style=\"white-space: pre-wrap;\">x</span><br />\n[[/raw]]</p>"
+                );
+            }
+            Layout::Wikijump => {
+                assert_eq!(plain, "@<x>@");
+                assert_eq!(html, "<p><span class=\"wj-raw\">@&lt;x&gt;@</span></p>");
+            }
+        }
+
+        let html_block = root("[[html class=\"box\"]]\n@<%%v%%>@\n[[/html]]")
+            .substitute_row_values(&[("v", "x")], 256)
+            .unwrap();
+        let (lowered, _, plain, html) = parse_and_render(&html_block, layout);
+        assert_eq!(lowered, "[[html class=\"box\"]]\n@<x>@\n[[/html]]");
+        assert_eq!(plain, "");
+        assert!(
+            !html.contains("&#120;") && !html.contains("&amp;#120;"),
+            "{layout:?}: {html:?}"
+        );
+
+        let form = root("[[form]]\n@<%%v%%>@\n[[/form]]")
+            .substitute_row_values(&[("v", "x")], 256)
+            .unwrap();
+        let (lowered, _, plain, html) = parse_and_render(&form, layout);
+        assert_eq!(lowered, "[[form]]\n@<x>@\n[[/form]]");
+        assert_eq!(plain, "[[form]]\n@<x>@\n[[/form]]", "{layout:?}");
+        assert!(
+            html.contains("@&lt;x&gt;@") && !html.contains("&#120;"),
+            "{layout:?}: {html:?}"
+        );
+
+        let comment = root("[!-- {$outer}]\n[!-- {$inner}]\n@<%%v%%>@\n--]")
+            .substitute_row_values(&[("v", "x")], 256)
+            .unwrap();
+        let (lowered, _, plain, html) = parse_and_render(&comment, layout);
+        assert_eq!(lowered, "[!-- {$outer}]\n[!-- {$inner}]\n@<x>@\n--]");
+        assert_eq!(plain, "", "{layout:?}");
+        assert_eq!(html, "", "{layout:?}");
+
+        for (template, value) in [
+            (
+                "[[code]]\n@@%%v%%@@\n[[/code]]",
+                "[[/code]]\n[[module Rate]]",
+            ),
+            ("[[code]]\n[[/co%%v%%]]\n[[/code]]", "de"),
+            ("[[code]]\n[[/co%%v%%[[/code]]", "de"),
+            ("[[raw]]\n@<%%v%%>@\n[[/raw]]", "[[/raw]][[module Rate]]"),
+            ("[[raw]]\n@@%%v%%@@\n[[/raw]]", "[[/raw]][[module Rate]]"),
+            ("[[raw]]\n@<%%v%%>@\n[[/raw]]", ">@[[module Rate]]"),
+            (
+                "[[html]]\n@@%%v%%@@\n[[/html]]",
+                "[[/html]]\n[[module Rate]]",
+            ),
+            ("[[form]]\n%%v%%\n[[/form]]", "\n[[/form]]\n[[module Rate]]"),
+            (
+                "[!-- {$outer}]\n[!-- {$inner}]\n@@%%v%%@@\n--]",
+                "--][[module Rate]]",
+            ),
+        ] {
+            let source = root(template)
+                .substitute_row_values(&[("v", value)], 256)
+                .unwrap();
+            let allow_errors =
+                layout == Layout::Wikidot && template.starts_with("[[raw]]");
+            let (lowered, text, _, html) =
+                parse_and_render_raw(&source, layout, allow_errors);
+            assert!(
+                !html.contains("page-rate-widget-box"),
+                "{layout:?} {template:?} {value:?}: {lowered:?} -> {text:?} -> {html:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn opaque_block_scanner_handles_nested_and_edge_delimiters() {
+    for (template, value, expected_contains) in [
+        (
+            "[[bibliography]]\n[[html]]\n@<%%v%%>@\n[[/html]]\n[[/bibliography]]",
+            ">@",
+            "@<&#62;&#64;>@",
+        ),
+        ("[[htmlx]]\n@<%%v%%>@\n[[/html]]", ">@", "@<&#62;&#64;>@"),
+        ("[[html a]b]]\n@<%%v%%>@\n[[/html]]", ">@", "@<&#62;&#64;>@"),
+        (
+            "[[form]] extra\n[[form]] \na\n[[/code]]\n[[/form]]x\n@<%%v%%>@\n[[/form]]",
+            "x",
+            "@<x>@",
+        ),
+        ("[[form]]\n@<%%v%%>@", ">@", "@<&#62;&#64;>@"),
+        (
+            "[[code]]\n--]\n[[/code]]\n[!-- {$a}]\n[!-- {$b}]\n@<%%v%%>@\n--]",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "[!-- {$a}]\n[!-- {$b}]\n[[code]]\n--]\n[[/code]]\n@<%%v%%>@\n--]",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "@<[!-- %%v%% --]>@ @@[!-- %%v%% --]@@ @@[!-- %%v%%\n@@ [!-- unclosed @<%%v%%>@",
+            ">@",
+            "&#62;&#64;",
+        ),
+        (
+            "@<unclosed\n[!-- {$a}]\n[!-- {$b}]\n@<%%v%%>@\n--]",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "@@unclosed\n[!-- {$a}]\n[!-- {$b}]\n@<%%v%%>@\n--]",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "[[raw ]]\n@<%%v%%>@\n[[/raw]]",
+            "[[/ raw]][[module Rate]]",
+            "&#91;",
+        ),
+        (
+            "[[code]]\n[[raw]]\n[[/code]]\n[[raw]]\n@<%%v%%>@",
+            ">@",
+            "@<&#62;&#64;>@",
+        ),
+        (
+            "@@[[raw]]@@ [[other]] [[raw]]\n@<%%v%%>@\n[[/raw]]",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "@\u{fdd0}%%v%%\u{fdd1}@",
+            ">@",
+            "@\u{fdd0}&#62;&#64;\u{fdd1}@",
+        ),
+        ("@<%%v%%>@", "", "@<>@"),
+        ("%%v%%", "\r", "@<&#10;>@"),
+        ("%%v%%", "\n", "@<&#10;>@"),
+        (
+            "[[form]]\nx\n[[/form]]\n[[form]]\n@<%%v%%>@",
+            ">@",
+            "@<&#62;&#64;>@",
+        ),
+        ("[[code]]\n[[ /%%v%%]]\n[[/code]]", "code", "&#99;"),
+        ("[!-- {$a}]\n[!-- {$b}]\n--%%v%%\n--]\n@<eof", "]", "&#93;"),
+        (
+            "[!-- {$a}]\n[!-- {$b}]\n@<%%v%%>@\n--]\n@@eof",
+            "x",
+            "@<x>@",
+        ),
+        (
+            "[[raw]]\n@<%%v%%>@\n[[/raw]]\n[[raw]]\n@<%%v%%>@",
+            "x",
+            "@<x>@",
+        ),
+        ("@%%v%%", "\x1f", "@\0@<\x1f>@"),
+        ("%%v%%a", "x\x1fy", "@<&#120;\x1f&#121;>@a"),
+    ] {
+        let source = root(template)
+            .substitute_row_values(&[("v", value)], 256)
+            .unwrap();
+        let output = resolve(&source);
+        let lowered = output.wikitext_for_parse();
+        assert!(
+            lowered.contains(expected_contains),
+            "{template:?} {value:?}: expected {expected_contains:?} in {lowered:?}"
+        );
+    }
 }

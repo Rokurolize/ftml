@@ -20,9 +20,7 @@
 
 use crate::includes::is_include_terminator;
 use crate::preproc::{wikidot_line_ended_block_closers, wikidot_module_name_range};
-use crate::wikidot_raw_escape::{RawSpanKind, raw_spans};
 use std::borrow::Cow;
-use std::fmt::Write;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -148,147 +146,7 @@ impl ComposedSource {
         if syntax == self.text && !self.origins.iter().any(SourceSpan::is_literal) {
             return Cow::Borrowed(&self.text);
         }
-        let opaque = crate::wikidot_code::active_ranges(&syntax);
-        let raw_spans = raw_spans(&syntax, &opaque);
-        let mut output = String::with_capacity(self.text.len());
-        let mut literal = false;
-        let mut double_at_open = false;
-        let mut double_at_empty = false;
-        let mut span_index = 0;
-        for span in &self.origins {
-            for (offset, character) in self.text[span.range.clone()].char_indices() {
-                let start = span.range.start + offset;
-                while raw_spans
-                    .get(span_index)
-                    .is_some_and(|raw| raw.end <= start)
-                {
-                    span_index += 1;
-                }
-                let raw = raw_spans
-                    .get(span_index)
-                    .filter(|raw| raw.start <= start)
-                    .copied();
-                let encode = span.literal
-                    || syntax.as_bytes()[start] != self.text.as_bytes()[start];
-                match (raw.map(|raw| raw.kind), encode) {
-                    (Some(RawSpanKind::Angle), true) => {
-                        debug_assert!(!literal && !double_at_open);
-                        write!(&mut output, "&#{};", u32::from(character))
-                            .expect("write to String");
-                    }
-                    (Some(RawSpanKind::Angle), false) => {
-                        if literal {
-                            output.push_str(">@");
-                            literal = false;
-                        }
-                        output.push(character);
-                    }
-                    (Some(RawSpanKind::DoubledAt { nests_angle: true }), true) => {
-                        if is_double_at_raw_breaker(character) {
-                            write!(&mut output, "&#{};", u32::from(character))
-                                .expect("write to String");
-                        } else {
-                            output.push(character);
-                        }
-                        double_at_empty = false;
-                    }
-                    (Some(RawSpanKind::DoubledAt { .. }), true)
-                        if is_double_at_raw_breaker(character) =>
-                    {
-                        if double_at_open {
-                            if double_at_empty {
-                                output.truncate(output.len() - 2);
-                                double_at_empty = false;
-                            } else {
-                                output.push_str("@@");
-                            }
-                            double_at_open = false;
-                        }
-                        if !literal {
-                            output.push_str("@<");
-                            literal = true;
-                        }
-                        write!(&mut output, "&#{};", u32::from(character))
-                            .expect("write to String");
-                    }
-                    (Some(RawSpanKind::DoubledAt { .. }), true) => {
-                        if literal {
-                            output.push_str(">@");
-                            literal = false;
-                        }
-                        if !double_at_open {
-                            output.push_str("@@");
-                            double_at_open = true;
-                        }
-                        double_at_empty = false;
-                        output.push(character);
-                    }
-                    (Some(RawSpanKind::DoubledAt { .. }), false) => {
-                        let raw = raw.expect("doubled-at raw span");
-                        if literal {
-                            output.push_str(">@");
-                            literal = false;
-                        }
-                        if start == raw.start {
-                            output.push(character);
-                            double_at_open = true;
-                            double_at_empty = true;
-                        } else if !double_at_open && start >= raw.end - 2 {
-                            if start == raw.end - 2
-                                && raw_spans
-                                    .get(span_index + 1)
-                                    .is_none_or(|next| next.start > raw.end)
-                                && syntax.as_bytes().get(raw.end) == Some(&b'@')
-                            {
-                                output.push_str("@@@@");
-                            }
-                        } else {
-                            if !double_at_open {
-                                output.push_str("@@");
-                                double_at_open = true;
-                                double_at_empty = false;
-                            } else if start > raw.start + 1 {
-                                double_at_empty = false;
-                            }
-                            output.push(character);
-                            if start == raw.end - 1 {
-                                double_at_open = false;
-                                double_at_empty = false;
-                            }
-                        }
-                    }
-                    (None, encode) => {
-                        debug_assert!(!double_at_open);
-                        match (literal, encode) {
-                            (false, true) => {
-                                if output.ends_with('@') {
-                                    output.push('\0');
-                                }
-                                output.push_str("@<");
-                            }
-                            (true, false) => {
-                                output.push_str(">@");
-                                if character == '@' {
-                                    output.push('\0');
-                                }
-                            }
-                            _ => {}
-                        }
-                        if encode {
-                            write!(&mut output, "&#{};", u32::from(character))
-                                .expect("write to String");
-                        } else {
-                            output.push(character);
-                        }
-                        literal = encode;
-                    }
-                }
-            }
-        }
-        if literal {
-            output.push_str(">@");
-        }
-        Cow::Owned(output)
+        Cow::Owned(super::lowering::lower_for_parse(self, &syntax))
     }
 
     pub(super) fn finish(&mut self) {
@@ -595,8 +453,4 @@ impl ComposedSource {
             });
         }
     }
-}
-
-fn is_double_at_raw_breaker(character: char) -> bool {
-    matches!(character, '@' | '<' | '>' | '\n' | '\r' | '\x1f')
 }

@@ -166,6 +166,12 @@ pub mod prelude {
     };
     pub use super::layout::Layout;
     pub use super::parsing::{ParseError, ParseResult, parse, parse_owned};
+    #[cfg(feature = "html")]
+    pub use super::render::{
+        AttachmentPolicyOutcome, DirectIframe, HtmlBlockOutput, HtmlBlockResource,
+        IframeResource, ResolvedGalleryItem, ResourceUrl, SocialRenderContext,
+        UrlPolicyOutcome,
+    };
     pub use super::render::{
         EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
         ModuleRenderer, PageExistenceResolver, Render, RenderHandle,
@@ -176,7 +182,7 @@ pub mod prelude {
         WikitextMode, WikitextSettings,
     };
     pub use super::tokenizer::{Tokenization, tokenize};
-    pub use super::tree::{Element, ModuleInvocationRef, SyntaxTree};
+    pub use super::tree::{Element, ModuleInvocationRef, ResourceRef, SyntaxTree};
     pub use super::{
         WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
         resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,

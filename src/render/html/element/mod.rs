@@ -93,7 +93,7 @@ use self::table::render_table;
 pub(crate) use self::tabs::preregister_wikidot_tabview_navs;
 use self::tabs::render_tabview;
 use self::text::{
-    CodeDisplay, render_code, render_email, render_email_described, render_form_line,
+    render_code, render_email, render_email_described, render_form_line,
     render_wikitext_angle_raw, render_wikitext_raw,
 };
 use self::toc::render_table_of_contents;
@@ -102,8 +102,7 @@ use self::video::render_video;
 use super::HtmlContext;
 use super::attributes::AddedAttributes;
 use crate::tree::{
-    CodeBlock, ColorElement, ContainerType, Element, ListItem, PartialElement,
-    WikidotBlockCloseKind,
+    ColorElement, ContainerType, Element, ListItem, PartialElement, WikidotBlockCloseKind,
 };
 use ref_map::*;
 
@@ -865,31 +864,7 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
             } = color.as_ref();
             render_color(ctx, color, *background, elements)
         }
-        Element::Code(code_block) => {
-            let CodeBlock {
-                contents,
-                language,
-                name,
-                show_lines,
-                show_link,
-                wikidot_block_open_elements,
-                wikidot_label_spans,
-                wikidot_code_format_wrappers,
-            } = code_block.as_ref();
-            render_code(
-                ctx,
-                ref_cow!(language),
-                contents,
-                CodeDisplay {
-                    name: ref_cow!(name),
-                    show_lines: show_lines.unwrap_or(true),
-                    show_link: show_link.unwrap_or(true),
-                },
-                wikidot_block_open_elements,
-                wikidot_label_spans,
-                wikidot_code_format_wrappers,
-            );
-        }
+        Element::Code(code_block) => render_code(ctx, code_block),
         Element::Math(math) => render_math_block(
             ctx,
             self::math::MathBlockRender {
@@ -907,11 +882,8 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::MathInline { latex_source } => render_math_inline(ctx, latex_source),
         Element::EquationReference(name) => render_equation_reference(ctx, name),
         Element::Embed(embed) => render_embed(ctx, embed),
-        Element::Html {
-            contents,
-            attributes,
-        } => render_html(ctx, contents, attributes),
-        Element::Iframe { url, attributes } => render_iframe(ctx, url, attributes),
+        Element::Html { .. } => render_html(ctx, element),
+        Element::Iframe { .. } => render_iframe(ctx, element),
         Element::Include(include) => render_include(
             ctx,
             &include.location,

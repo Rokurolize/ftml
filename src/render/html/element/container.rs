@@ -58,7 +58,9 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
-    if wikidot_suppressed_embed_paragraph(ctx, container) {
+    if render_embed_error_container(ctx, container)
+        || render_wikidot_embed_paragraph(ctx, container)
+    {
         return;
     }
 
@@ -148,16 +150,116 @@ fn render_wikidot_split_tab_panel(ctx: &mut HtmlContext, container: &Container) 
     true
 }
 
-fn wikidot_suppressed_embed_paragraph(ctx: &HtmlContext, container: &Container) -> bool {
-    ctx.layout().legacy()
-        && container.ctype() == ContainerType::Paragraph
-        && !container.elements().is_empty()
-        && container.elements().iter().all(|element| {
-            matches!(
-                element,
-                Element::Embed(embed) if matches!(embed.as_ref(), Embed::Iframe { html, .. } if html.is_empty())
-            )
+fn render_embed_error_container(ctx: &mut HtmlContext, container: &Container) -> bool {
+    let [Element::Embed(embed)] = container.elements() else {
+        return false;
+    };
+    let Embed::Candidate(candidate) = embed.as_ref() else {
+        return false;
+    };
+    if container.ctype() != ContainerType::Div
+        || candidate.fallback != crate::tree::EmbedFallback::ErrorBlock
+        || !container
+            .attributes()
+            .get()
+            .get("class")
+            .is_some_and(|class| class == "error-block")
+    {
+        return false;
+    }
+    super::embed::resolve_legacy_embed(ctx, candidate).render(ctx, false);
+    true
+}
+
+fn render_wikidot_embed_paragraph(ctx: &mut HtmlContext, container: &Container) -> bool {
+    use super::embed::{LegacyEmbedOutput, resolve_legacy_embed};
+
+    if !ctx.layout().legacy() || container.ctype() != ContainerType::Paragraph {
+        return false;
+    }
+    let elements = container.elements();
+    let candidates: Vec<_> = elements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, element)| {
+            let Element::Embed(embed) = element else {
+                return None;
+            };
+            let output = match embed.as_ref() {
+                Embed::Candidate(candidate) => resolve_legacy_embed(ctx, candidate),
+                Embed::Iframe { html, .. } if html.is_empty() => LegacyEmbedOutput::Empty,
+                _ => return None,
+            };
+            Some((index, output))
         })
+        .collect();
+    if candidates.is_empty() {
+        return false;
+    }
+
+    let draw_paragraph =
+        |ctx: &mut HtmlContext, start, end, outputs: &[(usize, LegacyEmbedOutput)]| {
+            let mut paragraph = ctx.html().tag("p");
+            paragraph
+                .attr(attr!(;; container.attributes()))
+                .inner(|ctx| {
+                    let mut position = start;
+                    for (index, output) in outputs {
+                        render_elements(ctx, &elements[position..*index]);
+                        if let LegacyEmbedOutput::Html(html) = output {
+                            ctx.push_raw_str(html);
+                        }
+                        position = index + 1;
+                    }
+                    render_contents_dropping_final_break_newline(
+                        ctx,
+                        &elements[position..end],
+                    );
+                });
+        };
+    let mut start = 0;
+    let mut first_output = 0;
+    for (position, (index, output)) in candidates.iter().enumerate() {
+        if !matches!(output, LegacyEmbedOutput::Error) {
+            continue;
+        }
+        let end = if *index > start
+            && matches!(
+                elements[index - 1],
+                Element::LineBreak | Element::LineBreaks(_)
+            ) {
+            index - 1
+        } else {
+            *index
+        };
+        let pending = &candidates[first_output..position];
+        if end > start
+            && (pending.len() < end - start
+                || pending
+                    .iter()
+                    .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_))))
+        {
+            draw_paragraph(ctx, start, end, pending);
+        }
+        LegacyEmbedOutput::Error.render(ctx, false);
+        start = index + 1;
+        if matches!(
+            elements.get(start),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            start += 1;
+        }
+        first_output = position + 1;
+    }
+    let pending = &candidates[first_output..];
+    if pending.len() < elements.len() - start
+        || pending
+            .iter()
+            .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_)))
+    {
+        draw_paragraph(ctx, start, elements.len(), pending);
+    }
+    true
 }
 
 fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool {
@@ -479,10 +581,7 @@ fn render_wikidot_span_iframe_tail(ctx: &mut HtmlContext, elements: &[Element]) 
         return;
     };
     render_elements(ctx, prefix);
-    let Element::Iframe { url, attributes } = iframe else {
-        unreachable!()
-    };
-    render_legacy_iframe(ctx, url, attributes, false, tail);
+    render_legacy_iframe(ctx, iframe, tail);
 }
 
 /// A Wikidot blockquote whose whole body is one paragraph of line breaks is

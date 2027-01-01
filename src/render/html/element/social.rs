@@ -14,7 +14,18 @@ use super::prelude::*;
 use crate::tree::SocialButtons;
 
 pub fn render_social_buttons(ctx: &mut HtmlContext, social: &SocialButtons) {
-    let id = ctx.random().generate_social_id();
+    let index = ctx.next_social_index();
+    let id = format!("wj-social-{index:032x}");
+    let context = crate::render::SocialRenderContext { index, id: &id };
+    if let Some(html) = ctx.resource_policy().render_social_with_context(
+        social,
+        context,
+        ctx.info(),
+        ctx.settings(),
+    ) {
+        ctx.push_raw_str(&html);
+        return;
+    }
     ctx.require_social(id.clone(), social);
 
     let mut marker = ctx.html().span();

@@ -4,14 +4,16 @@
             "element": "iframe",
             "data": {
                 "url": "http://example.com/a'b/c",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe http://example.com/a'b/c]]"
             }
         },
         {
             "element": "iframe",
             "data": {
                 "url": "http://example.com/a'b'c/d",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe http://example.com/a'b'c/d]]"
             }
         }
     ]

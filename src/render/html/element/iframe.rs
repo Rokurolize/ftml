@@ -19,32 +19,93 @@
  */
 
 use super::prelude::*;
+use crate::render::{
+    EmbedPolicyOutcome, HtmlBlockOutput, HtmlBlockResource, IframeResource,
+};
 use crate::tree::{AttributeMap, Element};
 use crate::url::normalize_href;
 use std::borrow::Cow;
 
-pub fn render_iframe(ctx: &mut HtmlContext, url: &str, attributes: &AttributeMap) {
-    debug!("Rendering iframe block (url '{url}')");
+pub(super) fn iframe_resource<'a>(element: &'a Element<'a>) -> IframeResource<'a> {
+    let Element::Iframe {
+        url,
+        attributes,
+        source,
+    } = element
+    else {
+        unreachable!()
+    };
+    IframeResource {
+        url,
+        source: source.as_deref().map(AsRef::as_ref),
+        attributes,
+    }
+}
+
+pub(super) fn iframe_disposition(
+    ctx: &HtmlContext,
+    iframe: IframeResource<'_>,
+) -> EmbedPolicyOutcome {
+    match ctx
+        .resource_policy()
+        .resolve_iframe(iframe, ctx.info(), ctx.settings())
+    {
+        EmbedPolicyOutcome::Default if crate::url::is_script_url(iframe.url) => {
+            let Some(source) = iframe.source else {
+                return EmbedPolicyOutcome::Suppress;
+            };
+            let mut escaped = String::new();
+            if ctx.layout().legacy() {
+                crate::render::html::escape::escape_wikidot_text_content(
+                    &mut escaped,
+                    source,
+                );
+            } else {
+                crate::render::html::escape::escape(&mut escaped, source);
+            }
+            EmbedPolicyOutcome::AllowHtml(escaped)
+        }
+        outcome => outcome,
+    }
+}
+
+pub fn render_iframe(ctx: &mut HtmlContext, element: &Element<'_>) {
+    let iframe = iframe_resource(element);
+    if super::embed::render_embed_override(ctx, iframe_disposition(ctx, iframe)) {
+        return;
+    }
     if ctx.layout().legacy() {
-        render_legacy_iframe(ctx, url, attributes, false, &[]);
+        write_legacy_iframe(ctx, iframe, false, &[]);
     } else {
-        let src = normalize_href(url, None);
+        let src = normalize_href(iframe.url, None);
         ctx.html().iframe().attr(attr!(
             "src" => &src,
             "crossorigin";;
-            attributes
+            iframe.attributes
         ));
     }
 }
 
 pub(super) fn render_legacy_iframe(
     ctx: &mut HtmlContext,
-    url: &str,
-    attributes: &AttributeMap,
+    frame: &Element<'_>,
+    tail: &[Element],
+) {
+    let iframe = iframe_resource(frame);
+    if super::embed::render_embed_override(ctx, iframe_disposition(ctx, iframe)) {
+        render_elements(ctx, tail);
+    } else {
+        write_legacy_iframe(ctx, iframe, false, tail);
+    }
+}
+
+pub(super) fn write_legacy_iframe(
+    ctx: &mut HtmlContext,
+    frame: IframeResource<'_>,
     omit_close: bool,
     tail: &[Element],
 ) {
-    let src = crate::url::percent_encode_non_ascii(url);
+    let src = crate::url::percent_encode_non_ascii(frame.url);
     let src = if src.contains('\\') {
         let (body, terminal) = match src.strip_suffix('\\') {
             Some(body) => (body, "\\"),
@@ -55,7 +116,8 @@ pub(super) fn render_legacy_iframe(
         src
     };
     let get = |name| {
-        attributes
+        frame
+            .attributes
             .get()
             .get(name)
             .map_or("", std::convert::AsRef::as_ref)
@@ -83,40 +145,35 @@ pub(super) fn render_wikidot_heading_contents(
     let first_iframe = elements
         .iter()
         .position(|element| matches!(element, Element::Iframe { .. }));
-    if let Some(index) = first_iframe
-        && let Element::Iframe { url, attributes } = &elements[index]
-    {
+    if let Some(index) = first_iframe {
         let prefix_start = ctx.buffer().len();
         render_elements(ctx, &elements[..index]);
         let tail = &elements[index + 1..];
         if ctx.buffer()[prefix_start..].contains("<span") {
             render_elements(ctx, &elements[index..]);
         } else {
-            render_legacy_iframe(ctx, url, attributes, false, tail);
+            render_legacy_iframe(ctx, &elements[index], tail);
         }
     } else {
         render_elements(ctx, elements);
     }
 }
 
-pub fn render_html(ctx: &mut HtmlContext, contents: &str, attributes: &AttributeMap) {
-    render_html_with_tail(ctx, contents, attributes, &[]);
+pub fn render_html(ctx: &mut HtmlContext, element: &Element<'_>) {
+    render_html_with_tail(ctx, element, &[]);
 }
 
 pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element]) {
     let mut index = 0usize;
     while index < elements.len() {
         match &elements[index] {
-            Element::Html {
-                contents,
-                attributes,
-            } => {
+            element @ Element::Html { .. } => {
                 let rest = &elements[index + 1..];
                 let next_html = rest
                     .iter()
                     .position(|element| matches!(element, Element::Html { .. }))
                     .unwrap_or(rest.len());
-                render_html_with_tail(ctx, contents, attributes, &rest[..next_html]);
+                render_html_with_tail(ctx, element, &rest[..next_html]);
                 index += 1 + next_html;
             }
             _ => {
@@ -127,11 +184,18 @@ pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element
     }
 }
 
-fn html_block_iframe_src(
+pub(super) fn html_frame<'a>(
     ctx: &HtmlContext,
-    contents: &str,
-    attributes: &AttributeMap,
-) -> String {
+    element: &'a Element<'a>,
+) -> (HtmlBlockOutput, &'a AttributeMap<'a>) {
+    let Element::Html {
+        contents,
+        attributes,
+        index,
+    } = element
+    else {
+        unreachable!()
+    };
     let placeholder_offsets: Vec<usize> = if ctx.layout().legacy() {
         attributes
             .get()
@@ -146,20 +210,38 @@ fn html_block_iframe_src(
     } else {
         Vec::new()
     };
-    let iframe_url = if ctx.layout().legacy() {
-        ctx.handle()
-            .post_html_wikidot(ctx.info(), contents, &placeholder_offsets)
-    } else {
-        ctx.handle().post_html(ctx.info(), contents)
+    let resource = HtmlBlockResource {
+        index: *index,
+        contents,
+        attributes,
+        code_placeholder_offsets: &placeholder_offsets,
     };
-    normalize_href(&iframe_url, None).into_owned()
+    let output = match ctx.resource_policy().resolve_html_block(
+        resource,
+        ctx.info(),
+        ctx.settings(),
+    ) {
+        HtmlBlockOutput::Default => {
+            let url = if ctx.layout().legacy() {
+                ctx.handle()
+                    .post_html_wikidot(ctx.info(), contents, &placeholder_offsets)
+            } else {
+                ctx.handle().post_html(ctx.info(), contents)
+            };
+            HtmlBlockOutput::Hosted(url)
+        }
+        output => output,
+    };
+    (output, attributes)
 }
 
 fn write_html_block_iframe_attributes(
     iframe: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
-    src: &str,
+    key: &str,
+    value: &str,
     attributes: &AttributeMap,
 ) {
+    iframe.attr_quoted(key, value);
     let wikidot_attributes = attributes.get();
     let user_class: &str = wikidot_attributes.get("class").map_or("", AsRef::as_ref);
     let user_style: &str = wikidot_attributes.get("style").map_or("", AsRef::as_ref);
@@ -173,7 +255,6 @@ fn write_html_block_iframe_attributes(
     // present. Both orders are pinned by the saved-page captures.
     if user_class.is_empty() {
         iframe.attr(attr!(
-            "src" => src,
             "allowtransparency" => "true",
             "frameborder" => "0",
             "style" => &user_style; if !user_style.is_empty(),
@@ -181,7 +262,6 @@ fn write_html_block_iframe_attributes(
         ));
     } else {
         iframe.attr(attr!(
-            "src" => src,
             "allowtransparency" => "true",
             "frameborder" => "0",
             "class" => &class,
@@ -190,43 +270,79 @@ fn write_html_block_iframe_attributes(
     }
 }
 
-fn render_html_with_tail(
-    ctx: &mut HtmlContext,
-    contents: &str,
-    attributes: &AttributeMap,
-    tail: &[Element],
-) {
-    debug!("Rendering html block (submitting to remote for iframe)");
-
-    let src = html_block_iframe_src(ctx, contents, attributes);
-
-    if ctx.layout().legacy() {
-        let mut iframe = ctx.html().iframe();
-        write_html_block_iframe_attributes(&mut iframe, &src, attributes);
-        if !tail.is_empty() {
-            iframe.inner(|ctx| render_wikidot_iframe_tail(ctx, tail));
-        }
-    } else {
-        ctx.html().iframe().attr(attr!(
-            "src" => &src,
-            "crossorigin";;
-            attributes
-        ));
+fn render_html_with_tail(ctx: &mut HtmlContext, element: &Element, tail: &[Element]) {
+    let (output, attributes) = html_frame(ctx, element);
+    if output == HtmlBlockOutput::Suppress {
+        render_wikidot_iframe_tail(ctx, tail);
+        return;
+    }
+    let legacy = ctx.layout().legacy();
+    let mut iframe = ctx.html().iframe();
+    write_html_frame(&mut iframe, &output, attributes, legacy);
+    if legacy && !tail.is_empty() {
+        iframe.inner(|ctx| render_wikidot_iframe_tail(ctx, tail));
     }
 }
 
-/// The html-block iframe start tag with no closing tag. When an anchor scope
-/// folds into the iframe (see `render_wikidot_paragraph_anchor_html`), live
-/// leaves the iframe open and the anchor's tail lands inside a reopened
-/// anchor within it.
+fn write_html_frame(
+    iframe: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
+    output: &HtmlBlockOutput,
+    attributes: &AttributeMap,
+    legacy: bool,
+) {
+    let (key, value) = match output {
+        HtmlBlockOutput::Hosted(src) => {
+            let src = normalize_href(src, None);
+            if legacy {
+                write_html_block_iframe_attributes(iframe, "src", &src, attributes);
+            } else {
+                iframe.attr(attr!("src" => &src, "crossorigin";; attributes));
+            }
+            return;
+        }
+        HtmlBlockOutput::Isolated { srcdoc } => {
+            iframe.attr_quoted("sandbox", "");
+            ("srcdoc", srcdoc.as_str())
+        }
+        HtmlBlockOutput::Direct(frame) => {
+            if let Some(src) = &frame.src {
+                iframe.attr_quoted("src", src);
+            }
+            for (name, value) in &frame.attributes {
+                if !name.is_empty()
+                    && name.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':')
+                    })
+                {
+                    match value {
+                        Some(value) => {
+                            iframe.attr_quoted(name, value);
+                        }
+                        None => {
+                            iframe.attr_single(name, &[]);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        HtmlBlockOutput::Default | HtmlBlockOutput::Suppress => unreachable!(),
+    };
+    if legacy {
+        write_html_block_iframe_attributes(iframe, key, value, attributes);
+    } else {
+        iframe.attr_quoted(key, value);
+        iframe.attr(attr!("crossorigin";; attributes));
+    }
+}
+
 pub(super) fn render_html_iframe_open(
     ctx: &mut HtmlContext,
-    contents: &str,
+    output: &HtmlBlockOutput,
     attributes: &AttributeMap,
 ) {
-    let src = html_block_iframe_src(ctx, contents, attributes);
     let mut iframe = ctx.html().iframe();
-    write_html_block_iframe_attributes(&mut iframe, &src, attributes);
+    write_html_frame(&mut iframe, output, attributes, true);
     iframe.omit_close();
 }
 

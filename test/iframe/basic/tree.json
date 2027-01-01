@@ -4,14 +4,16 @@
             "element": "iframe",
             "data": {
                 "url": "https://example.com/some-page",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://example.com/some-page]]"
             }
         },
         {
             "element": "iframe",
             "data": {
                 "url": "http://example.org/http",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe http://example.org/http]]"
             }
         },
         {
@@ -22,7 +24,8 @@
                     "class": "iframe",
                     "id": "my-example",
                     "width": "90%"
-                }
+                },
+                "source": "[[iframe https://example.com/ id = \"my-example\" class=\"iframe\" width = \"90%\"]]"
             }
         },
         {
@@ -31,7 +34,8 @@
                 "url": "https://example.net/my-page",
                 "attributes": {
                     "frameborder": "0"
-                }
+                },
+                "source": "[[iframe https://example.net/my-page frameborder=\"0\"]]"
             }
         }
     ]

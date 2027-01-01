@@ -352,11 +352,15 @@ pub enum Element<'t> {
     Html {
         contents: Box<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<std::num::NonZeroUsize>,
     },
 
     Iframe {
         url: Box<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<Box<Cow<'t, str>>>,
     },
 
     Include(Box<IncludeElement<'t>>),
@@ -1092,13 +1096,22 @@ impl<'t> Element<'t> {
             Element::Html {
                 contents,
                 attributes,
+                index,
             } => Element::Html {
                 contents: Box::new(string_to_owned(contents)),
                 attributes: attributes.to_owned(),
+                index: *index,
             },
-            Element::Iframe { url, attributes } => Element::Iframe {
+            Element::Iframe {
+                url,
+                attributes,
+                source,
+            } => Element::Iframe {
                 url: Box::new(string_to_owned(url)),
                 attributes: attributes.to_owned(),
+                source: source
+                    .as_ref()
+                    .map(|source| Box::new(string_to_owned(source))),
             },
             Element::Include(include) => Element::Include(Box::new(IncludeElement {
                 paragraph_safe: include.paragraph_safe,
@@ -1335,10 +1348,12 @@ mod tests {
             },
             Element::Html {
                 contents: Box::new(cow!("<b>hi</b>")),
+                index: None,
                 attributes: AttributeMap::new(),
             },
             Element::Iframe {
                 url: Box::new(cow!("https://example.com")),
+                source: None,
                 attributes: AttributeMap::new(),
             },
             Element::RadioButton {

@@ -12,7 +12,8 @@
                             "url": "http://example.com",
                             "attributes": {
                                 "width": "1"
-                            }
+                            },
+                            "source": "[[iframe http://example.com width=\"1\"]]"
                         }
                     }
                 ]

@@ -4,7 +4,8 @@
             "element": "iframe",
             "data": {
                 "url": "http://example.com/",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[ifr[[iftags -zzz]][[/iftags]]ame http://example.com/]]"
             }
         }
     ]

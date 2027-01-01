@@ -18,7 +18,8 @@
                             "attributes": {
                                 "height": "50",
                                 "width": "100"
-                            }
+                            },
+                            "source": "[[iframe https://example.com/ width=\"100\" height=\"50\"]]"
                         }
                     },
                     {

@@ -55,7 +55,8 @@
             "element": "html",
             "data": {
                 "contents": "<span>Apple banana</span>",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         }
     ],

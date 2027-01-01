@@ -14,6 +14,14 @@ use super::prelude::*;
 use crate::tree::EmbedVideo;
 
 pub fn render_embed_video(ctx: &mut HtmlContext, embed_video: &EmbedVideo<'_>) {
+    let outcome = ctx.resource_policy().resolve_embed_video(
+        embed_video,
+        ctx.info(),
+        ctx.settings(),
+    );
+    if super::embed::render_embed_override(ctx, outcome) {
+        return;
+    }
     let id = ctx.random().generate_embed_video_id();
     ctx.require_embed_video(id.clone(), embed_video);
 

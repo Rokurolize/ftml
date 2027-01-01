@@ -31,7 +31,8 @@
                         "element": "html",
                         "data": {
                             "contents": "<b>x</b>",
-                            "attributes": {}
+                            "attributes": {},
+                            "index": 1
                         }
                     }
                 ]

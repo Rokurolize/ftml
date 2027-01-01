@@ -8,7 +8,8 @@
                     "data-x": "1",
                     "id": "i",
                     "title": "T"
-                }
+                },
+                "source": "[[iframe http://example.com title=\"T\" id=\"i\" data-x=\"1\" allowtransparency=\"true\" scrolling=\"auto\"]]"
             }
         }
     ]

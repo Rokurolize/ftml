@@ -29,6 +29,8 @@ mod output;
 mod random;
 mod render;
 #[cfg(test)]
+mod resource_tests;
+#[cfg(test)]
 mod test_utils;
 #[cfg(test)]
 #[path = "../../../verification/render/walk/trees.rs"]

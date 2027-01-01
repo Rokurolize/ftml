@@ -6,7 +6,8 @@
                 "url": "git://example.com/",
                 "attributes": {
                     "width": "90%"
-                }
+                },
+                "source": "[[iframe git://example.com/ width=\"90%\"]]"
             }
         }
     ]

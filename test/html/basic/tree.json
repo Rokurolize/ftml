@@ -17,7 +17,8 @@
             "element": "html",
             "data": {
                 "contents": "<div class=\"stuff\">\n<span>Thingy</span>\n</div>",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         },
         {
@@ -37,7 +38,8 @@
             "element": "html",
             "data": {
                 "contents": "<article><h1>Thing happens in country</h1><p>Lots of rain.</p></article>",
-                "attributes": {}
+                "attributes": {},
+                "index": 2
             }
         },
         {
@@ -57,7 +59,8 @@
             "element": "html",
             "data": {
                 "contents": "",
-                "attributes": {}
+                "attributes": {},
+                "index": 3
             }
         },
         {
@@ -77,7 +80,8 @@
             "element": "html",
             "data": {
                 "contents": "This [[span]]tag[[/span]] won't be treated as wikitext",
-                "attributes": {}
+                "attributes": {},
+                "index": 4
             }
         },
         {
@@ -101,7 +105,8 @@
                     "class": "iframe",
                     "data-block": "html",
                     "id": "special-thing"
-                }
+                },
+                "index": 5
             }
         }
     ],

@@ -231,6 +231,15 @@ impl<'t> Gallery<'t> {
         &self.source
     }
 
+    /// Returns the last authored value for this argument.
+    pub fn argument(&self, name: &str) -> Option<&str> {
+        self.arguments
+            .iter()
+            .rev()
+            .find(|argument| argument.name() == name)
+            .map(GalleryArgument::value)
+    }
+
     pub fn arguments(&self) -> &[GalleryArgument<'t>] {
         &self.arguments
     }
@@ -297,6 +306,15 @@ impl<'t> GalleryEntry<'t> {
 
     pub fn image(&self) -> &GalleryEntrySource<'t> {
         &self.image
+    }
+
+    /// Returns the last authored value for this argument.
+    pub fn argument(&self, name: &str) -> Option<&str> {
+        self.arguments
+            .iter()
+            .rev()
+            .find(|argument| argument.name() == name)
+            .map(GalleryArgument::value)
     }
 
     pub fn arguments(&self) -> &[GalleryArgument<'t>] {
@@ -651,6 +669,54 @@ fn classify_gallery_entry_source(source: &str) -> GalleryEntrySource<'_> {
     }
 }
 
+fn has_gallery_argument_head(tail: &str) -> bool {
+    let tail = tail.trim_start_matches([' ', '\t']);
+    let rest = tail.trim_start_matches(|ch: char| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')
+    });
+    rest.len() < tail.len() && rest.trim_start_matches([' ', '\t']).starts_with('=')
+}
+
+fn gallery_quoted_value(value: &str, quote: u8) -> Option<(Cow<'_, str>, usize)> {
+    let mut fallback = None;
+    let mut escaped = false;
+    let mut has_escape = false;
+    for (index, byte) in value.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+            if byte == quote {
+                has_escape = true;
+                continue;
+            }
+        }
+        if byte == b'\\' {
+            escaped = true;
+        } else if byte == quote {
+            let tail = &value[index + 1..];
+            if tail.is_empty() || tail.starts_with([' ', '\t']) {
+                fallback.get_or_insert((index, has_escape));
+                if tail.trim().is_empty() || has_gallery_argument_head(tail) {
+                    fallback = Some((index, has_escape));
+                    break;
+                }
+            }
+        }
+    }
+    let (end, has_escape) = fallback?;
+    let raw = &value[..end];
+    let raw = if has_escape {
+        let (escaped, quote) = if quote == b'"' {
+            ("\\\"", "\"")
+        } else {
+            ("\\'", "'")
+        };
+        Cow::Owned(raw.replace(escaped, quote))
+    } else {
+        Cow::Borrowed(raw)
+    };
+    Some((raw, end + 1))
+}
+
 fn parse_gallery_arguments(
     value: &str,
     entry_tail: bool,
@@ -706,19 +772,16 @@ fn parse_gallery_arguments(
         {
             cursor += 1;
         }
-        let (content_start, content_end) = match bytes.get(cursor).copied() {
+        let argument_value = match bytes.get(cursor).copied() {
             Some(quote @ (b'\'' | b'"')) => {
                 cursor += 1;
-                let content_start = cursor;
-                while bytes.get(cursor).is_some_and(|byte| *byte != quote) {
-                    cursor += 1;
-                }
-                if bytes.get(cursor) != Some(&quote) {
+                let Some((quoted, consumed)) =
+                    gallery_quoted_value(&value[cursor..], quote)
+                else {
                     malformed!();
-                }
-                let content_end = cursor;
-                cursor += 1;
-                (content_start, content_end)
+                };
+                cursor += consumed;
+                quoted
             }
             Some(_) => {
                 let content_start = cursor;
@@ -728,14 +791,14 @@ fn parse_gallery_arguments(
                 {
                     cursor += 1;
                 }
-                (content_start, cursor)
+                Cow::Borrowed(&value[content_start..cursor])
             }
             None => malformed!(),
         };
         output.push(GalleryArgument {
             source: Cow::Borrowed(&value[start..cursor]),
             name: Cow::Borrowed(name),
-            value: Cow::Borrowed(&value[content_start..content_end]),
+            value: argument_value,
         });
     }
     Some(output)

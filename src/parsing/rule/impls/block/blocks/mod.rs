@@ -359,7 +359,7 @@ mod collapsible;
 mod date;
 mod del;
 mod div;
-mod embed;
+pub(crate) mod embed;
 mod embed_audio;
 mod embed_video;
 mod equation_ref;

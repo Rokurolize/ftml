@@ -4,7 +4,8 @@
             "element": "iframe",
             "data": {
                 "url": "https://example.com",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[Iframe https://example.com]]"
             }
         }
     ]

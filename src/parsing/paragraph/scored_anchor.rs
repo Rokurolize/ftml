@@ -3156,6 +3156,7 @@ mod tests {
             paragraph(vec![
                 Element::Html {
                     contents: Box::new(cow!("<b>")),
+                    index: None,
                     attributes: AttributeMap::new(),
                 },
                 text!("b"),

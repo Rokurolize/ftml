@@ -62,16 +62,17 @@ pub(crate) fn valid_code_link_name(name: &str) -> bool {
 
 fn code_block_owner_map<'e, 't>(
     code_blocks: &'e [CodeBlock<'t>],
-) -> HashMap<String, &'e CodeBlock<'t>> {
+) -> HashMap<String, (NonZeroUsize, &'e CodeBlock<'t>)> {
     let mut owners = HashMap::new();
 
-    for block in code_blocks {
+    for (index, block) in (1..).zip(code_blocks) {
         let Some(name) = block.name.as_deref() else {
             continue;
         };
 
         if valid_code_link_name(name) {
-            owners.entry(name.to_owned()).or_insert(block);
+            let index = NonZeroUsize::new(index).expect("one-based code block index");
+            owners.entry(name.to_owned()).or_insert((index, block));
         }
     }
 
@@ -104,7 +105,7 @@ where
 
     code_snippet_index: NonZeroUsize,
     code_block_names: HashSet<String>,
-    code_block_owners: HashMap<String, &'e CodeBlock<'t>>,
+    code_block_owners: HashMap<String, (NonZeroUsize, &'e CodeBlock<'t>)>,
     has_code_block_registry: bool,
     allowed_code_link_names: Option<&'e HashSet<String>>,
     table_of_contents_index: Incrementer,
@@ -128,6 +129,7 @@ where
     inside_direct_bibliography: bool,
     module_invocations: Vec<ModuleInvocationRef<'e>>,
     module_invocation_index: usize,
+    social_index: usize,
     active_footnote_entries: Rc<RefCell<Vec<usize>>>,
     active_bibliography_blocks: Rc<RefCell<Vec<usize>>>,
     wikidot_prev_sibling_is_table: bool,
@@ -266,6 +268,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             inside_direct_bibliography: false,
             module_invocations: Vec::new(),
             module_invocation_index: 0,
+            social_index: 0,
             active_footnote_entries: Rc::new(RefCell::new(Vec::new())),
             active_bibliography_blocks: Rc::new(RefCell::new(Vec::new())),
             wikidot_prev_sibling_is_table: false,
@@ -516,7 +519,10 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
 
     /// The first code block in source order carrying `name`, when the tree
     /// supplied a code-block registry.
-    pub(crate) fn code_block_owner(&self, name: &str) -> Option<&'e CodeBlock<'t>> {
+    pub(crate) fn code_block_owner(
+        &self,
+        name: &str,
+    ) -> Option<(NonZeroUsize, &'e CodeBlock<'t>)> {
         self.code_block_owners.get(name).copied()
     }
 
@@ -819,6 +825,18 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     pub(super) fn require_gallery(&mut self, id: String, gallery: &Gallery<'_>) {
         self.resource_requirements
             .push(HtmlResourceRequirement::gallery(id, gallery));
+    }
+
+    pub(super) fn next_social_index(&mut self) -> usize {
+        let index = self.social_index;
+        self.social_index += 1;
+        index
+    }
+
+    pub(super) fn resource_policy(
+        &self,
+    ) -> &'h dyn crate::render::ResourcePolicyResolver {
+        self.render_handle.get()
     }
 
     pub(super) fn require_social(&mut self, id: String, social: &SocialButtons) {

@@ -59,6 +59,10 @@ mod wikidot_table_placement;
 mod wikidot_text;
 mod wikidot_visibility;
 
+pub(crate) use self::rule::impls::block::blocks::embed::{
+    WikidotEmbedBody, wikidot_embed_body,
+};
+
 mod prelude {
     pub use crate::parsing::{
         ExtractedToken, ParagraphSplitEntry, ParseError, ParseErrorKind, ParseResult,

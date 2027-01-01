@@ -171,6 +171,7 @@ fn render_iframe_with_url_and_attributes(
 ) -> String {
     let tree = SyntaxTree {
         elements: vec![Element::Iframe {
+            source: None,
             url: Box::new(Cow::Borrowed(url)),
             attributes,
         }],

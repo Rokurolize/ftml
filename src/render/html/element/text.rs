@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use crate::render::UrlPolicyOutcome;
 use crate::render::email::{
     wikidot_obfuscated_email, wikidot_obfuscated_email_claimed,
     wikidot_obfuscated_email_described,
@@ -26,7 +27,7 @@ use crate::render::email::{
 use crate::render::html::context::valid_code_link_name;
 use crate::render::html::escape::{escape_wikidot_angle_raw, escape_wikidot_raw};
 use crate::settings::WikitextMode;
-use crate::tree::AttributeMap;
+use crate::tree::{AttributeMap, CodeBlock};
 use crate::url::normalize_href;
 
 pub fn render_form_line(ctx: &mut HtmlContext, text: &str) {
@@ -94,7 +95,10 @@ pub fn render_wikitext_angle_raw(ctx: &mut HtmlContext, text: &str) {
 }
 
 pub fn render_email(ctx: &mut HtmlContext, email: &str) {
-    debug!("Rendering email address");
+    if !ctx.resource_policy().mailto_enabled() {
+        ctx.push_escaped_text(email);
+        return;
+    }
 
     match ctx.layout() {
         Layout::Wikidot => {
@@ -120,7 +124,10 @@ pub fn render_email_described(
     claimed_placeholder: Option<usize>,
     newline_placeholders: &[usize],
 ) {
-    debug!("Rendering described email address");
+    if !ctx.resource_policy().mailto_enabled() {
+        ctx.push_escaped_text(label);
+        return;
+    }
 
     match ctx.layout() {
         Layout::Wikidot => {
@@ -157,12 +164,6 @@ fn escape_wikidot_email(text: &str) -> String {
     escaped
 }
 
-pub struct CodeDisplay<'a> {
-    pub name: Option<&'a str>,
-    pub show_lines: bool,
-    pub show_link: bool,
-}
-
 /// Resolves the store link for a named code block.
 ///
 /// The caller-supplied allowlist is a provenance boundary: callers must omit
@@ -171,38 +172,46 @@ pub struct CodeDisplay<'a> {
 /// fails closed and suppresses the link on every copy.
 fn code_link_url(
     ctx: &mut HtmlContext,
-    name: Option<&str>,
-    contents: &str,
-    language: Option<&str>,
-    show_link: bool,
+    block: &CodeBlock,
+    render_index: std::num::NonZeroUsize,
 ) -> Option<String> {
-    let name = name.filter(|name| valid_code_link_name(name))?;
-
-    if ctx.settings().mode == WikitextMode::List {
+    let name = block
+        .name
+        .as_deref()
+        .filter(|name| valid_code_link_name(name))?;
+    if ctx.settings().mode == WikitextMode::List
+        || block.show_link == Some(false)
+        || !ctx.code_link_name_allowed(name)
+    {
         return None;
     }
 
-    if !show_link || ctx.info().page.is_empty() {
-        return None;
-    }
-
-    if ctx.has_code_block_registry() {
-        let owner = ctx.code_block_owner(name)?;
-
+    let index = if ctx.has_code_block_registry() {
+        let (index, owner) = ctx.code_block_owner(name)?;
         if owner.show_link == Some(false)
-            || owner.contents != contents
-            || owner.language.as_deref() != language
+            || owner.contents != block.contents
+            || owner.language != block.language
         {
             return None;
         }
-    }
-
-    if !ctx.code_link_name_allowed(name) {
-        return None;
-    }
+        index
+    } else {
+        render_index
+    };
 
     if !ctx.claim_code_block_name(name) {
         return None;
+    }
+    match ctx
+        .resource_policy()
+        .resolve_code_block_link(block, index, ctx.info())
+    {
+        UrlPolicyOutcome::Default if ctx.info().page.is_empty() => return None,
+        UrlPolicyOutcome::Default => {}
+        UrlPolicyOutcome::Deny => return None,
+        UrlPolicyOutcome::Replace(url) => {
+            return Some(normalize_href(&url, None).into_owned());
+        }
     }
 
     let info = ctx.info();
@@ -217,15 +226,9 @@ fn code_link_url(
     Some(normalize_href(&format!("/local--code/{full_slug}/{name}"), None).into_owned())
 }
 
-pub fn render_code(
-    ctx: &mut HtmlContext,
-    language: Option<&str>,
-    contents: &str,
-    display: CodeDisplay<'_>,
-    open_elements: &[Element],
-    label_spans: &[AttributeMap],
-    format_wrappers: &[crate::tree::InlineFormatKind],
-) {
+pub fn render_code(ctx: &mut HtmlContext, block: &CodeBlock) {
+    let language = block.language.as_deref();
+    let contents = &block.contents;
     debug!(
         "Rendering code block (language {})",
         language.unwrap_or("<none>"),
@@ -236,15 +239,15 @@ pub fn render_code(
             ctx,
             language,
             contents,
-            open_elements,
-            label_spans,
-            format_wrappers,
+            &block.wikidot_block_open_elements,
+            &block.wikidot_label_spans,
+            &block.wikidot_code_format_wrappers,
         );
         return;
     }
 
-    let code_url =
-        code_link_url(ctx, display.name, contents, language, display.show_link);
+    let index = ctx.next_code_snippet_index();
+    let code_url = code_link_url(ctx, block, index);
 
     let class = {
         let mut class = format!("wj-code wj-language-{}", language.unwrap_or("none"));
@@ -297,7 +300,7 @@ pub fn render_code(
                 });
 
             ctx.html().pre().inner(|ctx| {
-                if display.show_lines {
+                if block.show_lines.unwrap_or(true) {
                     let numbers = (1..=contents.lines().count())
                         .map(|line| line.to_string())
                         .collect::<Vec<_>>()
@@ -617,16 +620,12 @@ mod targeted_tests {
         );
         render_code(
             &mut ctx,
-            None,
-            "plain code",
-            CodeDisplay {
-                name: None,
-                show_lines: false,
-                show_link: false,
+            &CodeBlock {
+                contents: "plain code".into(),
+                show_lines: Some(false),
+                show_link: Some(false),
+                ..CodeBlock::default()
             },
-            &[],
-            &[],
-            &[],
         );
         let output = HtmlOutput::from(ctx);
         assert!(output.body.contains("plain code"));

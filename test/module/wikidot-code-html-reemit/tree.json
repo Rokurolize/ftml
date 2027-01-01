@@ -98,7 +98,8 @@
             "element": "html",
             "data": {
                 "contents": "<p>hi</p>",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         },
         {

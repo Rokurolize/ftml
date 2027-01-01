@@ -154,6 +154,81 @@ pub fn dangerous_scheme(url: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn is_script_url(mut url: &str) -> bool {
+    let mut scheme = [0; b"javascript".len()];
+    let mut len = 0;
+    while !url.is_empty() {
+        let (character, tail) = read_url_character(url);
+        url = tail;
+        if (len == 0 && character <= ' ') || matches!(character, '\t' | '\r' | '\n') {
+            continue;
+        }
+        if character == ':' {
+            return scheme[..len].eq_ignore_ascii_case(b"javascript")
+                || scheme[..len].eq_ignore_ascii_case(b"vbscript");
+        }
+        if len == scheme.len() || !character.is_ascii_alphabetic() {
+            return false;
+        }
+        scheme[len] = character as u8;
+        len += 1;
+    }
+    false
+}
+
+fn read_url_character(input: &str) -> (char, &str) {
+    for (entity, character) in [("&colon;", ':'), ("&Tab;", '\t'), ("&NewLine;", '\n')] {
+        if let Some(tail) = input.strip_prefix(entity) {
+            return (character, tail);
+        }
+    }
+    if let Some(numeric) = input.strip_prefix("&#") {
+        let hexadecimal = numeric.strip_prefix(['x', 'X']);
+        let (digits, radix) = hexadecimal.map_or((numeric, 10), |digits| (digits, 16));
+        let end = digits
+            .bytes()
+            .take_while(|byte| char::from(*byte).is_digit(radix))
+            .count();
+        if let Ok(value) = u32::from_str_radix(&digits[..end], radix)
+            && let Some(character) =
+                char::from_u32(value).filter(|&character| character != '\0')
+        {
+            let tail = &digits[end..];
+            return (character, tail.strip_prefix(';').unwrap_or(tail));
+        }
+    }
+    let character = input.chars().next().expect("nonempty URL");
+    (character, &input[character.len_utf8()..])
+}
+
+#[test]
+fn script_scheme_detection_accounts_for_html_attribute_decoding() {
+    for input in [
+        " JAVASCRIPT:void(0)",
+        "vbscript:void(0)",
+        "javascript&colon;void(0)",
+        "java&Tab;script:void(0)",
+        "java&NewLine;script:void(0)",
+        "java&#x73;cript&#58void(0)",
+    ] {
+        assert!(is_script_url(input), "{input}");
+    }
+    for input in [
+        "",
+        "javascript",
+        "java script:",
+        "https://host.test/",
+        "/javascript:void(0)",
+        "javascript&amp;colon;void(0)",
+        "javascripty:",
+        "&#0;javascript:",
+        "資料:",
+        "&#x110000;javascript:",
+    ] {
+        assert!(!is_script_url(input), "{input}");
+    }
+}
+
 #[cfg(feature = "html")]
 pub fn normalize_link<'a>(
     link: &'a LinkLocation<'a>,

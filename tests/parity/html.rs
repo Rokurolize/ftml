@@ -16,6 +16,7 @@ fn html_block_tracks_body_and_element_contents_in_wikijump() {
         Element::Html {
             contents,
             attributes,
+            ..
         },
     ] = tree.elements.as_slice()
     else {

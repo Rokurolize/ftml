@@ -10,14 +10,16 @@
                         "element": "html",
                         "data": {
                             "contents": "x",
-                            "attributes": {}
+                            "attributes": {},
+                            "index": 1
                         }
                     },
                     {
                         "element": "html",
                         "data": {
                             "contents": "y",
-                            "attributes": {}
+                            "attributes": {},
+                            "index": 2
                         }
                     },
                     {

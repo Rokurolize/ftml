@@ -247,6 +247,8 @@ impl LinkLabel<'_> {
 pub enum LinkType {
     Direct,
 
+    Inert,
+
     Freelink,
 
     Page,
@@ -262,6 +264,7 @@ impl LinkType {
     pub fn name(self) -> &'static str {
         match self {
             LinkType::Direct => "direct",
+            LinkType::Inert => "inert",
             LinkType::Freelink => "freelink",
             LinkType::Page => "page",
             LinkType::Interwiki => "interwiki",
@@ -277,6 +280,8 @@ impl<'a> TryFrom<&'a str> for LinkType {
     fn try_from(value: &'a str) -> Result<LinkType, &'a str> {
         if value == "direct" {
             Ok(LinkType::Direct)
+        } else if value == "inert" {
+            Ok(LinkType::Inert)
         } else if value == "freelink" {
             Ok(LinkType::Freelink)
         } else if value == "page" {

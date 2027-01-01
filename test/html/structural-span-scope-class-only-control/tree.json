@@ -20,7 +20,8 @@
                                     "element": "html",
                                     "data": {
                                         "contents": "x",
-                                        "attributes": {}
+                                        "attributes": {},
+                                        "index": 1
                                     }
                                 },
                                 {

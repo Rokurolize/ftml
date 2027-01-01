@@ -35,6 +35,11 @@ pub mod html;
 
 mod handle;
 mod messages;
+#[cfg(feature = "html")]
+mod resource;
+
+#[cfg(feature = "html")]
+pub use self::resource::*;
 
 use self::handle::Handle;
 pub use self::handle::{

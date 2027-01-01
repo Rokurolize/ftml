@@ -238,11 +238,12 @@ fn parse_fn<'r, 't>(
             Cow::Owned(offsets),
         );
     }
+    let index = parser.push_html_block(stored_html.clone());
     let element = Element::Html {
-        contents: Box::new(stored_html.clone()),
+        contents: Box::new(stored_html),
         attributes,
+        index: Some(index),
     };
-    parser.push_html_block(stored_html);
     if parser.settings().layout.legacy() && opener_start > 0 {
         let source = parser.full_text().inner();
         let prev_line_ends_footnote = source[..opener_start]

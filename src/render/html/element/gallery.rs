@@ -19,10 +19,17 @@
  */
 
 use super::prelude::*;
+use crate::render::ResolvedGalleryItem;
 use crate::tree::{Gallery, GalleryEntry, GalleryEntrySource, GallerySelection};
-use std::borrow::Cow;
 
 pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
+    if let Some(items) =
+        ctx.resource_policy()
+            .resolve_gallery(gallery, ctx.info(), ctx.settings())
+    {
+        render_gallery_items(ctx, gallery, &items);
+        return;
+    }
     if ctx.layout() == Layout::Wikidot
         && let GallerySelection::Explicit(entries) = gallery.selection()
     {
@@ -42,125 +49,6 @@ pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
         "class" => "wj-gallery",
         "id" => &id,
     ));
-}
-
-struct ResolvedGalleryEntry {
-    href: String,
-    target_blank: bool,
-    image_url: String,
-    alt: String,
-}
-
-fn gallery_argument<'a>(gallery: &'a Gallery<'_>, name: &str) -> Option<&'a str> {
-    gallery
-        .arguments()
-        .iter()
-        .rev()
-        .find(|argument| argument.name() == name)
-        .map(|argument| argument.value())
-}
-
-fn wikidot_entry_argument<'a>(
-    entry: &'a GalleryEntry<'_>,
-    name: &str,
-) -> Option<Cow<'a, str>> {
-    if let Some(value) = parse_wikidot_entry_argument(entry.source(), name) {
-        return Some(value);
-    }
-    entry
-        .arguments()
-        .iter()
-        .rev()
-        .find(|argument| argument.name() == name)
-        .map(|argument| Cow::Borrowed(argument.value()))
-}
-
-fn parse_wikidot_entry_argument<'a>(line: &'a str, target: &str) -> Option<Cow<'a, str>> {
-    let tail = line.strip_prefix(": ")?.trim_start_matches([' ', '\t']);
-    let (_, rest) = crate::tree::split_gallery_entry_source(tail)?;
-
-    let bytes = rest.as_bytes();
-    let mut cursor = 0;
-    let mut found = None;
-    while cursor < bytes.len() {
-        while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
-            cursor += 1;
-        }
-        if cursor == bytes.len() {
-            break;
-        }
-        let key_start = cursor;
-        while bytes.get(cursor).is_some_and(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
-        }) {
-            cursor += 1;
-        }
-        if cursor == key_start {
-            break;
-        }
-        let key = &rest[key_start..cursor];
-        while bytes
-            .get(cursor)
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-        {
-            cursor += 1;
-        }
-        if bytes.get(cursor) != Some(&b'=') {
-            break;
-        }
-        cursor += 1;
-        while bytes
-            .get(cursor)
-            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
-        {
-            cursor += 1;
-        }
-        let value = match bytes.get(cursor).copied() {
-            Some(quote @ (b'\'' | b'"')) => {
-                cursor += 1;
-                let content_start = cursor;
-                let mut has_escape = false;
-                while cursor < bytes.len() {
-                    if bytes[cursor] == b'\\' && bytes.get(cursor + 1) == Some(&quote) {
-                        has_escape = true;
-                        cursor += 2;
-                        continue;
-                    }
-                    if bytes[cursor] == quote {
-                        break;
-                    }
-                    cursor += 1;
-                }
-                if bytes.get(cursor) != Some(&quote) {
-                    break;
-                }
-                let raw = &rest[content_start..cursor];
-                cursor += 1;
-                if has_escape {
-                    let needle = if quote == b'"' { "\\\"" } else { "\\'" };
-                    let replacement = if quote == b'"' { "\"" } else { "'" };
-                    Cow::Owned(raw.replace(needle, replacement))
-                } else {
-                    Cow::Borrowed(raw)
-                }
-            }
-            Some(_) => {
-                let content_start = cursor;
-                while bytes
-                    .get(cursor)
-                    .is_some_and(|byte| !byte.is_ascii_whitespace())
-                {
-                    cursor += 1;
-                }
-                Cow::Borrowed(&rest[content_start..cursor])
-            }
-            None => break,
-        };
-        if key == target {
-            found = Some(value);
-        }
-    }
-    found
 }
 
 fn wikidot_gallery_uri_attr(uri: &str) -> String {
@@ -213,7 +101,7 @@ fn resolve_wikidot_entry(
     ctx: &HtmlContext,
     entry: &GalleryEntry<'_>,
     size: &str,
-) -> Option<ResolvedGalleryEntry> {
+) -> Option<ResolvedGalleryItem> {
     let source = unquoted_gallery_source(entry.image().source());
     let (star, body) = match source.strip_prefix('*') {
         Some(rest) => (true, rest),
@@ -259,11 +147,11 @@ fn resolve_wikidot_entry(
     let (href, target_blank) = if external {
         (full_url, star)
     } else {
-        match wikidot_entry_argument(entry, "link") {
-            Some(ref link) => {
+        match entry.argument("link") {
+            Some(link) => {
                 let (link_star, link_body) = match link.strip_prefix('*') {
                     Some(rest) => (true, rest),
-                    None => (false, link.as_ref()),
+                    None => (false, link),
                 };
                 (link_body.to_owned(), star || link_star)
             }
@@ -283,13 +171,11 @@ fn resolve_wikidot_entry(
     };
     let image_url = wikidot_gallery_uri_attr(&image_url);
 
-    Some(ResolvedGalleryEntry {
+    Some(ResolvedGalleryItem {
         href,
         target_blank,
         image_url,
-        alt: wikidot_entry_argument(entry, "alt")
-            .map(Cow::into_owned)
-            .unwrap_or_default(),
+        alt: entry.argument("alt").unwrap_or_default().to_owned(),
     })
 }
 
@@ -307,15 +193,9 @@ fn render_wikidot_gallery(
         );
         return;
     }
-    let size = match gallery_argument(gallery, "size") {
-        Some("small") => "small",
-        Some("medium") => "medium",
-        Some("square") => "square",
-        Some("original") => "original",
-        _ => "thumbnail",
-    };
+    let size = gallery_size(gallery);
     let attached = matches!(gallery.selection(), GallerySelection::CurrentPageFiles);
-    let items: Vec<ResolvedGalleryEntry> = if attached {
+    let items: Vec<ResolvedGalleryItem> = if attached {
         use crate::tree::ImageSize;
         let display = ImageSize::parse_wikidot(size).unwrap_or(ImageSize::Medium);
         ctx.current_page_images()
@@ -323,17 +203,10 @@ fn render_wikidot_gallery(
             .iter()
             .filter_map(|file| {
                 let resized = |size| {
-                    ctx.handle()
-                        .get_implicit_attachment_image_links(
-                            file,
-                            None,
-                            size,
-                            ctx.info(),
-                            ctx.settings(),
-                        )
+                    super::image::attachment_urls(ctx, file, None, Some(size))
                         .map(|(url, _)| url)
                 };
-                Some(ResolvedGalleryEntry {
+                Some(ResolvedGalleryItem {
                     href: resized(ImageSize::Medium)?,
                     target_blank: false,
                     image_url: resized(display)?,
@@ -347,6 +220,26 @@ fn render_wikidot_gallery(
             .filter_map(|entry| resolve_wikidot_entry(ctx, entry, size))
             .collect()
     };
+    render_gallery_items(ctx, gallery, &items);
+}
+
+fn gallery_size(gallery: &Gallery<'_>) -> &'static str {
+    match gallery.argument("size") {
+        Some("small") => "small",
+        Some("medium") => "medium",
+        Some("square") => "square",
+        Some("original") => "original",
+        _ => "thumbnail",
+    }
+}
+
+fn render_gallery_items(
+    ctx: &mut HtmlContext,
+    gallery: &Gallery<'_>,
+    items: &[ResolvedGalleryItem],
+) {
+    let size = gallery_size(gallery);
+    let attached = matches!(gallery.selection(), GallerySelection::CurrentPageFiles);
     if attached && items.is_empty() {
         ctx.push_raw_str(r#"<div class="error-block">Sorry, we couldn't find any images attached to this page.</div>"#);
         return;
@@ -362,7 +255,7 @@ fn render_wikidot_gallery(
             "id" => &box_id,
         ))
         .inner(|ctx| {
-            for item in &items {
+            for item in items {
                 ctx.push_raw_str("\n");
                 ctx.html()
                     .div()
@@ -393,10 +286,7 @@ fn render_wikidot_gallery(
             ctx.push_raw_str("\n");
         });
 
-    if !matches!(
-        gallery_argument(gallery, "viewer"),
-        Some("no") | Some("false")
-    ) {
+    if !matches!(gallery.argument("viewer"), Some("no") | Some("false")) {
         ctx.push_raw_str(
             "\n<script type=\"text/javascript\" src=\"https://d3g0gp89917ko0.cloudfront.net/v--1e049c54eb7c/common--javascript/lightbox-jquery.js\"></script>\n<script type=\"text/javascript\">\n//<![CDATA[\n\njQuery(function(){\njQuery('#",
         );
@@ -635,27 +525,23 @@ mod targeted_gallery_tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::parse_gallery_entry;
 
     #[test]
     fn gallery_entry_argument_parser_edges_and_size_rendering() {
+        for source in [
+            ": image.png alt='x'",
+            ": image.png alt='x'   ",
+            ": image.png alt ='x'",
+            ": image.png alt= 'x'",
+        ] {
+            let entry = parse_gallery_entry(source).unwrap();
+            assert_eq!(entry.argument("alt"), Some("x"));
+        }
         assert_eq!(
-            parse_wikidot_entry_argument(": image.png alt='x'", "alt").as_deref(),
-            Some("x")
-        );
-        assert_eq!(
-            parse_wikidot_entry_argument(": image.png alt='x'   ", "alt").as_deref(),
-            Some("x")
-        );
-        assert_eq!(
-            parse_wikidot_entry_argument(": image.png alt ='x'", "alt").as_deref(),
-            Some("x")
-        );
-        assert_eq!(
-            parse_wikidot_entry_argument(": image.png alt= 'x'", "alt").as_deref(),
-            Some("x")
-        );
-        assert_eq!(
-            parse_wikidot_entry_argument(": image.png alt=", "alt"),
+            parse_gallery_entry(": image.png alt=")
+                .unwrap()
+                .argument("alt"),
             None
         );
         assert_eq!(unquoted_gallery_source("\"quoted.png\""), "quoted.png");

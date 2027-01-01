@@ -19,6 +19,7 @@
  */
 
 use crate::includes::is_include_terminator;
+use crate::preproc::{wikidot_line_ended_block_closers, wikidot_module_name_range};
 use std::borrow::Cow;
 use std::fmt::Write;
 use std::ops::Range;
@@ -234,9 +235,6 @@ impl ComposedSource {
             Regex::new(r"\[\[[A-Za-z0-9#_*/-]+|\{\$[A-Za-z0-9_-]+\}|%%[A-Za-z0-9_-]+%%")
                 .expect("structural heads")
         });
-        static INCLUDE_LINE_END: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"\]\][ \t]*(?:\r?\n|\z)").expect("include line ending")
-        });
         if !self.origins.iter().skip(1).any(|span| !span.joins_previous) {
             return;
         }
@@ -252,7 +250,7 @@ impl ComposedSource {
                 is_include_terminator(&syntax.as_bytes()[start..]).then_some(start)
             })
             .peekable();
-        let mut padded_closers = None;
+        let mut line_closers = wikidot_line_ended_block_closers(syntax).peekable();
         let mut rejected: Vec<Range<usize>> = Vec::new();
         for head in HEADS.find_iter(syntax) {
             let start = head.start();
@@ -272,33 +270,45 @@ impl ComposedSource {
                     mask_end = end;
                     let include =
                         complete_directives && name.eq_ignore_ascii_case("include");
-                    let opaque = ["module", "code", "html", "raw", "form"]
-                        .iter()
-                        .any(|kind| name.eq_ignore_ascii_case(kind));
+                    let module = name.eq_ignore_ascii_case("module");
+                    let opaque = module
+                        || ["code", "html", "raw", "form"]
+                            .iter()
+                            .any(|kind| name.eq_ignore_ascii_case(kind));
                     if include || opaque || name.starts_with('/') {
                         while closers.next_if(|&close| close < end).is_some() {}
-                        let mut close = closers.peek().copied();
-                        if include {
+                        let include_close = if include {
                             while include_closers.next_if(|&close| close < end).is_some()
                             {
                             }
-                            close = include_closers
-                                .peek()
-                                .copied()
-                                .or_else(|| {
-                                    let padded =
-                                        padded_closers.get_or_insert_with(|| {
-                                            INCLUDE_LINE_END
-                                                .find_iter(syntax)
-                                                .map(|marker| marker.start())
-                                                .peekable()
-                                        });
-                                    while padded.next_if(|&close| close < end).is_some() {
-                                    }
-                                    padded.peek().copied()
-                                })
-                                .or(close);
-                        }
+                            include_closers.peek().copied()
+                        } else {
+                            None
+                        };
+                        let module_has_attributes = module
+                            && wikidot_module_name_range(syntax, start)
+                                .and_then(|name| syntax.as_bytes().get(name.end))
+                                .is_some_and(u8::is_ascii_whitespace);
+                        let close = include_close
+                            .or_else(|| {
+                                if include || module_has_attributes {
+                                    while line_closers
+                                        .next_if(|close| close.start < end)
+                                        .is_some()
+                                    {}
+                                    line_closers
+                                        .peek()
+                                        .filter(|close| {
+                                            complete_directives
+                                                || syntax.as_bytes()[close.end - 1]
+                                                    == b'\n'
+                                        })
+                                        .map(|close| close.start)
+                                } else {
+                                    None
+                                }
+                            })
+                            .or_else(|| closers.peek().copied());
                         if let Some(close) = close {
                             end = close + 2;
                         }
@@ -324,6 +334,7 @@ impl ComposedSource {
                 }
             }
         }
+        drop(line_closers);
         for range in rejected {
             syntax.replace_range(range.clone(), &"\x01".repeat(range.len()));
         }

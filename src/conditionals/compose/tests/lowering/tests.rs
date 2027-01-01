@@ -104,6 +104,10 @@ fn discontinuous_structural_arguments_and_terminators_stay_literal() {
     for (template, expected) in [
         ("[[mod%%v%%ule Rate", "[[module Rate"),
         ("[[module Ra%%v%%te]]", "[[module Rate]]"),
+        (
+            "[[module CSS x=\"a]]b\" show=\"tr%%v%%ue\"]]",
+            "[[module CSS x=\"a]]b\" show=\"true\"]]",
+        ),
         ("[[include exa%%v%%mple]]", "[[include example]]"),
         (
             "[[include exa%%v%%mple]]inline",

@@ -28,6 +28,7 @@ use self::expression::{
 pub(crate) use self::literal::{
     LiteralRegionIndex, collect_wikidot_module_body_ranges,
     wikidot_earlier_literal_ranges, wikidot_form_block_end,
+    wikidot_line_ended_block_closers, wikidot_module_name_range,
 };
 use crate::conditionals::ComposedSource;
 use std::borrow::Cow;

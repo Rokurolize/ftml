@@ -194,6 +194,14 @@ fn discontinuous_opaque_openers_do_not_shield_inactive_includes() {
     let branch = "[[iftags +missing]]\n[[include example]]\n[[/iftags]]\n";
     for (open, close) in [
         ("[[module C%%v%%SS]]\n", "[[/module]]"),
+        (
+            "[[module CSS x=\"a]]b\" show=\"tr%%v%%ue\"]]\n",
+            "[[/module]]",
+        ),
+        (
+            "[[module CSS x=\"a]]b\" show=\"tr%%v%%ue\"]] \t\r\n",
+            "[[/module]]",
+        ),
         ("[[co%%v%%de]]\n", "[[/code]]"),
         ("[[ht%%v%%ml]]\n", "[[/html]]"),
         ("[[code type=\"ht%%v%%ml\"]]\n", "[[/code]]"),
@@ -216,12 +224,30 @@ fn discontinuous_opaque_openers_do_not_shield_inactive_includes() {
 
     for (open, close) in [
         ("[[module CSS]]", "[[/module]]"),
+        ("[[module CSS x=\"a]]b\"]]", "[[/module]]"),
         ("[[code type=\"html\"]]", "[[/code]]"),
         ("[[html]]", "[[/html]]"),
     ] {
         let source = root(&format!("{open}\n{branch}{close}"));
         assert_eq!(resolve(&source).text(), source.text());
     }
+}
+
+#[test]
+fn bare_module_headers_keep_their_immediate_terminator() {
+    let source = root(concat!(
+        "[[module CSS]]ta%%v%%il]]\n",
+        "[[iftags +missing]]\n[[include example]]\n[[/iftags]]\n[[/module]]",
+    ))
+    .substitute_row_values(&[("v", "")], 256)
+    .unwrap();
+    let output = resolve(&source);
+    assert!(!output.text().contains("[[include example]]"));
+    assert!(
+        output
+            .wikitext_for_parse()
+            .starts_with("[[module CSS]]tail]]")
+    );
 }
 
 #[test]

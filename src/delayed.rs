@@ -1521,8 +1521,7 @@ fn legacy_source(
     match value {
         GeneratedValue::PageLink { page, label } => {
             let target_len = legacy_page_target_len(page)?;
-            let label_len =
-                label.len() - label.bytes().filter(|b| matches!(b, b'[' | b']')).count();
+            let label_len = label.len();
             let body_len = checked_gen_add(target_len, label_len)?;
             let total = checked_gen_add(body_len, "[[[ | ]]]".len())?;
             charge_generated(total)?;
@@ -1589,11 +1588,9 @@ fn legacy_page_target(page: &PageRef) -> String {
 }
 
 fn legacy_tag_source_len(tag: &ResolvedTagRef<'_>) -> Result<usize, DelayedError> {
-    let cleaned =
-        tag.tag.len() - tag.tag.bytes().filter(|b| matches!(b, b'[' | b']')).count();
     checked_gen_add(
         "[/system:page-tags/tag/ ]".len(),
-        checked_gen_mul(cleaned, 2)?,
+        checked_gen_mul(tag.tag.len(), 2)?,
     )
 }
 

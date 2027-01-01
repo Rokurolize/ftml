@@ -2253,3 +2253,110 @@ fn repeated_tag_external_labels_and_raw_page_links_charge_every_occurrence() {
         Err(DelayedError::WorkBudgetExceeded)
     );
 }
+
+#[test]
+fn repeated_raw_bracket_normalization_charges_raw_input_length() {
+    let page = PageInfo::dummy();
+    let parse_settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    let mut settings = parse_settings.clone();
+    let bracket_label = "[".repeat(65_536);
+
+    let raw_source = "@@%%title_linked%%@@ @@%%title_linked%%@@";
+    let rfirst = raw_source.find("%%title_linked%%").unwrap();
+    let rsecond = raw_source.rfind("%%title_linked%%").unwrap();
+    let raw_input = DelayedInput::new(
+        raw_source,
+        vec![
+            InputSegment::text(0..rfirst, TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: rfirst..rfirst + "%%title_linked%%".len(),
+                id: SlotId::new(5),
+                kind: GeneratedKind::PageLink,
+                occurrence: 0,
+            }),
+            InputSegment::text(
+                rfirst + "%%title_linked%%".len()..rsecond,
+                TextOrigin::Authored,
+            ),
+            InputSegment::generated(GeneratedInput {
+                source_range: rsecond..rsecond + "%%title_linked%%".len(),
+                id: SlotId::new(5),
+                kind: GeneratedKind::PageLink,
+                occurrence: 1,
+            }),
+            InputSegment::text(
+                rsecond + "%%title_linked%%".len()..raw_source.len(),
+                TextOrigin::Authored,
+            ),
+        ],
+    )
+    .expect("valid repeated raw page link input");
+    let raw_bindings = SlotBindings::new(vec![(
+        SlotId::new(5),
+        GeneratedValue::PageLink {
+            page: PageRef::page_only("target"),
+            label: Cow::Borrowed(&bracket_label),
+        },
+    )])
+    .expect("unique bindings");
+    let raw_delayed = parse_delayed_list(&raw_input, &page, &parse_settings)
+        .expect("valid raw delayed input");
+    settings.max_work_units = Some((bracket_label.len() * 2) as u64);
+    assert_eq!(
+        raw_delayed
+            .bind_with_settings(&raw_bindings, &settings)
+            .map(|_| ()),
+        Err(DelayedError::WorkBudgetExceeded)
+    );
+
+    let tag_source = "@@%%tags_linked%%@@ @@%%tags_linked%%@@";
+    let tfirst = tag_source.find("%%tags_linked%%").unwrap();
+    let tsecond = tag_source.rfind("%%tags_linked%%").unwrap();
+    let tag_input = DelayedInput::new(
+        tag_source,
+        vec![
+            InputSegment::text(0..tfirst, TextOrigin::Authored),
+            InputSegment::generated(GeneratedInput {
+                source_range: tfirst..tfirst + "%%tags_linked%%".len(),
+                id: SlotId::new(6),
+                kind: GeneratedKind::TagLinks,
+                occurrence: 0,
+            }),
+            InputSegment::text(
+                tfirst + "%%tags_linked%%".len()..tsecond,
+                TextOrigin::Authored,
+            ),
+            InputSegment::generated(GeneratedInput {
+                source_range: tsecond..tsecond + "%%tags_linked%%".len(),
+                id: SlotId::new(6),
+                kind: GeneratedKind::TagLinks,
+                occurrence: 1,
+            }),
+            InputSegment::text(
+                tsecond + "%%tags_linked%%".len()..tag_source.len(),
+                TextOrigin::Authored,
+            ),
+        ],
+    )
+    .expect("valid repeated raw tag links input");
+    let tags = [ResolvedTagRef {
+        tag: Cow::Borrowed(&bracket_label),
+    }];
+    let tag_bindings = SlotBindings::new(vec![(
+        SlotId::new(6),
+        GeneratedValue::TagLinks {
+            tags: Cow::Borrowed(&tags),
+            separator: Cow::Borrowed(","),
+        },
+    )])
+    .expect("unique bindings");
+    let tag_delayed = parse_delayed_list(&tag_input, &page, &parse_settings)
+        .expect("valid raw tag delayed input");
+    settings.max_work_units = Some((bracket_label.len() * 3) as u64);
+    assert_eq!(
+        tag_delayed
+            .bind_with_settings(&tag_bindings, &settings)
+            .map(|_| ()),
+        Err(DelayedError::WorkBudgetExceeded)
+    );
+}

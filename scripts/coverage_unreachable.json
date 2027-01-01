@@ -3559,6 +3559,26 @@
       "Inside while loop guarding matches!(contents[index], Element::Text(_))."
     ]
   ],
+  "src/render/html/element/iframe.rs": [
+    [
+      36,
+      "iframe_resource",
+      "65fad31a929e7f2a",
+      "Every caller matches Element::Iframe before extracting the authored iframe."
+    ],
+    [
+      205,
+      "html_frame",
+      "aacffaec73deb43b",
+      "The render dispatch and anchor and inline-run searches match Element::Html before resolving the stored block."
+    ],
+    [
+      337,
+      "write_html_frame",
+      "e786cdb4e2b0c8be",
+      "html_frame resolves Default to Hosted, and both frame rendering paths handle Suppress before writing the tag."
+    ]
+  ],
   "src/render/html/element/tabs.rs": [
     [
       493,

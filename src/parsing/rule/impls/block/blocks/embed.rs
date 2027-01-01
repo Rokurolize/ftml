@@ -111,7 +111,7 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
         _ => EmbedKind::Embed,
     };
     let fallback = match wikidot_embed_body(&body) {
-        WikidotEmbedBody::Iframe(_) => EmbedFallback::Iframe,
+        WikidotEmbedBody::Iframe { .. } => EmbedFallback::Iframe,
         WikidotEmbedBody::Suppressed if !source.contains(['\n', '\r']) => {
             EmbedFallback::SuppressedInline
         }
@@ -242,7 +242,7 @@ fn wikidot_embed_in_discarded_simple_table_suffix<'r, 't>(
 }
 
 pub(crate) enum WikidotEmbedBody {
-    Iframe(Embed<'static>),
+    Iframe { url: String, html: String },
     Suppressed,
     NoMatch,
 }
@@ -468,10 +468,7 @@ pub(crate) fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     }
     html.push_str("></iframe>");
 
-    WikidotEmbedBody::Iframe(Embed::Iframe {
-        url: Cow::Owned(source),
-        html: Cow::Owned(html),
-    })
+    WikidotEmbedBody::Iframe { url: source, html }
 }
 
 fn wikidot_embed_source(source: &str) -> String {
@@ -1066,18 +1063,14 @@ fn wikidot_embed_opener_and_body_helpers_cover_rejections() {
     let parsed = wikidot_embed_body("<iframe src=\"a\" src=\"b\"></iframe>");
     assert!(matches!(
         parsed,
-        WikidotEmbedBody::Iframe(embed)
-            if embed.to_owned()
-                == Embed::Iframe {
-                    url: Cow::Owned("b".to_owned()),
-                    html: Cow::Owned("<iframe src=\"b\"></iframe>".to_owned()),
-                }
+        WikidotEmbedBody::Iframe { url, html }
+            if url == "b" && html == r#"<iframe src="b"></iframe>"#
     ));
 
     let parsed = wikidot_embed_body("<iframe src=\"x\" foo></iframe>");
     assert!(matches!(
         parsed,
-        WikidotEmbedBody::Iframe(Embed::Iframe { ref html, .. })
+        WikidotEmbedBody::Iframe { ref html, .. }
             if html.contains(" foo=\"\"")
     ));
 }

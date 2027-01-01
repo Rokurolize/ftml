@@ -25,6 +25,12 @@ pub enum UrlPolicyOutcome {
     Replace(String),
 }
 
+impl From<Option<String>> for UrlPolicyOutcome {
+    fn from(replacement: Option<String>) -> Self {
+        replacement.map_or(Self::Default, Self::Replace)
+    }
+}
+
 /// The caller's decision for an image with separate display and original-file URLs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachmentPolicyOutcome {

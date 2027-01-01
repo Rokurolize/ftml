@@ -29,6 +29,7 @@ mod output;
 mod random;
 mod render;
 #[cfg(test)]
+#[path = "resource/tests.rs"]
 mod resource_tests;
 #[cfg(test)]
 mod test_utils;

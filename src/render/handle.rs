@@ -241,7 +241,7 @@ pub trait ResourcePolicyResolver: Send + Sync {
         };
         source
             .and_then(|source| self.file_url(&source, info, settings))
-            .map_or(UrlPolicyOutcome::Default, UrlPolicyOutcome::Replace)
+            .into()
     }
 
     #[cfg(feature = "html")]
@@ -261,8 +261,7 @@ pub trait ResourcePolicyResolver: Send + Sync {
         index: NonZeroUsize,
         info: &PageInfo<'_>,
     ) -> UrlPolicyOutcome {
-        self.code_block_link_url(block, index, info)
-            .map_or(UrlPolicyOutcome::Default, UrlPolicyOutcome::Replace)
+        self.code_block_link_url(block, index, info).into()
     }
 
     #[cfg(feature = "html")]

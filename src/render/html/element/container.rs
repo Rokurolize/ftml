@@ -199,6 +199,13 @@ fn render_wikidot_embed_paragraph(ctx: &mut HtmlContext, container: &Container) 
 
     let draw_paragraph =
         |ctx: &mut HtmlContext, start, end, outputs: &[(usize, LegacyEmbedOutput)]| {
+            if outputs.len() == end - start
+                && !outputs
+                    .iter()
+                    .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_)))
+            {
+                return;
+            }
             let mut paragraph = ctx.html().tag("p");
             paragraph
                 .attr(attr!(;; container.attributes()))
@@ -232,15 +239,7 @@ fn render_wikidot_embed_paragraph(ctx: &mut HtmlContext, container: &Container) 
         } else {
             *index
         };
-        let pending = &candidates[first_output..position];
-        if end > start
-            && (pending.len() < end - start
-                || pending
-                    .iter()
-                    .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_))))
-        {
-            draw_paragraph(ctx, start, end, pending);
-        }
+        draw_paragraph(ctx, start, end, &candidates[first_output..position]);
         LegacyEmbedOutput::Error.render(ctx, false);
         start = index + 1;
         if matches!(
@@ -251,14 +250,7 @@ fn render_wikidot_embed_paragraph(ctx: &mut HtmlContext, container: &Container) 
         }
         first_output = position + 1;
     }
-    let pending = &candidates[first_output..];
-    if pending.len() < elements.len() - start
-        || pending
-            .iter()
-            .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_)))
-    {
-        draw_paragraph(ctx, start, elements.len(), pending);
-    }
+    draw_paragraph(ctx, start, elements.len(), &candidates[first_output..]);
     true
 }
 

@@ -334,7 +334,7 @@ fn write_html_frame(
             }
             return;
         }
-        HtmlBlockOutput::Default | HtmlBlockOutput::Suppress => unreachable!(),
+        _ => unreachable!(),
     };
     if legacy {
         write_html_block_iframe_attributes(iframe, key, value, attributes);

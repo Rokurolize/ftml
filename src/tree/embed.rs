@@ -116,7 +116,7 @@ impl Embed<'_> {
     pub fn direct_url(&self) -> String {
         match self {
             Embed::Candidate(candidate) => match wikidot_embed_body(&candidate.body) {
-                WikidotEmbedBody::Iframe(embed) => embed.direct_url(),
+                WikidotEmbedBody::Iframe { url, .. } => url,
                 _ => String::new(),
             },
             Embed::Youtube { video_id } => format!("https://youtu.be/{video_id}"),

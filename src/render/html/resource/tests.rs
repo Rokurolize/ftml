@@ -9,8 +9,9 @@ use crate::render::{
 };
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tree::{
-    CodeBlock, Embed, EmbedCandidate, EmbedKind, EmbedVideo, Gallery, GallerySelection,
-    LinkLocation, ResourceRef, SocialButtons, SyntaxTree,
+    AttributeMap, CodeBlock, Container, ContainerType, Element, Embed, EmbedCandidate,
+    EmbedKind, EmbedVideo, FileSource, Gallery, GallerySelection, LinkLocation,
+    ResourceRef, SocialButtons, SourceSha256, SyntaxTree,
 };
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
@@ -47,14 +48,18 @@ impl UserInfoResolver for Policy {
 impl ResourcePolicyResolver for Policy {
     fn resolve_embed(
         &self,
-        _: &Embed<'_>,
+        embed: &Embed<'_>,
         _: &PageInfo<'_>,
         _: &WikitextSettings,
     ) -> EmbedPolicyOutcome {
-        if self.approve_embeds {
-            EmbedPolicyOutcome::AllowHtml("<embed-approved></embed-approved>".into())
-        } else {
-            EmbedPolicyOutcome::Default
+        if !self.approve_embeds {
+            return EmbedPolicyOutcome::Default;
+        }
+        match embed {
+            Embed::Youtube { .. } => EmbedPolicyOutcome::NoMatch,
+            _ => {
+                EmbedPolicyOutcome::AllowHtml("<embed-approved></embed-approved>".into())
+            }
         }
     }
 
@@ -126,6 +131,9 @@ impl ResourcePolicyResolver for Policy {
         if !self.html {
             return HtmlBlockOutput::Default;
         }
+        if block.contents.contains("blocked html") {
+            return HtmlBlockOutput::Suppress;
+        }
         match block.index.unwrap().get() {
             1 => HtmlBlockOutput::Hosted("/owned/html/1?a=1&b=2".into()),
             2 => HtmlBlockOutput::Direct(DirectIframe {
@@ -163,6 +171,9 @@ impl ResourcePolicyResolver for Policy {
                 UrlPolicyOutcome::Replace("/local-policy".into())
             }
             ResourceUrl::FileLink(_) => UrlPolicyOutcome::Deny,
+            ResourceUrl::Image(FileSource::Url(url)) if url.contains("blocked") => {
+                UrlPolicyOutcome::Deny
+            }
             ResourceUrl::Image(_) => UrlPolicyOutcome::Replace("/image-policy".into()),
             ResourceUrl::Link {
                 location: LinkLocation::Url(url),
@@ -171,7 +182,7 @@ impl ResourcePolicyResolver for Policy {
             ResourceUrl::Link {
                 location: LinkLocation::Url(url),
                 ..
-            } if url.contains("javascript:") => {
+            } if url.contains("javascript:") || url == "/rewrite" => {
                 UrlPolicyOutcome::Replace("/link-policy".into())
             }
             _ => UrlPolicyOutcome::Default,
@@ -446,6 +457,23 @@ fn url_policy_applies_to_file_image_attachment_and_link_paths() {
 }
 
 #[test]
+fn wikijump_image_policy_drops_denied_links_and_can_route_links() {
+    let source = concat!(
+        "[[image https://example.test/one.png link=\"/deny\"]]\n",
+        "[[image https://example.test/two.png link=\"/rewrite\"]]\n",
+        "[[image https://example.test/blocked.png]]",
+    );
+    let policy = Policy {
+        urls: true,
+        ..Policy::default()
+    };
+    let body = render(source, Layout::Wikijump, &policy).body;
+    assert!(body.contains("href=\"/link-policy\""), "{body}");
+    assert!(!body.contains("href=\"/deny\""), "{body}");
+    assert_eq!(body.matches("src=\"/image-policy\"").count(), 2, "{body}");
+}
+
+#[test]
 fn code_replacements_and_denials_respect_the_legacy_allowlist_and_source_index() {
     let source = concat!(
         "[[code name=\"excluded\"]]first[[/code]]\n\n",
@@ -477,6 +505,24 @@ fn code_replacements_and_denials_respect_the_legacy_allowlist_and_source_index()
         "{html}"
     );
     assert_eq!(html.matches("class=\"wj-code-link\"").count(), 2, "{html}");
+    let missing = PageInfo {
+        page: cow!(""),
+        ..info
+    };
+    let html = HtmlRender
+        .render_with_handle_and_code_link_allowlist(
+            &tree,
+            &missing,
+            &settings,
+            &Policy {
+                urls: true,
+                ..Policy::default()
+            },
+            Some(&allowlist),
+        )
+        .body;
+    assert_eq!(html.matches("class=\"wj-code-link\"").count(), 1, "{html}");
+    assert!(html.contains("href=\"/code-policy\""), "{html}");
 }
 
 #[test]
@@ -485,7 +531,7 @@ fn social_tabview_and_mail_policy_preserve_occurrences() {
         "[[social]]\n\n",
         "[[tabview]]\n[[tab First]]\n[[social]]\n[[/tab]]\n[[/tabview]]\n\n",
         "[[tabview]]\n[[tab Second]]\n[[social]]\n[[/tab]]\n[[/tabview]]\n\n",
-        "reader@example.test & [reader@example.test A & B]",
+        "reader@example.test & [reader@example.test A & B] [mailto:saved@example.test Plain]",
     );
     let handle = Policy {
         social: true,
@@ -522,6 +568,7 @@ fn social_tabview_and_mail_policy_preserve_occurrences() {
     );
     assert!(first.body.contains("reader@example.test"), "{}", first.body);
     assert!(!first.body.contains("wiki-email"), "{}", first.body);
+    assert!(!first.body.contains("mailto:"), "{}", first.body);
 }
 
 #[test]
@@ -532,14 +579,22 @@ fn resource_discovery_survives_round_trip_without_rewriting_the_tree() {
         "[[html]]\n<b>x</b>\n[[/html]]\n",
         "[[div]]\n[[iframe https://example.test/]]\n[[/div]]\n\n[[gallery]]\n",
         "[[footnote]]A [[embedvideo]]<iframe src=\"https://example.test/v\"></iframe>[[/embedvideo]][[/footnote]]\n",
-        "[[bibliography]]\n: entry : [[embed]]<iframe src=\"https://example.test/b\"></iframe>[[/embed]]\n[[/bibliography]]",
+        "[[bibliography]]\n: entry : [[embed]]<iframe src=\"https://example.test/b\"></iframe>[[/embed]]\n[[/bibliography]]\n\n",
+        "[[social]]\n[[image new.png]]\n[[file new.png]]\n[/local--files/p/new.png File]\n\n",
+        "[[code]]\ncontent\n[[/code]]\n\n",
+        "[[tabview]]\n[[tab A]]\ncontent\n[[/tab]]\n[[/tabview]]",
     ));
     let (tree, _) = crate::parse(&source, &info, &settings).into();
     let owned = tree.to_owned();
     let before = serde_json::to_string(&owned).unwrap();
     let round_trip: SyntaxTree<'static> = serde_json::from_str(&before).unwrap();
     assert_eq!(round_trip.galleries().len(), 1);
-    assert_eq!(round_trip.embeds().len(), 2);
+    let embeds = round_trip.embeds();
+    assert_eq!(embeds.len(), 2);
+    assert_eq!(embeds[0].name(), "EmbedVideo");
+    assert_eq!(embeds[0].direct_url(), "https://example.test/v");
+    assert_eq!(embeds[1].name(), "Embed");
+    assert_eq!(embeds[1].direct_url(), "https://example.test/b");
     assert!(
         matches!(round_trip.resources()[0], ResourceRef::Html { index: Some(index), .. } if index.get() == 1)
     );
@@ -552,4 +607,168 @@ fn resource_discovery_survives_round_trip_without_rewriting_the_tree() {
     )));
     assert_eq!(serde_json::to_string(&owned).unwrap(), before);
     let _ = HtmlRender.render(&round_trip, &info, &settings);
+}
+
+fn legacy_paragraph(elements: Vec<Element<'static>>) -> Element<'static> {
+    Element::Container(Box::new(Container::new(
+        ContainerType::Paragraph,
+        elements,
+        AttributeMap::new(),
+    )))
+}
+
+#[test]
+fn legacy_serialized_resource_nodes_keep_safe_fallbacks() {
+    let source = "[[embedvideo]]payload[[/embedvideo]]";
+    let video = serde_json::from_value(serde_json::json!({
+        "source": source,
+        "payload": "payload",
+        "source-sha256": SourceSha256::digest(source).to_hex(),
+    }))
+    .unwrap();
+    let tree = SyntaxTree {
+        elements: vec![
+            legacy_paragraph(vec![Element::Embed(Box::new(Embed::Iframe {
+                url: cow!(""),
+                html: cow!(""),
+            }))]),
+            legacy_paragraph(vec![Element::Embed(Box::new(Embed::Iframe {
+                url: cow!("https://example.test/"),
+                html: cow!("<iframe src=\"https://example.test/\"></iframe>"),
+            }))]),
+            Element::Iframe {
+                url: Box::new(cow!("vbscript:void(0)")),
+                attributes: AttributeMap::new(),
+                source: None,
+            },
+            Element::EmbedVideo(Box::new(video)),
+            legacy_paragraph(vec![Element::Embed(Box::new(Embed::Youtube {
+                video_id: cow!("approved"),
+            }))]),
+        ],
+        ..SyntaxTree::default()
+    };
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let body = HtmlRender.render(&tree, &info, &settings).body;
+    assert!(
+        body.contains("<iframe src=\"https://example.test/\"></iframe>"),
+        "{body}"
+    );
+    assert!(body.contains("youtube.com"), "{body}");
+    assert!(
+        !body.contains("vbscript:") && !body.contains("<p></p>"),
+        "{body}"
+    );
+    assert!(
+        tree.resources()
+            .iter()
+            .any(|resource| matches!(resource, ResourceRef::EmbedVideo(_)))
+    );
+
+    let policy = Policy {
+        approve_embeds: true,
+        ..Policy::default()
+    };
+    let output = HtmlRender.render_with_handle(&tree, &info, &settings, &policy);
+    assert!(output.resource_requirements.is_empty());
+    assert!(
+        output.body.contains("class=\"error-block\""),
+        "{}",
+        output.body
+    );
+    assert!(!output.body.contains("youtube.com"), "{}", output.body);
+}
+
+#[test]
+fn embed_block_errors_trim_adjacent_breaks_and_keep_other_embeds() {
+    let source = concat!(
+        "[[embedaudio]]<iframe src=\"https://example.test/keep\"></iframe>[[/embedaudio]]\n",
+        "[[embed]]<iframe src=\"https://example.test/error\"></iframe>[[/embed]]\n",
+        "after",
+    );
+    let policy = Policy {
+        approve_embeds: true,
+        ..Policy::default()
+    };
+    let body = render(source, Layout::Wikidot, &policy).body;
+    assert!(
+        body.contains("<p><audio-approved></audio-approved></p><div"),
+        "{body}"
+    );
+    assert!(body.ends_with("</div><p>after</p>"), "{body}");
+    let tokens = crate::tokenize(
+        "[[embedaudio]]<iframe src=\"vbscript:void(0)\"></iframe>[[/embedaudio]]",
+    );
+    let (tree, _) = crate::parse(
+        &tokens,
+        &PageInfo::dummy(),
+        &WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
+    )
+    .into();
+    let embeds = tree.embeds();
+    assert_eq!(embeds[0].name(), "EmbedAudio");
+    assert_eq!(embeds[0].direct_url(), "");
+}
+
+#[test]
+fn frame_policy_preserves_anchor_and_inline_tails() {
+    let policy = Policy {
+        html: true,
+        approve_iframe: true,
+        ..Policy::default()
+    };
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[[iframe https://example.test/ width=\"420\"]]";
+    let tokens = crate::tokenize(source);
+    let (parsed, _) = crate::parse(&tokens, &info, &settings).into();
+    let iframe = parsed
+        .resources()
+        .into_iter()
+        .find_map(|resource| match resource {
+            ResourceRef::Iframe {
+                url,
+                source,
+                attributes,
+            } => Some(Element::Iframe {
+                url: Box::new(url.to_owned().into()),
+                source: source.map(|source| Box::new(source.to_owned().into())),
+                attributes: attributes.to_owned(),
+            }),
+            _ => None,
+        })
+        .unwrap();
+    let frames = SyntaxTree {
+        elements: vec![
+            legacy_paragraph(vec![Element::Anchor {
+                target: None,
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![iframe.clone()]),
+            }]),
+            legacy_paragraph(vec![Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                vec![iframe, Element::LineBreak],
+                AttributeMap::new(),
+            )))]),
+        ],
+        ..SyntaxTree::default()
+    };
+    let html = HtmlRender
+        .render_with_handle(&frames, &info, &settings, &policy)
+        .body;
+    assert_eq!(html.matches("<iframe-approved>").count(), 2, "{html}");
+    assert!(html.contains("<br />"), "{html}");
+
+    let html = render(
+        "[[a href=\"/a\"]]\npre\n[[html]]blocked html[[/html]]\npost[[/a]]",
+        Layout::Wikidot,
+        &policy,
+    )
+    .body;
+    assert!(html.contains("pre") && html.contains("post"), "{html}");
+    assert!(
+        !html.contains("<iframe") && !html.contains("blocked html"),
+        "{html}"
+    );
 }

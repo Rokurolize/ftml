@@ -22,6 +22,7 @@ use super::prelude::*;
 use crate::parsing::{WikidotEmbedBody, wikidot_embed_body};
 use crate::render::EmbedPolicyOutcome;
 use crate::tree::{Embed, EmbedCandidate, EmbedFallback};
+use std::borrow::Cow;
 
 pub(super) enum LegacyEmbedOutput {
     Html(String),
@@ -53,19 +54,20 @@ pub(super) fn resolve_legacy_embed(
         policy.resolve_embed_candidate(candidate, ctx.info(), ctx.settings());
     let fallback = wikidot_embed_body(&candidate.body);
     if outcome == EmbedPolicyOutcome::Default
-        && let WikidotEmbedBody::Iframe(embed) = &fallback
+        && let WikidotEmbedBody::Iframe { url, html } = &fallback
     {
-        outcome = policy.resolve_embed(embed, ctx.info(), ctx.settings());
+        let embed = Embed::Iframe {
+            url: Cow::Borrowed(url),
+            html: Cow::Borrowed(html),
+        };
+        outcome = policy.resolve_embed(&embed, ctx.info(), ctx.settings());
     }
     match outcome {
         EmbedPolicyOutcome::AllowHtml(html) => LegacyEmbedOutput::Html(html),
         EmbedPolicyOutcome::NoMatch => LegacyEmbedOutput::Error,
         EmbedPolicyOutcome::Suppress => LegacyEmbedOutput::Empty,
         EmbedPolicyOutcome::Default => match fallback {
-            WikidotEmbedBody::Iframe(Embed::Iframe { html, .. }) => {
-                LegacyEmbedOutput::Html(html.into_owned())
-            }
-            WikidotEmbedBody::Iframe(_) => LegacyEmbedOutput::Empty,
+            WikidotEmbedBody::Iframe { html, .. } => LegacyEmbedOutput::Html(html),
             WikidotEmbedBody::Suppressed => LegacyEmbedOutput::Empty,
             WikidotEmbedBody::NoMatch => LegacyEmbedOutput::Error,
         },
@@ -112,8 +114,7 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
 
     if let Embed::Iframe { url, html } = embed {
         if !crate::url::is_script_url(url)
-            && let WikidotEmbedBody::Iframe(Embed::Iframe { html, .. }) =
-                wikidot_embed_body(html)
+            && let WikidotEmbedBody::Iframe { html, .. } = wikidot_embed_body(html)
         {
             ctx.push_raw_str(&html);
         }

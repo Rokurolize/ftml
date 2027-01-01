@@ -253,19 +253,26 @@ pub enum Token {
 }
 
 impl Token {
+    #[cfg(test)]
     pub(crate) fn extract_all(text: &str) -> Vec<ExtractedToken> {
         debug!("Running lexer on input");
 
         scanner::extract_all(text)
     }
 
-    pub(crate) fn extract_all_with_trailing_comment_closer(
+    pub(crate) fn extract_for_parse(
         text: &str,
         trailing_comment_closer: bool,
+        cancellable: bool,
     ) -> Vec<ExtractedToken> {
         debug!("Running lexer on delayed authored input");
 
-        scanner::extract_all_with_trailing_comment_closer(text, trailing_comment_closer)
+        scanner::extract_all_with_comment_scan_visits(
+            text,
+            trailing_comment_closer,
+            cancellable,
+        )
+        .0
     }
 
     #[cfg(test)]

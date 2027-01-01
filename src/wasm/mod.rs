@@ -37,7 +37,7 @@ mod prelude {
 
 pub use self::misc::version;
 pub use self::parsing::{ParseOutcome, SyntaxTree, parse};
-pub use self::preproc::preprocess;
+pub use self::preproc::{preprocess, preprocess_and_parse};
 pub use self::render::render_text;
 pub use self::settings::WikitextSettings;
 pub use self::tokenizer::{Tokenization, tokenize};

@@ -30,6 +30,10 @@ use std::sync::Arc;
 const TS_APPEND_CONTENT: &str = r#"
 export interface IWikitextSettings {
     mode: WikitextMode;
+    "max-parse-bytes"?: number;
+    "max-work-units"?: number;
+    max_parse_bytes?: number;
+    max_work_units?: number;
     enable_page_syntax: boolean;
     use_true_ids: boolean;
     allow_local_paths: boolean;
@@ -73,8 +77,17 @@ impl WikitextSettings {
     pub fn new(settings: IWikitextSettings) -> Result<WikitextSettings, JsValue> {
         let settings: JsValue = settings.into();
 
+        let settings: RustWikitextSettings = js_to_rust!(settings)?;
+        if settings
+            .max_work_units
+            .is_some_and(|n| n > (1_u64 << 53) - 1)
+        {
+            return Err(JsValue::from_str(
+                "max-work-units exceeds Number.MAX_SAFE_INTEGER",
+            ));
+        }
         Ok(WikitextSettings {
-            inner: Arc::new(js_to_rust!(settings)?),
+            inner: Arc::new(settings),
         })
     }
 

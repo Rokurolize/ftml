@@ -10,6 +10,7 @@ mod seam_equivalence;
 mod toc;
 
 use crate::data::{PageInfo, PageRef};
+use crate::layout::Layout;
 use crate::parsing::{ParseError, decode_semicolon_entities, parse};
 #[cfg(feature = "html")]
 use crate::render::html::{HtmlOutput, HtmlRender};
@@ -580,6 +581,17 @@ impl<'t> DelayedSyntaxTree<'t> {
         &self,
         bindings: &SlotBindings<'_>,
     ) -> Result<BoundDelayedSyntaxTree, DelayedError> {
+        self.bind_with_settings(
+            bindings,
+            &WikitextSettings::from_mode(WikitextMode::List, Layout::Wikijump),
+        )
+    }
+
+    pub fn bind_with_settings(
+        &self,
+        bindings: &SlotBindings<'_>,
+        settings: &WikitextSettings,
+    ) -> Result<BoundDelayedSyntaxTree, DelayedError> {
         if bindings.values.len() != self.schema.len() {
             return Err(DelayedError::BindingSchemaMismatch);
         }
@@ -592,25 +604,63 @@ impl<'t> DelayedSyntaxTree<'t> {
             }
         }
 
-        let tree = self.tree.to_owned();
-        if tree_requires_bounded_tree_stack(&tree) {
-            return run_on_bounded_tree_stack("ftml-delayed-bind", move || {
+        let units = self
+            .tree
+            .wikitext_len
+            .saturating_add(self.delayed_toc_entries.len())
+            .saturating_add(
+                bindings
+                    .values
+                    .values()
+                    .map(|value| match value {
+                        GeneratedValue::PageLink { page, label } => page
+                            .page
+                            .len()
+                            .saturating_add(page.site.as_ref().map_or(0, String::len))
+                            .saturating_add(page.extra.as_ref().map_or(0, String::len))
+                            .saturating_add(label.len()),
+                        GeneratedValue::TagLinks { tags, separator } => {
+                            separator.len().saturating_add(
+                                tags.iter().map(|tag| tag.tag.len()).sum::<usize>(),
+                            )
+                        }
+                    })
+                    .sum(),
+            );
+        match crate::parsing::admit_units(units, settings, || {
+            crate::parsing::budget_check()?;
+            let tree = self.tree.to_owned();
+            let delayed_toc_entries = self.delayed_toc_entries.clone();
+            Ok(if tree_requires_bounded_tree_stack(&tree) {
+                run_on_bounded_tree_stack("ftml-delayed-bind", move || {
+                    bind_delayed_tree(
+                        tree,
+                        bindings,
+                        self.expected_occurrences,
+                        self.wikidot_typography,
+                        delayed_toc_entries,
+                    )
+                })
+            } else {
                 bind_delayed_tree(
                     tree,
                     bindings,
                     self.expected_occurrences,
                     self.wikidot_typography,
-                    self.delayed_toc_entries.clone(),
+                    delayed_toc_entries,
                 )
-            });
+            })
+        }) {
+            Ok(bound) => bound,
+            Err(error) => Err(error.into()),
         }
-        bind_delayed_tree(
-            tree,
-            bindings,
-            self.expected_occurrences,
-            self.wikidot_typography,
-            self.delayed_toc_entries.clone(),
-        )
+    }
+}
+
+fn check_budget() -> Result<(), DelayedError> {
+    match crate::work::exhaustion() {
+        None => Ok(()),
+        Some(error) => Err(error.into()),
     }
 }
 
@@ -621,6 +671,7 @@ fn bind_delayed_tree(
     wikidot_typography: bool,
     delayed_toc_entries: Vec<usize>,
 ) -> Result<BoundDelayedSyntaxTree, DelayedError> {
+    check_budget()?;
     let mut resolved_occurrences = 0usize;
     resolve_bound_suppressions(
         &mut tree.elements,
@@ -686,6 +737,7 @@ fn bind_delayed_tree(
     {
         return Err(DelayedError::UnresolvedGeneratedOwner);
     }
+    check_budget()?;
     Ok(BoundDelayedSyntaxTree {
         tree,
         delayed_toc_entries,
@@ -797,6 +849,17 @@ pub enum DelayedError {
     BindingSchemaMismatch,
     UnresolvedGeneratedOwner,
     WrongMode,
+    InputTooLarge,
+    WorkBudgetExceeded,
+}
+
+impl From<crate::work::Exhaustion> for DelayedError {
+    fn from(error: crate::work::Exhaustion) -> Self {
+        match error {
+            crate::work::Exhaustion::InputTooLarge => Self::InputTooLarge,
+            crate::work::Exhaustion::WorkBudgetExceeded => Self::WorkBudgetExceeded,
+        }
+    }
 }
 
 impl fmt::Display for DelayedError {
@@ -861,6 +924,8 @@ fn resolve_elements(
     let mut resolved = Vec::with_capacity(elements.len());
     let element_count = elements.len();
     for (index, mut element) in elements.drain(..).enumerate() {
+        crate::work::record_work(1);
+        check_budget()?;
         match &mut element {
             Element::Delayed(delayed) => {
                 *resolved_occurrences += delayed.occurrence_count();
@@ -868,6 +933,8 @@ fn resolve_elements(
                     .active_tag_links_are_empty(bindings)
                     && index + 1 == element_count;
                 let replacement = resolve_delayed(delayed, bindings)?;
+                crate::work::record_work(replacement.len());
+                check_budget()?;
                 if trim_preceding_line_end_space && replacement.is_empty() {
                     trim_trailing_ascii_space(&mut resolved);
                 }
@@ -1159,6 +1226,8 @@ fn resolve_delayed(
     delayed: &DelayedElement<'_>,
     bindings: &BTreeMap<SlotId, GeneratedValue<'_>>,
 ) -> Result<Vec<Element<'static>>, DelayedError> {
+    crate::work::record_work(1);
+    check_budget()?;
     match &delayed.node {
         DelayedNode::Active { id, kind } => resolve_active(*id, *kind, bindings),
         DelayedNode::Suppressed { .. } => Err(DelayedError::UnresolvedGeneratedOwner),
@@ -1288,12 +1357,15 @@ fn resolve_bound_suppressions(
     resolved_occurrences: &mut usize,
     apply_typography: bool,
 ) -> Result<(), DelayedError> {
+    crate::work::record_work(elements.len());
+    check_budget()?;
     seam::resolve_bound_suppressions(
         elements,
         bindings,
         resolved_occurrences,
         apply_typography,
-    )
+    )?;
+    check_budget()
 }
 
 fn append_shell_source<'t>(atoms: &mut Vec<RecoveryAtom<'t>>, mut source: &'t str) {

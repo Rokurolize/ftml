@@ -8,22 +8,21 @@ struct RawScanTables<'a> {
     ordinary_double_close_exists: &'a [bool],
 }
 
+#[cfg(test)]
 pub fn extract_all(text: &str) -> Vec<ExtractedToken> {
     crate::work::observe_input(text.len());
-    extract_all_with_trailing_comment_closer(text, false)
+    extract_all_with_comment_scan_visits(text, false, false).0
 }
 
-pub(super) fn extract_all_with_trailing_comment_closer(
+pub(super) fn extract_all_with_comment_scan_visits(
     text: &str,
     trailing_comment_closer: bool,
-) -> Vec<ExtractedToken> {
-    extract_all_with_comment_scan_visits(text, trailing_comment_closer).0
-}
-
-fn extract_all_with_comment_scan_visits(
-    text: &str,
-    trailing_comment_closer: bool,
+    cancellable: bool,
 ) -> (Vec<ExtractedToken>, usize) {
+    crate::work::record_work(text.len());
+    if cancellable && crate::work::exhaustion().is_some() {
+        return (Vec::new(), 0);
+    }
     let mut tokens = Vec::with_capacity(text.len() / 2 + 2);
     push(&mut tokens, text, Token::InputStart, 0, 0);
 
@@ -60,7 +59,7 @@ fn extract_all_with_comment_scan_visits(
     let mut quad_dash_body_marker = None;
     let mut bracket_run = None::<(u8, usize)>;
     let mut index = 0;
-    while index < bytes.len() {
+    while index < bytes.len() && !(cancellable && crate::work::exhaustion().is_some()) {
         let start = index;
         let bracket_run_offset = match bytes[start] {
             symbol @ (b'[' | b']') => match bracket_run {
@@ -1790,7 +1789,7 @@ mod tests {
     fn malformed_comment_candidate_scan_is_linear_and_token_memory_is_bounded() {
         let input = "A[!--hidden------ ]B".repeat(32_768);
         let (tokens, comment_scan_visits) =
-            extract_all_with_comment_scan_visits(&input, false);
+            extract_all_with_comment_scan_visits(&input, false, false);
 
         assert!(comment_scan_visits <= input.len());
         assert!(tokens.len() <= input.len() + 2);
@@ -1801,7 +1800,7 @@ mod tests {
     fn comment_closer_scan_is_lazy_for_inputs_without_candidates() {
         let input = "ordinary --] punctuation".repeat(4_096);
         let (_, comment_scan_visits) =
-            extract_all_with_comment_scan_visits(&input, false);
+            extract_all_with_comment_scan_visits(&input, false, false);
 
         assert_eq!(comment_scan_visits, 0);
     }

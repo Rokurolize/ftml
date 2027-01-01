@@ -171,6 +171,7 @@ fn main() {
     let hwm_preprocess = rss_highwater_kib();
     let started = Instant::now();
     let tokens = ftml::tokenize(&text);
+    let token_count = tokens.tokens().len();
     let tokenize = started.elapsed();
     let hwm_tokenize = rss_highwater_kib();
     let rss_tokenize = rss_current_kib();
@@ -179,7 +180,6 @@ fn main() {
         std::env::var("FTML_PERF_OWNED_PARSE").as_deref(),
         Ok("1" | "true")
     );
-    let token_count = tokens.tokens().len();
     let token_bytes = std::mem::size_of_val(tokens.tokens());
     let (mut owned_tokens, borrowed_tokens) = if owned_parse {
         (Some(tokens), None)

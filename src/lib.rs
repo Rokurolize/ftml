@@ -128,6 +128,7 @@ mod url;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+pub use ftml_core::wikidot_code::document as code;
 pub use ftml_core::{data, layout, settings, work};
 pub use ftml_includes as includes;
 pub mod conditionals;
@@ -145,7 +146,7 @@ pub use ftml_core::work::{
     work_within_quadratic_bound,
 };
 
-pub use self::parsing::{parse, parse_owned};
+pub use self::parsing::{parse, parse_owned, preprocess_and_parse};
 pub use self::preproc::{
     WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
     preprocess_for_layout, preprocess_for_layout_with_html_blocks,

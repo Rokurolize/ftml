@@ -124,6 +124,9 @@ fn cached_literal_index(
     kind: LiteralIndexKind,
     compute: impl FnOnce(&str) -> LiteralRegionIndex,
 ) -> LiteralRegionIndex {
+    if crate::work::metered() {
+        return compute(source);
+    }
     let fresh_key = LITERAL_INDEX_CACHE.with(|cache| {
         let mut borrowed = cache.borrow_mut();
         literal_index_entry(&mut borrowed, source).get(kind)
@@ -1487,6 +1490,9 @@ pub(crate) fn wikidot_earlier_literal_ranges(
     source: &str,
     include_html: bool,
 ) -> Vec<Range<usize>> {
+    if crate::work::metered() {
+        return wikidot_earlier_literal_ranges_uncached(source, include_html);
+    }
     let hit = EARLIER_LITERAL_CACHE.with(|cache| {
         cache
             .borrow()

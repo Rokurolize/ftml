@@ -1336,7 +1336,7 @@ fn hostile_wikidot_preprocessing_and_tokenization_remain_bounded() {
 
     let brackets = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
     ftml::reset_work();
-    let _ = ftml::tokenize(&brackets);
+    let _ = ftml::tokenize(&brackets).tokens();
     assert!(
         ftml::work_within_linear_bound(256, 4096),
         "work {} exceeded linear bound for {} input bytes",

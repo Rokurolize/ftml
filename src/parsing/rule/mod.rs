@@ -99,6 +99,10 @@ impl Rule {
         let enclosing_peak = parser.start_rule_attempt();
         let result = (self.try_consume_fn)(&mut sub_parser);
         let height = parser.finish_rule_attempt(enclosing_peak);
+        if let Some(failure) = crate::work::exhaustion() {
+            parser.reset_mutable_state(parser_state);
+            return Err(ParseError::budget(failure));
+        }
         if let Err(error) = &result
             && (error.kind() == ParseErrorKind::RecursionDepthExceeded
                 || parser.remaining().len() - sub_parser.remaining().len()

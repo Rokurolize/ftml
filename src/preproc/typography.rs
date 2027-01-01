@@ -997,6 +997,9 @@ fn typography_protected_entry<'a>(
 }
 
 fn typography_protected_ranges(text: &str, wikidot: bool) -> Vec<Range<usize>> {
+    if crate::work::metered() {
+        return typography_protected_ranges_uncached(text, wikidot);
+    }
     let hit = TYPOGRAPHY_PROTECTED_CACHE.with(|cache| {
         cache
             .borrow()

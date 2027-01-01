@@ -109,18 +109,21 @@ where
         let handle = std::thread::Builder::new()
             .name(name.to_owned())
             .stack_size(DEEP_TREE_STACK_BYTES)
-            .spawn_scoped(scope, || {
-                ON_BOUNDED_TREE_STACK.with(|marker| {
-                    debug_assert!(!marker.get());
-                    marker.set(true);
-                    let output = operation();
-                    marker.set(false);
-                    output
-                })
-            })
+            .spawn_scoped(
+                scope,
+                crate::work::worker(|| {
+                    ON_BOUNDED_TREE_STACK.with(|marker| {
+                        debug_assert!(!marker.get());
+                        marker.set(true);
+                        let output = operation();
+                        marker.set(false);
+                        output
+                    })
+                }),
+            )
             .expect("unable to start bounded FTML tree worker");
         match handle.join() {
-            Ok(output) => output,
+            Ok(output) => output.finish(),
             Err(payload) => std::panic::resume_unwind(payload),
         }
     })

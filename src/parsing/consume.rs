@@ -4390,6 +4390,7 @@ fn try_consume_isolated_malformed_list_run<'r, 't>(
 }
 
 pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
+    super::budget::check().map_err(ParseError::budget)?;
     if let Some(result) = try_consume_isolated_malformed_list_run(parser) {
         return result;
     }
@@ -4605,7 +4606,9 @@ pub fn consume<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Eleme
                     continue;
                 }
 
-                if error.kind() == ParseErrorKind::RecursionDepthExceeded {
+                if error.kind().is_budget_failure()
+                    || error.kind() == ParseErrorKind::RecursionDepthExceeded
+                {
                     parser.depth_decrement();
                     return Err(error);
                 }

@@ -36,6 +36,15 @@ pub struct ParseError {
 }
 
 impl ParseError {
+    pub(super) fn budget(failure: crate::work::Exhaustion) -> Self {
+        Self {
+            token: Token::InputStart,
+            rule: Cow::Borrowed("page"),
+            span: 0..0,
+            kind: failure.into(),
+        }
+    }
+
     #[inline]
     pub fn new(kind: ParseErrorKind, rule: Rule, current: &ExtractedToken) -> Self {
         let token = current.token;
@@ -102,6 +111,9 @@ impl ParseError {
 #[derive(Serialize, Deserialize, IntoStaticStr, Debug, Copy, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ParseErrorKind {
+    InputTooLarge,
+    WorkBudgetExceeded,
+
     RecursionDepthExceeded,
 
     EndOfInput,
@@ -189,7 +201,20 @@ pub enum HiddenBodyFailure {
     MustCloseThroughEndOfInput,
 }
 
+impl From<crate::work::Exhaustion> for ParseErrorKind {
+    fn from(value: crate::work::Exhaustion) -> Self {
+        match value {
+            crate::work::Exhaustion::InputTooLarge => Self::InputTooLarge,
+            crate::work::Exhaustion::WorkBudgetExceeded => Self::WorkBudgetExceeded,
+        }
+    }
+}
+
 impl ParseErrorKind {
+    pub fn is_budget_failure(self) -> bool {
+        matches!(self, Self::InputTooLarge | Self::WorkBudgetExceeded)
+    }
+
     #[inline]
     pub fn name(self) -> &'static str {
         self.into()
@@ -201,7 +226,9 @@ impl ParseErrorKind {
 
     pub fn hidden_body_failure(self) -> HiddenBodyFailure {
         match self {
-            ParseErrorKind::RecursionDepthExceeded
+            ParseErrorKind::InputTooLarge
+            | ParseErrorKind::WorkBudgetExceeded
+            | ParseErrorKind::RecursionDepthExceeded
             | ParseErrorKind::EndOfInput
             | ParseErrorKind::BlockDisallowsStar
             | ParseErrorKind::BlockDisallowsScore

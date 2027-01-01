@@ -1,7 +1,7 @@
 use crate::data::{PageInfo, PageRef};
 use crate::delayed::{
-    DelayedInput, GeneratedInput, GeneratedKind, GeneratedValue, InputSegment,
-    ResolvedTagRef, SlotBindings, SlotId, TextOrigin, parse_delayed_list,
+    DelayedError, DelayedInput, GeneratedInput, GeneratedKind, GeneratedValue,
+    InputSegment, ResolvedTagRef, SlotBindings, SlotId, TextOrigin, parse_delayed_list,
 };
 use crate::layout::Layout;
 use crate::render::PageExistenceResolver;
@@ -2014,5 +2014,74 @@ fn delayed_suppressed_page_link_lead_reaches_scope_only_classification() {
             "<p><strong>y</strong></p>",
             "<ol>\n<li><span>a</span></li>\n</ol>",
         ),
+    );
+}
+
+#[test]
+fn rejected_list_input_never_binds_generated_links() {
+    let source = "<b>%%title_linked%%</b>";
+    let input = page_link_input(source);
+    let page = PageInfo::dummy();
+    let mut settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    let bytes = source.len() as u64;
+    for limit in [0, bytes + 1, bytes + 3] {
+        settings.max_work_units = Some(limit);
+        let result = parse_delayed_list(&input, &page, &settings).unwrap();
+        assert_eq!(
+            result.errors()[0].kind(),
+            crate::parsing::ParseErrorKind::WorkBudgetExceeded
+        );
+        assert!(result.bind(&page_bindings()).is_err());
+    }
+    settings.max_work_units = None;
+    assert!(
+        parse_delayed_list(&input, &page, &settings)
+            .unwrap()
+            .bind(&page_bindings())
+            .is_ok()
+    );
+}
+
+#[test]
+fn delayed_binding_respects_byte_and_work_admission() {
+    let source = "before %%title_linked%% after";
+    let input = page_link_input(source);
+    let page = PageInfo::dummy();
+    let mut settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    settings.max_work_units = Some(u64::MAX);
+    let delayed =
+        parse_delayed_list(&input, &page, &settings).expect("valid delayed input");
+    let bindings = page_bindings();
+
+    let mut tight_bytes = settings.clone();
+    tight_bytes.max_parse_bytes = Some(source.len() - 1);
+    assert_eq!(
+        delayed
+            .bind_with_settings(&bindings, &tight_bytes)
+            .map(|_| ()),
+        Err(DelayedError::InputTooLarge)
+    );
+
+    crate::work::reset_work();
+    assert!(delayed.bind_with_settings(&bindings, &settings).is_ok());
+    let cost = crate::work::work_units() as u64;
+    assert!(cost > source.len() as u64);
+    let mut tight_work = settings.clone();
+    tight_work.max_work_units = Some(cost - 1);
+    assert_eq!(
+        delayed
+            .bind_with_settings(&bindings, &tight_work)
+            .map(|_| ()),
+        Err(DelayedError::WorkBudgetExceeded)
+    );
+    tight_work.max_work_units = Some(cost);
+    assert!(delayed.bind_with_settings(&bindings, &tight_work).is_ok());
+
+    assert_eq!(
+        crate::work::with_limits(None, Some(1), || {
+            crate::work::record_work(1);
+            delayed.bind(&bindings).map(|_| ())
+        }),
+        Err(crate::work::Exhaustion::WorkBudgetExceeded)
     );
 }

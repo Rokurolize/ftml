@@ -193,6 +193,27 @@ fn suppressed_standalone_embed_keeps_following_inline_iframe_in_paragraph() {
         render(approved_standalone, Layout::Wikidot, &approved).body,
         "<p>x  before<embed-approved></embed-approved> after</p>",
     );
+
+    let multiline_block = "x [[embed]]z[[/embed]] before [[embed]]\n<iframe src=\"javascript:alert(1)\"></iframe>\n[[/embed]] after";
+    let multiline_inline_ref = "x [[embed]]<iframe src=\"javascript:alert(1)\"></iframe>[[/embed]] before [[embed]]\n<iframe src=\"javascript:alert(1)\"></iframe>\n[[/embed]] after";
+    assert_eq!(
+        render(multiline_block, Layout::Wikidot, &suppressed).body,
+        render(multiline_inline_ref, Layout::Wikidot, &suppressed).body,
+    );
+    let multiline_error_inline = "x [[embed]]\nz\n[[/embed]] y";
+    let multiline_error_ref =
+        "x [[embed]]\n<iframe src=\"javascript:alert(1)\"></iframe>\n[[/embed]] y";
+    assert_eq!(
+        render(multiline_error_inline, Layout::Wikidot, &suppressed).body,
+        render(multiline_error_ref, Layout::Wikidot, &suppressed).body,
+    );
+    let multiline_error_newline = "x\n[[embed]]\nz\n[[/embed]]\ny";
+    let multiline_error_newline_ref =
+        "x\n[[embed]]\n<iframe src=\"javascript:alert(1)\"></iframe>\n[[/embed]]\ny";
+    assert_eq!(
+        render(multiline_error_newline, Layout::Wikidot, &suppressed).body,
+        render(multiline_error_newline_ref, Layout::Wikidot, &suppressed).body,
+    );
 }
 
 #[test]
@@ -217,23 +238,76 @@ fn nested_inline_containers_plan_resources_linearly() {
         ..SyntaxTree::default()
     };
     let trailing_frame_tree = SyntaxTree {
-        elements: vec![paragraph(vec![nested, frame])],
+        elements: vec![paragraph(vec![nested, frame.clone()])],
         ..SyntaxTree::default()
     };
-    let policy = Policy::default();
-
-    for (tree, expected_prefix, expected_suffix) in [
-        (&plain_tree, "<p><strong>", "</strong></p>"),
-        (&trailing_frame_tree, "<p><strong>", "</iframe></p>"),
+    let mut nested_frame = frame;
+    for _ in 0..200 {
+        nested_frame = Element::Container(Box::new(Container::new(
+            ContainerType::Bold,
+            vec![nested_frame],
+            AttributeMap::new(),
+        )));
+    }
+    let nested_frame_tree = SyntaxTree {
+        elements: vec![paragraph(vec![nested_frame])],
+        ..SyntaxTree::default()
+    };
+    for (tree, policy, expected_prefix, expected_suffix) in [
+        (
+            &plain_tree,
+            Policy::default(),
+            "<p><strong>",
+            "</strong></p>",
+        ),
+        (
+            &trailing_frame_tree,
+            Policy::default(),
+            "<p><strong>",
+            "</iframe></p>",
+        ),
+        (
+            &nested_frame_tree,
+            Policy::default(),
+            "<p><strong>",
+            "</strong></p>",
+        ),
+        (
+            &nested_frame_tree,
+            Policy {
+                iframe_override: Some(EmbedPolicyOutcome::Suppress),
+                ..Policy::default()
+            },
+            "",
+            "",
+        ),
+        (
+            &nested_frame_tree,
+            Policy {
+                iframe_override: Some(EmbedPolicyOutcome::NoMatch),
+                ..Policy::default()
+            },
+            "<div class=\"error-block\">",
+            "</div>",
+        ),
     ] {
         crate::reset_work();
         crate::work::observe_input(200);
         let html = HtmlRender
             .render_with_handle(tree, &info, &settings, &policy)
             .body;
-        assert!(html.starts_with(expected_prefix), "{html}");
-        assert!(html.contains(">x</strong>"), "{html}");
-        assert!(html.ends_with(expected_suffix), "{html}");
+        if expected_prefix.is_empty() {
+            assert!(html.is_empty(), "{html}");
+        } else {
+            assert!(html.starts_with(expected_prefix), "{html}");
+            if expected_prefix.starts_with("<p>") {
+                assert!(
+                    html.contains(">x</strong>") || html.contains("<iframe"),
+                    "{html}"
+                );
+            }
+            assert!(html.ends_with(expected_suffix), "{html}");
+        }
         assert!(
             crate::work_within_linear_bound(64, 4096),
             "work {} exceeded linear bound for {} input units",

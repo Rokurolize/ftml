@@ -58,7 +58,7 @@ impl PlannedResource<'_> {
         match self {
             Self::Leaf(output) => matches!(output, EmbedOutput::Error),
             Self::Wrapper(InlineWrapper::Container(_), children) => {
-                children.elements.len() == 1 && children.plans[0].1.breaks_paragraph()
+                children.breaks_paragraph
             }
             Self::Wrapper(_, _) => false,
         }
@@ -104,6 +104,8 @@ impl PlannedResource<'_> {
 pub(in crate::render::html::element) struct InlineResources<'a> {
     pub(in crate::render::html::element) elements: &'a [Element<'a>],
     plans: Vec<(usize, PlannedResource<'a>)>,
+    suppressed: bool,
+    breaks_paragraph: bool,
 }
 
 impl<'a> InlineResources<'a> {
@@ -115,22 +117,34 @@ impl<'a> InlineResources<'a> {
             return Self {
                 elements,
                 plans: Vec::new(),
+                suppressed: false,
+                breaks_paragraph: false,
             };
         }
-        let plans = elements
+        let plans: Vec<_> = elements
             .iter()
             .enumerate()
             .filter_map(|(index, element)| {
                 plan_resource(ctx, element).map(|plan| (index, plan))
             })
             .collect();
-        Self { elements, plans }
+        let suppressed = plans.len() == elements.len()
+            && !plans.is_empty()
+            && plans.iter().all(|(_, plan)| plan.suppressed());
+        let breaks_paragraph = elements.len() == 1
+            && plans
+                .first()
+                .is_some_and(|(_, plan)| plan.breaks_paragraph());
+        Self {
+            elements,
+            plans,
+            suppressed,
+            breaks_paragraph,
+        }
     }
 
     pub(in crate::render::html::element) fn suppressed(&self) -> bool {
-        self.plans.len() == self.elements.len()
-            && !self.plans.is_empty()
-            && self.plans.iter().all(|(_, plan)| plan.suppressed())
+        self.suppressed
     }
 
     pub(in crate::render::html::element) fn render_all(
@@ -217,6 +231,7 @@ pub(in crate::render::html::element) struct EmbedErrorBlock<'a> {
     wrappers: Vec<&'a Container<'a>>,
     output: EmbedOutput<'a>,
     pub spacing: EmbedErrorSpacing,
+    pub multiline: bool,
 }
 
 impl EmbedErrorBlock<'_> {
@@ -271,6 +286,7 @@ pub(in crate::render::html::element) fn plan_embed_error_container<'a>(
         wrappers,
         output: resolve_embed_candidate(ctx, candidate),
         spacing: candidate.error_spacing,
+        multiline: candidate.source.contains(['\n', '\r']),
     })
 }
 
@@ -345,8 +361,9 @@ pub(super) fn render_resource_container(
         return false;
     }
 
-    let InlineResources { elements, plans } =
-        InlineResources::plan(ctx, container.elements());
+    let InlineResources {
+        elements, plans, ..
+    } = InlineResources::plan(ctx, container.elements());
     if plans.is_empty() {
         ctx.with_inline_resource_planning_skipped(true, |ctx| {
             super::render_container_internal(ctx, container);

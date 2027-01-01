@@ -1,6 +1,9 @@
 use super::super::container::resource::{EmbedErrorBlock, plan_embed_error_container};
 use super::super::prelude::*;
-use crate::tree::{AttributeMap, Container, ContainerType, Embed, EmbedErrorSpacing};
+use crate::tree::{
+    AttributeMap, Container, ContainerType, Embed, EmbedCandidate, EmbedErrorSpacing,
+    EmbedFallback,
+};
 use std::borrow::Cow;
 
 type ErrorBlocks<'a> = Vec<(usize, EmbedErrorBlock<'a>)>;
@@ -43,8 +46,9 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
             continue;
         }
 
-        let effective_break =
-            pending_paragraph_break || error.spacing.paragraph_break_before;
+        let effective_break = pending_paragraph_break
+            || error.spacing.paragraph_break_before
+            || error.multiline;
         pending_paragraph_break = false;
         let after_error = &elements[start..];
         let tail = after_error
@@ -56,6 +60,13 @@ pub(in crate::render::html::element) fn remove_suppressed_error_blocks<'a>(
             .count();
         let tail_contents = &tail[..tail_end];
         start += after_error.len() - tail.len() + tail_end;
+        let tail_contents = if error.multiline {
+            tail_contents
+                .strip_prefix(&[Element::LineBreak])
+                .unwrap_or(tail_contents)
+        } else {
+            tail_contents
+        };
         let spaces_before = pending_spaces + usize::from(error.spacing.space_before);
         pending_spaces = 0;
         let trailing_separator = elements.get(start).is_some_and(is_separator);
@@ -94,7 +105,15 @@ fn is_wikidot_inline_tail(element: &Element) -> bool {
             || matches!(
                 element,
                 Element::Embed(embed)
-                    if matches!(embed.as_ref(), Embed::Iframe { .. } | Embed::Candidate(_))
+                    if matches!(
+                        embed.as_ref(),
+                        Embed::Iframe { .. }
+                            | Embed::Candidate(EmbedCandidate {
+                                fallback: EmbedFallback::Iframe
+                                    | EmbedFallback::SuppressedInline,
+                                ..
+                            })
+                    )
             ))
 }
 

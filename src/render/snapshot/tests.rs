@@ -1,10 +1,44 @@
 use super::*;
 use crate::data::{Backlinks, UserInfo};
 use crate::layout::Layout;
+use crate::render::html::HtmlRender;
 use crate::render::html::{HtmlMeta, HtmlResourceRequirement};
 use crate::settings::WikitextMode;
 use crate::tree::{Embed, SocialButtons};
 use std::borrow::Cow;
+
+fn find_embed_candidate<'a, 't>(
+    elements: &'a [crate::tree::Element<'t>],
+) -> Option<&'a crate::tree::EmbedCandidate<'t>> {
+    elements.iter().find_map(|element| match element {
+        crate::tree::Element::Embed(embed) => match embed.as_ref() {
+            Embed::Candidate(candidate) => Some(candidate),
+            _ => None,
+        },
+        crate::tree::Element::Container(container) => {
+            find_embed_candidate(container.elements())
+        }
+        _ => None,
+    })
+}
+
+fn find_iframe_key(elements: &[crate::tree::Element<'_>]) -> Option<String> {
+    elements.iter().find_map(|element| match element {
+        crate::tree::Element::Iframe {
+            url,
+            source,
+            attributes,
+        } => serialized_key(&(
+            url.as_ref().as_ref(),
+            source.as_deref().map(AsRef::as_ref),
+            attributes,
+        )),
+        crate::tree::Element::Container(container) => {
+            find_iframe_key(container.elements())
+        }
+        _ => None,
+    })
+}
 
 fn handle() -> SnapshotRenderHandle {
     let mut snapshot = RenderSnapshot::default();
@@ -232,5 +266,88 @@ fn resource_dispatch_returns_serialized_values_or_defaults() {
     assert_eq!(
         handle.wikidot_tabview_init_script(),
         Some("<script>tabs()</script>")
+    );
+}
+
+#[test]
+fn wikidot_embed_candidates_and_iframes_use_snapshot_policy() {
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = "[[embed]]<iframe src=\"https://example.test/\"></iframe>[[/embed]]";
+    let tokens = crate::tokenize(source);
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let candidate =
+        find_embed_candidate(&tree.elements).expect("parsed Wikidot embed candidate");
+    let key = serialized_key(candidate).unwrap();
+    for (outcome, expected) in [
+        (
+            EmbedPolicyOutcome::AllowHtml("<b>allowed</b>".to_owned()),
+            "<b>allowed</b>",
+        ),
+        (
+            EmbedPolicyOutcome::NoMatch,
+            "Sorry, no match for the embedded content.",
+        ),
+        (EmbedPolicyOutcome::Suppress, ""),
+        (EmbedPolicyOutcome::Default, "<iframe"),
+    ] {
+        let mut snapshot = RenderSnapshot::default();
+        snapshot
+            .embed_candidate_outcomes
+            .insert(key.clone(), outcome);
+        let output = HtmlRender.render_with_handle(
+            &tree,
+            &info,
+            &settings,
+            &SnapshotRenderHandle::new(snapshot),
+        );
+        assert!(output.body.contains(expected), "{}", output.body);
+    }
+
+    let iframe_tokens = crate::tokenize("[[iframe https://example.test/ width=\"10\"]]");
+    let (iframe_tree, _) = crate::parse(&iframe_tokens, &info, &settings).into();
+    let key = find_iframe_key(&iframe_tree.elements).expect("parsed Wikidot iframe");
+    let mut snapshot = RenderSnapshot::default();
+    snapshot.iframe_outcomes.insert(
+        key,
+        EmbedPolicyOutcome::AllowHtml(
+            "<iframe data-approved=\"yes\"></iframe>".to_owned(),
+        ),
+    );
+    let output = HtmlRender.render_with_handle(
+        &iframe_tree,
+        &info,
+        &settings,
+        &SnapshotRenderHandle::new(snapshot),
+    );
+    assert!(
+        output.body.contains("data-approved=\"yes\""),
+        "{}",
+        output.body
+    );
+}
+
+#[test]
+fn standalone_embed_srcdoc_defaults_true_and_can_be_disabled() {
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = r#"[[embed]]<iframe src="https://example.test/" srcdoc="authored"></iframe>[[/embed]]"#;
+    let tokens = crate::tokenize(source);
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let default_handle: SnapshotRenderHandle = serde_json::from_str("{}").unwrap();
+    let default_output =
+        HtmlRender.render_with_handle(&tree, &info, &settings, &default_handle);
+    assert!(
+        default_output.body.contains("srcdoc=\"authored\""),
+        "{}",
+        default_output.body
+    );
+    let disabled_handle: SnapshotRenderHandle =
+        serde_json::from_str(r#"{"allowStandaloneEmbedSrcdoc":false}"#).unwrap();
+    let output = HtmlRender.render_with_handle(&tree, &info, &settings, &disabled_handle);
+    assert!(
+        !output.body.contains("srcdoc=\"authored\""),
+        "{}",
+        output.body
     );
 }

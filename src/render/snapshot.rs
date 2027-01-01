@@ -19,14 +19,16 @@
  */
 
 use super::{
-    EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
-    ModuleRenderer, PageExistenceResolver, ResourcePolicyResolver, UserInfoResolver,
+    EmbedPolicyOutcome, IframeResource, ModuleInvocationId, ModuleRenderContext,
+    ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver, ResourcePolicyResolver,
+    UserInfoResolver,
 };
 use crate::data::PageInfo;
 use crate::data::UserInfo;
 use crate::settings::WikitextSettings;
 use crate::tree::{
-    CodeBlock, Embed, EmbedVideo, FileSource, Gallery, Module, SocialButtons,
+    CodeBlock, Embed, EmbedCandidate, EmbedVideo, FileSource, Gallery, Module,
+    SocialButtons,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -79,6 +81,12 @@ pub struct RenderSnapshot {
     #[serde(default)]
     pub embed_video_outcomes: BTreeMap<String, EmbedPolicyOutcome>,
     #[serde(default)]
+    pub embed_candidate_outcomes: BTreeMap<String, EmbedPolicyOutcome>,
+    #[serde(default)]
+    pub iframe_outcomes: BTreeMap<String, EmbedPolicyOutcome>,
+    #[serde(default = "default_allow_standalone_embed_srcdoc")]
+    pub allow_standalone_embed_srcdoc: bool,
+    #[serde(default)]
     pub gallery_html: BTreeMap<String, String>,
     #[serde(default)]
     pub social_html: BTreeMap<String, String>,
@@ -100,6 +108,9 @@ impl Default for RenderSnapshot {
             html_block_urls: BTreeMap::new(),
             embed_outcomes: BTreeMap::new(),
             embed_video_outcomes: BTreeMap::new(),
+            embed_candidate_outcomes: BTreeMap::new(),
+            iframe_outcomes: BTreeMap::new(),
+            allow_standalone_embed_srcdoc: true,
             gallery_html: BTreeMap::new(),
             social_html: BTreeMap::new(),
             mailto_enabled: true,
@@ -109,6 +120,10 @@ impl Default for RenderSnapshot {
 }
 
 fn default_mailto_enabled() -> bool {
+    true
+}
+
+fn default_allow_standalone_embed_srcdoc() -> bool {
     true
 }
 
@@ -229,6 +244,32 @@ impl ResourcePolicyResolver for SnapshotRenderHandle {
         serialized_key(video)
             .and_then(|key| self.0.embed_video_outcomes.get(&key).cloned())
             .unwrap_or(EmbedPolicyOutcome::Default)
+    }
+
+    fn resolve_embed_candidate(
+        &self,
+        candidate: &EmbedCandidate<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        serialized_key(candidate)
+            .and_then(|key| self.0.embed_candidate_outcomes.get(&key).cloned())
+            .unwrap_or(EmbedPolicyOutcome::Default)
+    }
+
+    fn resolve_iframe(
+        &self,
+        iframe: IframeResource<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        serialized_key(&(iframe.url, iframe.source, iframe.attributes))
+            .and_then(|key| self.0.iframe_outcomes.get(&key).cloned())
+            .unwrap_or(EmbedPolicyOutcome::Default)
+    }
+
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        self.0.allow_standalone_embed_srcdoc
     }
 
     fn render_gallery(

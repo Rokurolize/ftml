@@ -72,6 +72,9 @@ export interface IRenderSnapshot {
     htmlBlockUrls?: Record<string, string>;
     embedOutcomes?: Record<string, IEmbedPolicyOutcome>;
     embedVideoOutcomes?: Record<string, IEmbedPolicyOutcome>;
+    embedCandidateOutcomes?: Record<string, IEmbedPolicyOutcome>;
+    iframeOutcomes?: Record<string, IEmbedPolicyOutcome>;
+    allowStandaloneEmbedSrcdoc?: boolean;
     galleryHtml?: Record<string, string>;
     socialHtml?: Record<string, string>;
     mailtoEnabled?: boolean;

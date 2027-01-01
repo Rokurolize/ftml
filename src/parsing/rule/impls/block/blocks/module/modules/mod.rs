@@ -38,6 +38,9 @@ mod rate;
 mod redirect;
 mod tagcloud;
 
+#[cfg(test)]
+mod tests;
+
 pub use self::backlinks::MODULE_BACKLINKS;
 pub use self::categories::MODULE_CATEGORIES;
 pub use self::css::MODULE_CSS;

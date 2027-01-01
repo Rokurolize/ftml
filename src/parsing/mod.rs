@@ -90,7 +90,7 @@ use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
     AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree, WikidotInternalFlags,
+    LinkLocation, LinkType, ListItem, ListType, Module, SyntaxTree, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
@@ -5390,7 +5390,7 @@ fn restore_wikidot_sole_style_block_trailing_break<'t>(elements: &mut Vec<Elemen
 
 fn restore_sole_style_break_in<'t>(elements: &mut Vec<Element<'t>>) {
     fn sole_style(elements: &[Element<'_>]) -> bool {
-        matches!(elements, [Element::Style(_)])
+        matches!(elements, [Element::Module(module)] if matches!(module.as_ref(), Module::Css { .. }))
     }
     fn is_sole_style_block(element: &Element<'_>) -> bool {
         match element {

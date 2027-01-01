@@ -1,8 +1,15 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": "   \n.blue { color: blue; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": "   \n.blue { color: blue; }",
+                    "is_scss": false
+                }
+            }
         }
     ]
 }

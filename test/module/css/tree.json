@@ -1,16 +1,37 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": ".blue { color: blue; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".blue { color: blue; }",
+                    "is_scss": false
+                }
+            }
         },
         {
-            "element": "style",
-            "data": ".green { color: green; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".green { color: green; }",
+                    "is_scss": false
+                }
+            }
         },
         {
-            "element": "style",
-            "data": ".red{color:   red}"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".red{color:   red}",
+                    "is_scss": false
+                }
+            }
         }
     ]
 }

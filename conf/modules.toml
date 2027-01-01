@@ -10,6 +10,7 @@ includeHidden = { type = "bool", default = false }
 
 [CSS]
 body = "raw"
+aliases = ["SCSS"]
 
 [Join]
 body = "none"

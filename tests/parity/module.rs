@@ -359,7 +359,7 @@ fn module654_closer_policy_is_layout_specific() {
         assert!(
             tree.elements
                 .iter()
-                .any(|element| matches!(element, Element::Style(_))),
+                .any(|element| matches!(element, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. }))),
             "{layout:?}: {tree:#?}",
         );
     }
@@ -398,7 +398,9 @@ fn repeated_css_modules_do_not_multiply_hidden_range_work() {
     assert_eq!(
         tree.elements
             .iter()
-            .filter(|element| matches!(element, Element::Style(_)))
+            .filter(|element| {
+                matches!(element, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. }))
+            })
             .count(),
         600,
         "{tree:#?}",
@@ -697,7 +699,8 @@ fn wikidot_module_body_preserves_trailing_backslash_continuations() {
     assert!(
         matches!(
             tree.elements.as_slice(),
-            [Element::Style(style)] if style == "body { color: red; }\\"
+            [Element::Module(module)]
+                if matches!(module.as_ref(), Module::Css { body, .. } if body == "body { color: red; }\\")
         ),
         "{tree:#?}",
     );
@@ -749,12 +752,12 @@ fn wikidot_nested_empty_body_module_is_consumed_by_outer_module() {
         ftml::preprocess_for_layout(&mut source, Layout::Wikidot);
         let tokenization = ftml::tokenize(&source);
         let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
-        let has_style = tree
+        let has_css_module = tree
             .elements
             .iter()
-            .any(|el| matches!(el, Element::Style(_)));
+            .any(|el| matches!(el, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. })));
         (
-            has_style,
+            has_css_module,
             HtmlRender.render(&tree, &page_info, &settings).body,
             errors,
         )
@@ -790,11 +793,11 @@ fn wikidot_nested_empty_body_module_is_consumed_by_outer_module() {
     assert!(errors.is_empty(), "{errors:#?}");
     assert_eq!(listpages_html, "<p>TODO: module ListPages</p><p>after</p>");
 
-    let (css_has_style, css_html, errors) = render(
+    let (css_has_module, css_html, errors) = render(
         "[[module CSS]]\nbody { color: red; }\n[[module Rate]]\n[[/module]]\nafter",
     );
     assert!(errors.is_empty(), "{errors:#?}");
-    assert!(css_has_style);
+    assert!(css_has_module);
     assert_eq!(css_html, "<p>after</p>");
 
     // Control: non-empty inner body stays owned by the inner module.

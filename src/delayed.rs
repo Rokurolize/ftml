@@ -4,10 +4,17 @@
 //! therefore cannot terminate or create authored syntax while FTML is parsing
 //! the List-mode stream.
 
+mod list_pages;
 mod seam;
 #[cfg(all(test, feature = "html"))]
 mod seam_equivalence;
+#[cfg(test)]
+mod tests;
 mod toc;
+
+pub use self::list_pages::{
+    ListPagesRepeatedBody, ListPagesTemplate, parse_list_pages_template,
+};
 
 use crate::data::{PageInfo, PageRef};
 use crate::layout::Layout;
@@ -831,6 +838,7 @@ impl BoundDelayedSyntaxTree {
         SealedFragment {
             output: HtmlRender.render_with_handle(&tree, page_info, settings, handle),
             html_blocks: tree.html_blocks,
+            footnote_count: tree.footnotes.len(),
         }
     }
 
@@ -875,6 +883,7 @@ impl BoundDelayedSyntaxTree {
 pub struct SealedFragment {
     output: HtmlOutput,
     html_blocks: Vec<Cow<'static, str>>,
+    footnote_count: usize,
 }
 
 #[cfg(feature = "html")]
@@ -889,6 +898,11 @@ impl SealedFragment {
 
     pub fn html_blocks(&self) -> &[Cow<'static, str>] {
         &self.html_blocks
+    }
+
+    /// Number of footnotes owned by the fragment's syntax tree.
+    pub fn footnote_count(&self) -> usize {
+        self.footnote_count
     }
 
     pub fn resource_requirements(

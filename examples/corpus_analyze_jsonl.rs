@@ -242,7 +242,9 @@ fn walk_elements(
                 );
             }
             Element::Module(module) => match module.as_ref() {
-                Module::ListPages { arguments, body } => {
+                Module::ListPages {
+                    arguments, body, ..
+                } => {
                     let mut args = BTreeMap::new();
                     for arg in arguments {
                         args.insert(arg.name.to_string(), arg.value.to_string());

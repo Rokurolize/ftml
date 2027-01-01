@@ -471,13 +471,6 @@ fn wikidot_standard_runtime_modules_are_recognized_without_error_block() {
         ),
         ("[[module MailForm]]", "MailForm", ""),
         ("[[module ThemePreviewer]]", "ThemePreviewer", ""),
-        ("[[module CountPages]]", "CountPages", ""),
-        ("[[module Countpages]]", "Countpages", ""),
-        (
-            "[[module CountPages]]\n%%total%%\n[[/module]]",
-            "CountPages",
-            "%%total%%",
-        ),
         ("[[module PageCalendar]]", "PageCalendar", ""),
         ("[[module Members]]", "Members", ""),
         ("[[module Comments]]", "Comments", ""),

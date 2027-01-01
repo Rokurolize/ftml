@@ -636,6 +636,7 @@ mod tests {
                     value: cow!("="),
                 }],
                 body: cow!("%%title%%"),
+                legacy_tail: cow!(""),
             }))],
         );
         assert!(output.styles.is_empty());

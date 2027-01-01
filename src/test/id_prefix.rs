@@ -57,6 +57,7 @@ fn isolate_user_ids() {
         max_parse_bytes: None,
         max_work_units: None,
         list_pages_inline: false,
+        register_headings_in_toc: true,
         layout: Layout::Wikijump,
         enable_page_syntax: true,
         enable_html_blocks: true,

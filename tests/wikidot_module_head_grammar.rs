@@ -41,7 +41,10 @@ fn list_pages(tree: &SyntaxTree<'_>) -> (Vec<(String, String)>, String) {
     let Element::Module(module) = &tree.elements[0] else {
         panic!("expected ListPages module: {tree:#?}");
     };
-    let Module::ListPages { arguments, body } = module.as_ref() else {
+    let Module::ListPages {
+        arguments, body, ..
+    } = module.as_ref()
+    else {
         panic!("expected ListPages module: {tree:#?}");
     };
 

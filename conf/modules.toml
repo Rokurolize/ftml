@@ -12,6 +12,9 @@ includeHidden = { type = "bool", default = false }
 body = "raw"
 aliases = ["SCSS"]
 
+[CountPages]
+body = "raw"
+
 [Join]
 body = "none"
 html-attributes = true

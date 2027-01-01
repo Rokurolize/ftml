@@ -43,7 +43,10 @@ fn scp8980_listpages_shape_is_preserved_as_delayed_node() {
         let [Element::Module(module)] = tree.elements.as_slice() else {
             panic!("expected exactly one top-level ListPages delayed module node");
         };
-        let Module::ListPages { arguments, body } = module.as_ref() else {
+        let Module::ListPages {
+            arguments, body, ..
+        } = module.as_ref()
+        else {
             panic!("expected exactly one top-level ListPages delayed module node");
         };
 

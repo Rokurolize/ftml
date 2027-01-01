@@ -8,6 +8,17 @@ fn authored(source: &str) -> DelayedInput<'_> {
     .unwrap()
 }
 
+fn authored_split(source: &str, split: usize) -> DelayedInput<'_> {
+    DelayedInput::new(
+        source,
+        vec![
+            InputSegment::text(0..split, TextOrigin::Authored),
+            InputSegment::text(split..source.len(), TextOrigin::Authored),
+        ],
+    )
+    .unwrap()
+}
+
 fn settings() -> WikitextSettings {
     WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot)
 }
@@ -290,6 +301,7 @@ fn control_nodes_survive_ownership_conversion_and_reject_direct_render_binding()
     }
 }
 
+#[cfg(feature = "html")]
 #[test]
 fn repeated_invalid_expression_recovery_cannot_rescan_unbounded_source() {
     let source = format!("[[#expr [[#expr {}]]]]", "1".repeat(20_000));
@@ -297,10 +309,107 @@ fn repeated_invalid_expression_recovery_cannot_rescan_unbounded_source() {
     let page = PageInfo::dummy();
     let settings = settings();
     let template = parse_delayed_list(&input, &page, &settings).unwrap();
+    let html = render(&template, &SlotBindings::empty(), &page, &settings);
+    assert!(html.contains("[[#expr"));
+    assert!(html.contains(&"1".repeat(20_000)));
+}
+
+#[test]
+fn nested_failed_expressions_recover_processed_children_in_linear_work() {
+    let page = PageInfo::dummy();
+    let settings = settings();
+    for source in [
+        "[[#expr [[#expr () 1]]]]",
+        "[[#ifexpr [[#expr () 1]] > 0 | yes | no]]",
+        "[[#expr [[#expr 1 + 1]] ()]]",
+    ] {
+        let input = authored(source);
+        let template = parse_delayed_list(&input, &page, &settings).unwrap();
+        assert!(template.bind(&SlotBindings::empty()).is_ok(), "{source}");
+    }
+    let mut previous = 0;
+    for depth in [32, 64, 128, 256] {
+        let source = format!("{}() 1{}", "[[#expr ".repeat(depth), "]]".repeat(depth));
+        let input = authored(&source);
+        let template = parse_delayed_list(&input, &page, &settings).unwrap();
+        let (bound, work) =
+            crate::work::measure(|| template.bind(&SlotBindings::empty()));
+        assert!(bound.is_ok(), "{bound:?}");
+        if previous != 0 {
+            assert!(
+                work <= previous * 3,
+                "depth={depth}, work={work}, previous={previous}"
+            );
+        }
+        previous = work;
+    }
+    previous = 0;
+    for depth in [32, 64, 128, 256] {
+        let source = format!(
+            "{}() 1 | yes | no{}",
+            "[[#ifexpr ".repeat(depth),
+            "]]".repeat(depth)
+        );
+        let input = authored(&source);
+        let template = parse_delayed_list(&input, &page, &settings).unwrap();
+        let (bound, work) =
+            crate::work::measure(|| template.bind(&SlotBindings::empty()));
+        assert!(bound.is_ok(), "{bound:?}");
+        if previous != 0 {
+            assert!(
+                work <= previous * 3,
+                "ifexpr depth={depth}, work={work}, previous={previous}"
+            );
+        }
+        previous = work;
+    }
+    let input = authored("[[#expr () 1]]");
+    let template = parse_delayed_list(&input, &page, &settings).unwrap();
+    let mut limited = settings.clone();
+    limited.max_work_units = Some(1);
     assert!(matches!(
-        template.bind(&SlotBindings::empty()),
+        template.bind_with_settings(&SlotBindings::empty(), &limited),
         Err(DelayedError::WorkBudgetExceeded)
     ));
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn failed_functions_substitute_row_scalars_during_literal_recovery() {
+    let page = PageInfo::dummy();
+    let settings = settings();
+    let input =
+        authored("[[#expr %%x%% 1]] [[#ifexpr %%x%% > 0 | %%title%% | fallback]]");
+    let template = parse_delayed_list(&input, &page, &settings).unwrap();
+    let hostile = "<script>alert(1)</script> **bold**";
+    let row =
+        SlotBindings::empty().with_row_context(&[], &[("x", "()"), ("title", hostile)]);
+    let html = render(&template, &row, &page, &settings);
+    assert!(html.contains("[[#expr () 1]]"), "{html}");
+    assert!(html.contains("alert(1)"), "{html}");
+    assert!(html.contains("&lt;script&gt;"), "{html}");
+    assert!(html.contains("fallback"), "{html}");
+    assert!(!html.contains("<script>"), "{html}");
+}
+
+#[cfg(feature = "html")]
+#[test]
+fn row_variables_cross_adjacent_authored_segments() {
+    let page = PageInfo::dummy();
+    let settings = settings();
+    for (source, expected) in [
+        ("[[#if %%title%% | yes | no]]", "no"),
+        ("[[#ifexpr %%title%% > 0 | yes | no]]", "no"),
+        ("[[#expr %%title%% + 2]]", "2"),
+        ("plain %%title%%", "plain 0"),
+    ] {
+        let marker = source.find("%%title%%").unwrap();
+        let input = authored_split(source, marker + 5);
+        let template = parse_delayed_list(&input, &page, &settings).unwrap();
+        let row = SlotBindings::empty().with_row_context(&[], &[("title", "0")]);
+        let html = render(&template, &row, &page, &settings);
+        assert!(html.contains(expected), "{source}: {html}");
+    }
 }
 
 #[cfg(feature = "html")]

@@ -78,9 +78,9 @@ impl RowTemplate<'_> {
 enum Evaluation<'a, 't> {
     Source(Range<usize>),
     Function(
-        usize,
         &'a DelayedParserFunction<'t>,
         &'a FunctionBody,
+        usize,
         usize,
         usize,
     ),
@@ -107,7 +107,6 @@ impl RowTemplate<'_> {
             segment_cursor: 0,
         };
         let mut cursor = 0;
-        let mut recovery_bytes = source.len();
         let mut pending = vec![Evaluation::Source(0..source.len())];
         while let Some(step) = pending.pop() {
             charge_generated(1)?;
@@ -171,12 +170,17 @@ impl RowTemplate<'_> {
                                     output.copy(position..body.end, None, false)?;
                                 } else {
                                     pending.push(Evaluation::Function(
-                                        position,
                                         function,
                                         body,
                                         text_start,
                                         segment_start,
+                                        output.text.len() + function.head.len(),
                                     ));
+                                    output.copy(
+                                        position..body.condition.start,
+                                        Some(TextOrigin::RuntimeLiteral),
+                                        false,
+                                    )?;
                                     if function.kind != ParserFunctionKind::WrongCase {
                                         pending.push(Evaluation::Source(
                                             body.condition.clone(),
@@ -210,45 +214,65 @@ impl RowTemplate<'_> {
                         pending.push(Evaluation::Source(body.clone()));
                     }
                 }
-                Evaluation::Function(position, function, body, start, segment_start) => {
-                    let condition = &output.text[start..];
+                Evaluation::Function(
+                    function,
+                    body,
+                    start,
+                    segment_start,
+                    condition_start,
+                ) => {
+                    let condition = &output.text[condition_start..];
                     let options = WikidotParserFunctionOptions::default();
-                    let (branch, generated) = match function.kind {
-                        ParserFunctionKind::If => {
-                            (Some(simple_condition(condition)), None)
+                    let recovered_child =
+                        output.has_runtime_literal(condition_start..output.text.len());
+                    let (branch, generated) = if recovered_child {
+                        (None, None)
+                    } else {
+                        match function.kind {
+                            ParserFunctionKind::If => {
+                                (Some(simple_condition(condition)), None)
+                            }
+                            ParserFunctionKind::IfExpr => {
+                                match evaluate_ifexpr_condition(
+                                    condition, options, '\u{fffd}',
+                                ) {
+                                    Some(Ok(value)) => (Some(value), None),
+                                    Some(Err(text)) => (None, Some(text)),
+                                    None => (None, None),
+                                }
+                            }
+                            ParserFunctionKind::Expr => (
+                                None,
+                                evaluate_expression_text(condition, options, '\u{fffd}'),
+                            ),
+                            ParserFunctionKind::WrongCase => (None, Some(String::new())),
+                            ParserFunctionKind::Unsupported
+                            | ParserFunctionKind::UnsupportedEmptyName => (None, None),
                         }
-                        ParserFunctionKind::IfExpr => match evaluate_ifexpr_condition(
-                            condition, options, '\u{fffd}',
-                        ) {
-                            Some(Ok(value)) => (Some(value), None),
-                            Some(Err(text)) => (None, Some(text)),
-                            None => (None, None),
-                        },
-                        ParserFunctionKind::Expr => (
-                            None,
-                            evaluate_expression_text(condition, options, '\u{fffd}'),
-                        ),
-                        ParserFunctionKind::WrongCase => (None, Some(String::new())),
-                        ParserFunctionKind::Unsupported
-                        | ParserFunctionKind::UnsupportedEmptyName => (None, None),
                     };
-                    output.rewind(start, segment_start);
                     match (branch, generated) {
                         (Some(value), _) => {
+                            output.rewind(start, segment_start);
                             if let Some(branch) = if value { &body.yes } else { &body.no }
                             {
                                 pending.push(Evaluation::Source(branch.clone()));
                             }
                         }
                         (_, Some(text)) => {
+                            output.rewind(start, segment_start);
                             output.push_text(&text, TextOrigin::RuntimeScalar)?
                         }
                         _ => {
-                            let range = position..body.end;
-                            recovery_bytes = recovery_bytes
-                                .checked_sub(range.len())
-                                .ok_or(DelayedError::WorkBudgetExceeded)?;
-                            output.copy(range, Some(TextOrigin::RuntimeScalar), false)?;
+                            if !recovered_child {
+                                output.make_runtime_scalar(
+                                    condition_start..output.text.len(),
+                                );
+                            }
+                            output.copy(
+                                body.condition.end..body.end,
+                                Some(TextOrigin::RuntimeLiteral),
+                                true,
+                            )?;
                         }
                     }
                 }
@@ -292,6 +316,51 @@ struct RowOutput<'a, 't> {
 }
 
 impl RowOutput<'_, '_> {
+    fn make_runtime_scalar(&mut self, range: Range<usize>) {
+        let start = self
+            .segments
+            .partition_point(|segment| segment.source_range().end <= range.start);
+        for segment in &mut self.segments[start..] {
+            match segment {
+                InputSegment::Text {
+                    source_range,
+                    origin,
+                } => {
+                    if source_range.start >= range.end {
+                        break;
+                    }
+                    if *origin == TextOrigin::Authored {
+                        *origin = TextOrigin::RuntimeScalar;
+                    }
+                }
+                InputSegment::Generated(input)
+                    if input.source_range.start >= range.end =>
+                {
+                    break;
+                }
+                InputSegment::Generated(_) => {}
+            }
+        }
+    }
+
+    fn has_runtime_literal(&self, range: Range<usize>) -> bool {
+        let start = self
+            .segments
+            .partition_point(|segment| segment.source_range().end <= range.start);
+        self.segments[start..]
+            .iter()
+            .take_while(|segment| segment.source_range().start < range.end)
+            .any(|segment| {
+                matches!(
+                    segment,
+                    InputSegment::Text {
+                        source_range,
+                        origin: TextOrigin::RuntimeLiteral,
+                    } if source_range.start < range.end && range.start < source_range.end
+                )
+            })
+    }
+
     fn rewind(&mut self, text_start: usize, segment_start: usize) {
         self.text.truncate(text_start);
         self.segments.truncate(segment_start);

@@ -149,9 +149,27 @@ impl<'t> DelayedInput<'t> {
         if cursor != source.len() {
             return Err(DelayedError::InvalidSegments);
         }
-        let tokenization = tokenize_delayed_segments(source, &segments);
+        let mut coalesced = Vec::with_capacity(segments.len());
+        for segment in segments {
+            match (coalesced.last_mut(), &segment) {
+                (
+                    Some(InputSegment::Text {
+                        source_range,
+                        origin,
+                    }),
+                    InputSegment::Text {
+                        source_range: next_range,
+                        origin: next_origin,
+                    },
+                ) if *origin == *next_origin && source_range.end == next_range.start => {
+                    source_range.end = next_range.end;
+                }
+                _ => coalesced.push(segment),
+            }
+        }
+        let tokenization = tokenize_delayed_segments(source, &coalesced);
         Ok(Self {
-            segments,
+            segments: coalesced,
             tokenization,
         })
     }

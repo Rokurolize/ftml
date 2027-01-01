@@ -19,6 +19,7 @@
  */
 
 use super::source::ComposedSource;
+use crate::layout::Layout;
 use crate::wikidot_raw_escape::{
     LEFT_GUILLEMET_SENTINEL_STR, RIGHT_GUILLEMET_SENTINEL_STR, RawSpan, RawSpanKind,
     raw_spans,
@@ -26,10 +27,34 @@ use crate::wikidot_raw_escape::{
 use std::fmt::Write;
 use std::ops::Range;
 
+#[cfg(test)]
+thread_local! {
+    static SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_scan_steps() {
+    SCAN_STEPS.with(|steps| steps.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn scan_steps() -> usize {
+    SCAN_STEPS.with(std::cell::Cell::get)
+}
+
+#[allow(unused_variables)]
+#[inline]
+fn note_scan_step(count: usize) {
+    #[cfg(test)]
+    SCAN_STEPS.with(|steps| steps.set(steps.get() + count));
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum OpaqueKind {
     Code,
     Html,
+    Math,
+    Embed,
     Form,
     Comment,
 }
@@ -41,14 +66,113 @@ struct OpaqueBlock {
     kind: OpaqueKind,
 }
 
-pub(super) fn lower_for_parse(source: &ComposedSource, syntax: &str) -> String {
+#[derive(Default)]
+struct SyntaxClosers {
+    html: Vec<(usize, usize)>,
+    math: Vec<(usize, usize)>,
+    embed: Vec<(usize, usize)>,
+    form: Vec<(usize, usize)>,
+    code: Vec<(usize, usize)>,
+    raw: Vec<(usize, usize)>,
+    comment: Vec<usize>,
+}
+
+struct NextBytesCursor<'a> {
+    bytes: &'a [u8],
+    needle: &'static [u8],
+    scanned_from: usize,
+    found: Option<usize>,
+}
+
+impl<'a> NextBytesCursor<'a> {
+    fn new(bytes: &'a [u8], needle: &'static [u8]) -> Self {
+        Self {
+            bytes,
+            needle,
+            scanned_from: usize::MAX,
+            found: None,
+        }
+    }
+
+    fn next_at(&mut self, from: usize) -> Option<usize> {
+        if self.scanned_from <= from {
+            match self.found {
+                None => return None,
+                Some(pos) if pos >= from => return Some(pos),
+                Some(_) => {}
+            }
+        }
+        let tail = self.bytes.get(from..)?;
+        let rel = if self.needle.len() == 1 {
+            memchr::memchr(self.needle[0], tail)
+        } else {
+            memchr::memmem::find(tail, self.needle)
+        };
+        let found = rel.map(|offset| from + offset);
+        note_scan_step(rel.unwrap_or(tail.len()) + 1);
+        self.scanned_from = from;
+        self.found = found;
+        found
+    }
+}
+
+struct NextLineBreakCursor<'a> {
+    bytes: &'a [u8],
+    scanned_from: usize,
+    found: Option<usize>,
+}
+
+impl<'a> NextLineBreakCursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            scanned_from: usize::MAX,
+            found: None,
+        }
+    }
+
+    fn next_at(&mut self, from: usize) -> Option<usize> {
+        if self.scanned_from <= from {
+            match self.found {
+                None => return None,
+                Some(pos) if pos >= from => return Some(pos),
+                Some(_) => {}
+            }
+        }
+        let tail = self.bytes.get(from..)?;
+        let rel = memchr::memchr2(b'\n', b'\r', tail);
+        let found = rel.map(|offset| from + offset);
+        note_scan_step(rel.unwrap_or(tail.len()) + 1);
+        self.scanned_from = from;
+        self.found = found;
+        found
+    }
+}
+
+pub(super) fn lower_for_parse(
+    source: &ComposedSource,
+    syntax: &str,
+    layout: Layout,
+) -> String {
     let text = source.text();
     let encoded = build_encode_mask(source, syntax);
-    let blocks = find_opaque_blocks(syntax);
+    let mut closers = index_closers(syntax, layout);
+    let blocks = find_opaque_blocks(syntax, layout, &mut closers);
+    debug_assert!(
+        blocks
+            .windows(2)
+            .all(|pair| pair[0].full.end <= pair[1].full.start)
+    );
+    debug_assert!(blocks.iter().all(|block| {
+        block.full.start <= block.body.start
+            && block.body.start <= block.body.end
+            && block.body.end <= block.full.end
+    }));
     let opaque_full: Vec<Range<usize>> =
         blocks.iter().map(|block| block.full.clone()).collect();
     let raw_spans = raw_spans(syntax, &opaque_full);
-    let raw_block_bodies = find_raw_block_bodies(syntax, &opaque_full, &raw_spans);
+    let raw_block_bodies =
+        find_raw_block_bodies(syntax, &opaque_full, &raw_spans, &closers.raw);
     let hazards = build_hazards(text, &blocks, &raw_block_bodies, &encoded);
 
     let mut output = String::with_capacity(text.len());
@@ -308,113 +432,712 @@ fn emit_prose_segment(
     }
 }
 
-fn find_opaque_blocks(syntax: &str) -> Vec<OpaqueBlock> {
-    let mut blocks = Vec::new();
-    let code_candidates = crate::wikidot_code::candidates(syntax);
-    let mut code_ranges = Vec::new();
+fn index_closers(syntax: &str, layout: Layout) -> SyntaxClosers {
     let bytes = syntax.as_bytes();
-    let mut cursor = 0usize;
-    while let Some(rel) = memchr::memmem::find(&bytes[cursor..], b"[[") {
-        let opener = cursor + rel;
-        if let Some(candidate) = code_candidates.get(&opener) {
-            let full = opener..candidate.owner_end;
-            code_ranges.push(full.clone());
-            blocks.push(OpaqueBlock {
-                full,
-                body: candidate.body.clone(),
-                kind: OpaqueKind::Code,
-            });
-            cursor = candidate.owner_end;
-        } else {
-            cursor = opener + 2;
+    let legacy = layout.legacy();
+    let mut closers = SyntaxClosers::default();
+
+    for start in memchr::memmem::find_iter(bytes, b"[[/") {
+        note_scan_step(1);
+        let mut pos = start + 3;
+        if !legacy {
+            while bytes.get(pos).is_some_and(|b| matches!(b, b' ' | b'\t')) {
+                pos += 1;
+            }
+        }
+        let word_start = pos;
+        while bytes.get(pos).is_some_and(u8::is_ascii_alphabetic) {
+            pos += 1;
+        }
+        let word = &syntax[word_start..pos];
+        if !legacy {
+            while bytes.get(pos).is_some_and(|b| matches!(b, b' ' | b'\t')) {
+                pos += 1;
+            }
+        }
+        if !syntax[pos..].starts_with("]]") {
+            continue;
+        }
+        let end = pos + 2;
+        if word.eq_ignore_ascii_case("html") {
+            if !legacy || bytes.get(end).is_none_or(u8::is_ascii_whitespace) {
+                closers.html.push((start, end));
+            }
+        } else if word.eq_ignore_ascii_case("math") {
+            if !legacy
+                || (start > 0
+                    && bytes[start - 1] == b'\n'
+                    && bytes.get(end).is_none_or(|b| {
+                        matches!(b, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c)
+                    }))
+            {
+                closers.math.push((start, end));
+            }
+        } else if legacy
+            && (word.eq_ignore_ascii_case("embed")
+                || word.eq_ignore_ascii_case("embedvideo")
+                || word.eq_ignore_ascii_case("embedaudio"))
+        {
+            closers.embed.push((start, end));
+        } else if word.eq_ignore_ascii_case("form") {
+            if !legacy
+                || (start > 0
+                    && bytes[start - 1] == b'\n'
+                    && bytes.get(end).is_none_or(|b| matches!(b, b'\n' | b'\r')))
+            {
+                closers.form.push((start, end));
+            }
+        } else if !legacy && word.eq_ignore_ascii_case("code") {
+            closers.code.push((start, end));
+        } else if word.eq_ignore_ascii_case("raw") {
+            closers.raw.push((start, end));
         }
     }
 
-    collect_html_opaque_blocks(syntax, &code_ranges, &mut blocks);
-    blocks.sort_unstable_by_key(|block| block.full.start);
+    if memchr::memmem::find(bytes, b"[!--").is_some() {
+        for pos in memchr::memmem::find_iter(bytes, b"--]") {
+            note_scan_step(1);
+            closers.comment.push(pos);
+        }
+    }
 
-    let blocked_after_html: Vec<Range<usize>> =
-        blocks.iter().map(|block| block.full.clone()).collect();
-    collect_form_opaque_blocks(syntax, &blocked_after_html, &mut blocks);
-    blocks.sort_unstable_by_key(|block| block.full.start);
+    closers
+}
 
-    let blocked_before_comments: Vec<Range<usize>> =
-        blocks.iter().map(|block| block.full.clone()).collect();
-    collect_comment_opaque_blocks(syntax, &blocked_before_comments, &mut blocks);
-    blocks.sort_unstable_by_key(|block| block.full.start);
+fn filter_closers_outside(closers: &mut Vec<(usize, usize)>, excluded: &[Range<usize>]) {
+    if excluded.is_empty() {
+        return;
+    }
+    let mut ex_idx = 0usize;
+    closers.retain(|&(start, _)| {
+        while excluded.get(ex_idx).is_some_and(|range| range.end <= start) {
+            ex_idx += 1;
+        }
+        !excluded
+            .get(ex_idx)
+            .is_some_and(|range| range.start <= start)
+    });
+}
+
+fn filter_offsets_outside(offsets: &mut Vec<usize>, excluded: &[Range<usize>]) {
+    if excluded.is_empty() {
+        return;
+    }
+    let mut ex_idx = 0usize;
+    offsets.retain(|&pos| {
+        while excluded.get(ex_idx).is_some_and(|range| range.end <= pos) {
+            ex_idx += 1;
+        }
+        !excluded.get(ex_idx).is_some_and(|range| range.start <= pos)
+    });
+}
+
+fn merge_sorted_ranges(a: &[Range<usize>], b: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < a.len() || j < b.len() {
+        let next = if j == b.len() || (i < a.len() && a[i].start <= b[j].start) {
+            i += 1;
+            a[i - 1].clone()
+        } else {
+            j += 1;
+            b[j - 1].clone()
+        };
+        if let Some(last) = merged.last_mut()
+            && next.start <= last.end
+        {
+            last.end = last.end.max(next.end);
+        } else {
+            merged.push(next);
+        }
+    }
+    merged
+}
+
+fn next_closer(
+    closers: &[(usize, usize)],
+    index: &mut usize,
+    from: usize,
+) -> Option<(usize, usize)> {
+    while closers.get(*index).is_some_and(|&(start, _)| start < from) {
+        note_scan_step(1);
+        *index += 1;
+    }
+    closers.get(*index).copied()
+}
+
+fn next_offset(offsets: &[usize], index: &mut usize, from: usize) -> Option<usize> {
+    while offsets.get(*index).is_some_and(|&pos| pos < from) {
+        note_scan_step(1);
+        *index += 1;
+    }
+    offsets.get(*index).copied()
+}
+
+fn collect_wikidot_form_ranges(
+    syntax: &str,
+    code_ranges: &[Range<usize>],
+    form_closers: &[(usize, usize)],
+) -> Vec<Range<usize>> {
+    let bytes = syntax.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    let mut code_idx = 0usize;
+    let mut form_ci = 0usize;
+
+    while cursor < bytes.len() {
+        note_scan_step(1);
+        while code_ranges
+            .get(code_idx)
+            .is_some_and(|range| range.end <= cursor)
+        {
+            code_idx += 1;
+        }
+        if let Some(range) = code_ranges
+            .get(code_idx)
+            .filter(|range| range.start <= cursor)
+        {
+            cursor = range.end;
+            continue;
+        }
+        let at_line_start = cursor == 0 || bytes[cursor - 1] == b'\n';
+        if at_line_start
+            && let Some(body_start) = wikidot_form_opener_body_start(syntax, cursor)
+            && let Some((_, close_end)) =
+                next_closer(form_closers, &mut form_ci, body_start)
+        {
+            ranges.push(cursor..close_end);
+            cursor = close_end;
+            continue;
+        }
+        cursor = memchr::memchr(b'\n', &bytes[cursor..])
+            .map_or(bytes.len(), |rel| cursor + rel + 1);
+    }
+
+    ranges
+}
+
+fn collect_wikidot_html_ranges(
+    syntax: &str,
+    excluded: &[Range<usize>],
+    html_closers: &[(usize, usize)],
+) -> Vec<Range<usize>> {
+    let bytes = syntax.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    let mut ex_idx = 0usize;
+    let mut html_ci = 0usize;
+    let mut bibliography_depth = 0usize;
+    let mut after_footnote_close = false;
+    let mut rbrackets = NextBytesCursor::new(bytes, b"]");
+    let mut open_brackets = NextBytesCursor::new(bytes, b"[[");
+    let mut close_brackets = NextBytesCursor::new(bytes, b"]]");
+
+    while cursor < bytes.len() {
+        note_scan_step(1);
+        while excluded
+            .get(ex_idx)
+            .is_some_and(|range| range.end <= cursor)
+        {
+            ex_idx += 1;
+        }
+        if let Some(range) = excluded.get(ex_idx).filter(|range| range.start <= cursor) {
+            cursor = range.end;
+            after_footnote_close = false;
+            continue;
+        }
+        match bytes[cursor] {
+            b'[' if bytes[cursor..].starts_with(b"[[") => {
+                let at_line_start = cursor == 0 || bytes[cursor - 1] == b'\n';
+                if bibliography_depth == 0
+                    && (at_line_start || after_footnote_close)
+                    && let Some(opener_end) =
+                        bracket_head_end(syntax, cursor, "html", &mut rbrackets)
+                    && let Some((_, close_end)) =
+                        next_closer(html_closers, &mut html_ci, opener_end)
+                {
+                    ranges.push(cursor..close_end);
+                    cursor = close_end;
+                    after_footnote_close = false;
+                    continue;
+                }
+                if at_line_start && exact_marker_at(syntax, cursor, "[[bibliography]]") {
+                    bibliography_depth += 1;
+                    cursor += "[[bibliography]]".len();
+                    after_footnote_close = false;
+                    continue;
+                }
+                if at_line_start
+                    && bibliography_depth > 0
+                    && exact_marker_at(syntax, cursor, "[[/bibliography]]")
+                {
+                    bibliography_depth -= 1;
+                    cursor += "[[/bibliography]]".len();
+                    after_footnote_close = false;
+                    continue;
+                }
+                if bytes[cursor..].starts_with(b"[[/footnote")
+                    && let Some(end) = footnote_close_end(
+                        cursor,
+                        &mut open_brackets,
+                        &mut close_brackets,
+                    )
+                {
+                    cursor = end;
+                    after_footnote_close = true;
+                    continue;
+                }
+                after_footnote_close = false;
+                cursor += 1;
+            }
+            b' ' | b'\t' => cursor += 1,
+            _ => {
+                after_footnote_close = false;
+                cursor += 1;
+            }
+        }
+    }
+
+    ranges
+}
+
+fn find_opaque_blocks(
+    syntax: &str,
+    layout: Layout,
+    closers: &mut SyntaxClosers,
+) -> Vec<OpaqueBlock> {
+    let bytes = syntax.as_bytes();
+    let legacy = layout.legacy();
+    let code_candidates = if legacy {
+        let candidates = crate::wikidot_code::candidates(syntax);
+        let code_ranges =
+            crate::wikidot_code::active_ranges_from_candidates(syntax, &candidates);
+        filter_closers_outside(&mut closers.form, &code_ranges);
+        let code_and_form = if !closers.form.is_empty()
+            && (!closers.html.is_empty()
+                || !closers.math.is_empty()
+                || !closers.comment.is_empty())
+        {
+            let form_ranges =
+                collect_wikidot_form_ranges(syntax, &code_ranges, &closers.form);
+            merge_sorted_ranges(&code_ranges, &form_ranges)
+        } else {
+            code_ranges
+        };
+        filter_closers_outside(&mut closers.html, &code_and_form);
+        let code_form_html = if !closers.html.is_empty()
+            && (!closers.math.is_empty() || !closers.comment.is_empty())
+        {
+            let html_ranges =
+                collect_wikidot_html_ranges(syntax, &code_and_form, &closers.html);
+            merge_sorted_ranges(&code_and_form, &html_ranges)
+        } else {
+            code_and_form
+        };
+        filter_closers_outside(&mut closers.math, &code_form_html);
+        filter_offsets_outside(&mut closers.comment, &code_form_html);
+        candidates
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
+    let mut blocks = Vec::new();
+    let mut cursor = 0usize;
+    let mut after_at = false;
+    let mut after_footnote_close = false;
+    let mut only_line_indent = true;
+    let mut line_starts_with_quote = false;
+    let mut bibliography_depth = 0usize;
+    let mut unclosed_angle_limit = 0usize;
+    let mut rbrackets = NextBytesCursor::new(bytes, b"]");
+    let mut open_brackets = NextBytesCursor::new(bytes, b"[[");
+    let mut close_brackets = NextBytesCursor::new(bytes, b"]]");
+    let mut linebreaks = NextLineBreakCursor::new(bytes);
+    let mut html_ci = 0usize;
+    let mut math_ci = 0usize;
+    let mut embed_ci = 0usize;
+    let mut form_ci = 0usize;
+    let mut code_ci = 0usize;
+    let mut comment_ci = 0usize;
+
+    while cursor < bytes.len() {
+        note_scan_step(1);
+        match bytes[cursor] {
+            b'@' => {
+                if let Some(len) = angle_opener_len(&bytes[cursor..]) {
+                    if let Some(close_end) = scan_angle_end(
+                        bytes,
+                        cursor + len,
+                        bytes.len(),
+                        &mut unclosed_angle_limit,
+                    ) {
+                        cursor = close_end;
+                        after_at = false;
+                        after_footnote_close = false;
+                        only_line_indent = false;
+                        continue;
+                    }
+                } else if !after_at
+                    && bytes[cursor..].starts_with(b"@@")
+                    && let Some(close_end) = scan_double_at_end(
+                        bytes,
+                        cursor + 2,
+                        bytes.len(),
+                        &mut unclosed_angle_limit,
+                    )
+                {
+                    cursor = close_end;
+                    after_at = true;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+                after_at = true;
+                after_footnote_close = false;
+                only_line_indent = false;
+                cursor += 1;
+            }
+            b'[' if bytes[cursor..].starts_with(b"[!--") => {
+                if let Some(close) =
+                    next_offset(&closers.comment, &mut comment_ci, cursor + 4)
+                {
+                    let end = close + 3;
+                    blocks.push(OpaqueBlock {
+                        full: cursor..end,
+                        body: cursor + 4..close,
+                        kind: OpaqueKind::Comment,
+                    });
+                    cursor = end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+                after_at = false;
+                after_footnote_close = false;
+                only_line_indent = false;
+                cursor += 1;
+            }
+            b'[' if bytes[cursor..].starts_with(b"[[") => {
+                let at_line_start = cursor == 0 || bytes[cursor - 1] == b'\n';
+                let code_block = if legacy {
+                    code_candidates
+                        .get(&cursor)
+                        .map(|candidate| (candidate.body.clone(), candidate.owner_end))
+                } else {
+                    bracket_head_end(syntax, cursor, "code", &mut rbrackets).and_then(
+                        |opener_end| {
+                            next_closer(&closers.code, &mut code_ci, opener_end).map(
+                                |(close_start, close_end)| {
+                                    (opener_end..close_start, close_end)
+                                },
+                            )
+                        },
+                    )
+                };
+                if let Some((body, owner_end)) = code_block {
+                    blocks.push(OpaqueBlock {
+                        full: cursor..owner_end,
+                        body,
+                        kind: OpaqueKind::Code,
+                    });
+                    cursor = owner_end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+
+                if bibliography_depth == 0
+                    && (!legacy || at_line_start || after_footnote_close)
+                    && let Some(opener_end) =
+                        bracket_head_end(syntax, cursor, "html", &mut rbrackets)
+                    && let Some((close_start, close_end)) =
+                        next_closer(&closers.html, &mut html_ci, opener_end)
+                {
+                    blocks.push(OpaqueBlock {
+                        full: cursor..close_end,
+                        body: opener_end..close_start,
+                        kind: OpaqueKind::Html,
+                    });
+                    cursor = close_end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+
+                if (!legacy || !line_starts_with_quote)
+                    && let Some(opener_end) =
+                        bracket_head_end(syntax, cursor, "math", &mut rbrackets)
+                    && let Some((close_start, close_end)) =
+                        next_closer(&closers.math, &mut math_ci, opener_end)
+                {
+                    let head_valid = if legacy {
+                        is_valid_wikidot_math_head(&syntax[cursor + 6..opener_end - 2])
+                    } else {
+                        linebreaks
+                            .next_at(cursor + 6)
+                            .is_none_or(|lb| lb >= opener_end - 2)
+                    };
+                    if head_valid {
+                        blocks.push(OpaqueBlock {
+                            full: cursor..close_end,
+                            body: opener_end..close_start,
+                            kind: OpaqueKind::Math,
+                        });
+                        cursor = close_end;
+                        after_at = false;
+                        after_footnote_close = false;
+                        only_line_indent = false;
+                        continue;
+                    }
+                }
+
+                if legacy
+                    && let Some(opener_end) = wikidot_embed_opener_end(syntax, cursor)
+                    && let Some((close_start, close_end)) =
+                        next_closer(&closers.embed, &mut embed_ci, opener_end)
+                {
+                    blocks.push(OpaqueBlock {
+                        full: cursor..close_end,
+                        body: opener_end..close_start,
+                        kind: OpaqueKind::Embed,
+                    });
+                    cursor = close_end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+
+                let form_body_start = if legacy {
+                    at_line_start
+                        .then(|| wikidot_form_opener_body_start(syntax, cursor))
+                        .flatten()
+                } else {
+                    only_line_indent
+                        .then(|| wikijump_form_opener_body_start(syntax, cursor))
+                        .flatten()
+                };
+                if let Some(body_start) = form_body_start
+                    && let Some((close_start, close_end)) =
+                        next_closer(&closers.form, &mut form_ci, body_start)
+                {
+                    blocks.push(OpaqueBlock {
+                        full: cursor..close_end,
+                        body: body_start..close_start,
+                        kind: OpaqueKind::Form,
+                    });
+                    cursor = close_end;
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+
+                if at_line_start && exact_marker_at(syntax, cursor, "[[bibliography]]") {
+                    bibliography_depth += 1;
+                    cursor += "[[bibliography]]".len();
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+                if at_line_start
+                    && bibliography_depth > 0
+                    && exact_marker_at(syntax, cursor, "[[/bibliography]]")
+                {
+                    bibliography_depth -= 1;
+                    cursor += "[[/bibliography]]".len();
+                    after_at = false;
+                    after_footnote_close = false;
+                    only_line_indent = false;
+                    continue;
+                }
+                if legacy
+                    && !closers.html.is_empty()
+                    && bytes[cursor..].starts_with(b"[[/footnote")
+                    && let Some(end) = footnote_close_end(
+                        cursor,
+                        &mut open_brackets,
+                        &mut close_brackets,
+                    )
+                {
+                    cursor = end;
+                    after_at = false;
+                    after_footnote_close = true;
+                    only_line_indent = false;
+                    continue;
+                }
+                after_at = false;
+                after_footnote_close = false;
+                only_line_indent = false;
+                cursor += 1;
+            }
+            b'\n' => {
+                after_at = false;
+                after_footnote_close = false;
+                only_line_indent = true;
+                line_starts_with_quote = false;
+                cursor += 1;
+            }
+            b' ' | b'\t' => {
+                after_at = false;
+                cursor += 1;
+            }
+            byte => {
+                if only_line_indent && byte == b'>' {
+                    line_starts_with_quote = true;
+                }
+                after_at = false;
+                after_footnote_close = false;
+                only_line_indent = false;
+                cursor += 1;
+            }
+        }
+    }
+
     blocks
 }
 
-fn range_list_contains(ranges: &[Range<usize>], pos: usize) -> bool {
-    let index = ranges.partition_point(|range| range.end <= pos);
-    ranges.get(index).is_some_and(|range| range.start <= pos)
-}
-
-fn collect_html_opaque_blocks(
+fn bracket_head_end(
     syntax: &str,
-    code_ranges: &[Range<usize>],
-    blocks: &mut Vec<OpaqueBlock>,
-) {
-    if !contains_ascii_ci(syntax, b"[[html") || !contains_ascii_ci(syntax, b"[[/html]]") {
-        return;
-    }
+    start: usize,
+    tag: &str,
+    rbrackets: &mut NextBytesCursor<'_>,
+) -> Option<usize> {
     let bytes = syntax.as_bytes();
-    let mut bibliography_depth = 0usize;
-    let mut index = 0usize;
-    while index < syntax.len() {
-        let line_start = index == 0 || bytes[index - 1] == b'\n';
-        if line_start && !range_list_contains(code_ranges, index) {
-            if bibliography_depth == 0
-                && let Some(opener_end) = html_opener_end(syntax, index)
-                && let Some(closer_start) =
-                    find_ascii_ci(syntax, opener_end, b"[[/html]]")
-            {
-                let closer_end = closer_start + "[[/html]]".len();
-                blocks.push(OpaqueBlock {
-                    full: index..closer_end,
-                    body: opener_end..closer_start,
-                    kind: OpaqueKind::Html,
-                });
-                index = closer_end;
-                continue;
-            }
-            if exact_marker_at(syntax, index, "[[bibliography]]") {
-                bibliography_depth += 1;
-                index += "[[bibliography]]".len();
-                continue;
-            }
-            if bibliography_depth > 0
-                && exact_marker_at(syntax, index, "[[/bibliography]]")
-            {
-                bibliography_depth -= 1;
-                index += "[[/bibliography]]".len();
-                continue;
-            }
-        }
-        index = syntax[index..]
-            .find('\n')
-            .map_or(syntax.len(), |rel| index + rel + 1);
-    }
-}
-
-fn html_opener_end(syntax: &str, start: usize) -> Option<usize> {
-    let rest = syntax.get(start..)?;
-    if !rest
-        .get(..6)
-        .is_some_and(|head| head.eq_ignore_ascii_case("[[html"))
+    let name_end = start + 2 + tag.len();
+    if !syntax
+        .get(start + 2..name_end)
+        .is_some_and(|name| name.eq_ignore_ascii_case(tag))
     {
         return None;
     }
-    let after = rest.as_bytes().get(6).copied()?;
-    if rest[6..].starts_with("]]") {
-        return Some(start + 8);
+    if syntax[name_end..].starts_with("]]") {
+        return Some(name_end + 2);
     }
-    if !after.is_ascii_whitespace() {
+    if !bytes.get(name_end).is_some_and(u8::is_ascii_whitespace) {
         return None;
     }
-    let close = rest[6..].find("]]")?;
-    let head = &rest[6..6 + close];
-    (!head.contains(']')).then_some(start + 6 + close + 2)
+    let close = rbrackets.next_at(name_end)?;
+    (bytes.get(close + 1) == Some(&b']')).then_some(close + 2)
+}
+
+fn wikidot_embed_opener_end(syntax: &str, start: usize) -> Option<usize> {
+    for tag in ["[[embed]]", "[[embedvideo]]", "[[embedaudio]]"] {
+        let end = start + tag.len();
+        if syntax
+            .get(start..end)
+            .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+        {
+            return Some(end);
+        }
+    }
+    None
+}
+
+fn is_valid_wikidot_math_head(text: &str) -> bool {
+    let mut rest = text.trim();
+    if rest.is_empty() {
+        return true;
+    }
+
+    if rest
+        .bytes()
+        .next()
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        let length = rest
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        let after = &rest[length..];
+        if after.is_empty() {
+            return true;
+        }
+        if after.starts_with(is_math_head_whitespace) {
+            rest = after;
+        }
+    }
+
+    loop {
+        rest = rest.trim_start_matches(is_math_head_whitespace);
+        if rest.is_empty() {
+            return true;
+        }
+        let key_length = rest.bytes().take_while(u8::is_ascii_alphanumeric).count();
+        if key_length == 0 {
+            return false;
+        }
+        rest = &rest[key_length..];
+        let Some(after_eq) = rest.strip_prefix("=\"") else {
+            return false;
+        };
+        let Some(end) = after_eq.find('"') else {
+            return false;
+        };
+        rest = &after_eq[end + 1..];
+        if !rest.is_empty() && !rest.starts_with(is_math_head_whitespace) {
+            return false;
+        }
+    }
+}
+
+fn is_math_head_whitespace(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r')
+}
+
+fn wikidot_form_opener_body_start(syntax: &str, start: usize) -> Option<usize> {
+    let end = start + "[[form]]".len();
+    if !syntax
+        .get(start..end)
+        .is_some_and(|head| head.eq_ignore_ascii_case("[[form]]"))
+    {
+        return None;
+    }
+    let bytes = syntax.as_bytes();
+    let mut pos = end;
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        if bytes[pos] == b'\n' {
+            return Some(pos + 1);
+        }
+        pos += 1;
+    }
+    None
+}
+
+fn wikijump_form_opener_body_start(syntax: &str, start: usize) -> Option<usize> {
+    let opener = "[[form]]";
+    if !syntax[start..].starts_with(opener) {
+        return None;
+    }
+    let bytes = syntax.as_bytes();
+    let mut pos = start + opener.len();
+    while bytes.get(pos).is_some_and(|b| matches!(b, b' ' | b'\t')) {
+        pos += 1;
+    }
+    match bytes.get(pos) {
+        Some(b'\n') => Some(pos + 1),
+        Some(b'\r') => Some(pos + 1 + usize::from(bytes.get(pos + 1) == Some(&b'\n'))),
+        _ => None,
+    }
+}
+
+fn footnote_close_end(
+    cursor: usize,
+    open_brackets: &mut NextBytesCursor<'_>,
+    close_brackets: &mut NextBytesCursor<'_>,
+) -> Option<usize> {
+    let close = close_brackets.next_at(cursor + "[[/footnote".len())?;
+    if open_brackets
+        .next_at(cursor + 2)
+        .is_some_and(|open| open < close)
+    {
+        return None;
+    }
+    Some(close + 2)
 }
 
 fn exact_marker_at(syntax: &str, start: usize, marker: &str) -> bool {
@@ -426,166 +1149,69 @@ fn exact_marker_at(syntax: &str, start: usize, marker: &str) -> bool {
         && (after.is_empty() || after.as_bytes()[0].is_ascii_whitespace())
 }
 
-fn collect_form_opaque_blocks(
-    syntax: &str,
-    blocked: &[Range<usize>],
-    blocks: &mut Vec<OpaqueBlock>,
-) {
-    if !syntax.contains("[[form]]") || !contains_ascii_ci(syntax, b"\n[[/form]]") {
-        return;
-    }
-    let bytes = syntax.as_bytes();
-    let mut cursor = 0usize;
-    while cursor < syntax.len() {
-        let line_end = syntax[cursor..]
-            .find('\n')
-            .map_or(syntax.len(), |rel| cursor + rel);
-        if syntax[cursor..].starts_with("[[form]]")
-            && !range_list_contains(blocked, cursor)
-        {
-            let mut pos = cursor + "[[form]]".len();
-            while pos < line_end && bytes[pos].is_ascii_whitespace() {
-                pos += 1;
-            }
-            if pos == line_end && line_end < syntax.len() {
-                let body_start = line_end + 1;
-                if let Some(closer_start) = find_form_closer(syntax, body_start, blocked)
-                {
-                    let closer_end = closer_start + "[[/form]]".len();
-                    blocks.push(OpaqueBlock {
-                        full: cursor..closer_end,
-                        body: body_start..closer_start,
-                        kind: OpaqueKind::Form,
-                    });
-                    cursor = closer_end;
-                    continue;
-                }
-            }
-        }
-        cursor = if line_end < syntax.len() {
-            line_end + 1
-        } else {
-            syntax.len()
-        };
+fn angle_opener_len(rest: &[u8]) -> Option<usize> {
+    let rest = rest.strip_prefix(b"@")?;
+    if rest.starts_with(b"<") {
+        Some(2)
+    } else if rest.starts_with(LEFT_GUILLEMET_SENTINEL_STR.as_bytes()) {
+        Some(1 + LEFT_GUILLEMET_SENTINEL_STR.len())
+    } else {
+        None
     }
 }
 
-fn find_form_closer(
-    syntax: &str,
+fn angle_closer_len(rest: &[u8]) -> Option<usize> {
+    let bracket = if rest.starts_with(b">") {
+        1
+    } else if rest.starts_with(RIGHT_GUILLEMET_SENTINEL_STR.as_bytes()) {
+        RIGHT_GUILLEMET_SENTINEL_STR.len()
+    } else {
+        return None;
+    };
+    (rest.get(bracket) == Some(&b'@')).then_some(bracket + 1)
+}
+
+fn scan_angle_end(
+    bytes: &[u8],
     from: usize,
-    blocked: &[Range<usize>],
+    limit: usize,
+    unclosed_limit: &mut usize,
 ) -> Option<usize> {
-    let bytes = syntax.as_bytes();
-    let mut search = from;
-    while let Some(rel) = syntax[search..].find("\n[[/") {
-        let close_start = search + rel + 1;
-        let close_end = close_start + "[[/form]]".len();
-        if syntax
-            .get(close_start..close_end)
-            .is_some_and(|head| head.eq_ignore_ascii_case("[[/form]]"))
-        {
-            let at_eol = bytes
-                .get(close_end)
-                .is_none_or(|byte| matches!(byte, b'\n' | b'\r'));
-            if at_eol && !range_list_contains(blocked, close_start) {
-                return Some(close_start);
-            }
-            search = close_end;
-        } else {
-            search = close_start + 3;
-        }
+    if from < *unclosed_limit {
+        return None;
     }
-    None
-}
-
-fn collect_comment_opaque_blocks(
-    syntax: &str,
-    blocked: &[Range<usize>],
-    blocks: &mut Vec<OpaqueBlock>,
-) {
-    if !syntax.contains("[!--") || !syntax.contains("--]") {
-        return;
-    }
-    let bytes = syntax.as_bytes();
-    let mut index = 0usize;
-    let mut block_idx = 0usize;
-    let mut after_at = false;
-    while index < bytes.len() {
-        while blocked
-            .get(block_idx)
-            .is_some_and(|range| range.end <= index)
-        {
-            block_idx += 1;
-        }
-        if let Some(range) = blocked.get(block_idx).filter(|range| range.start <= index) {
-            index = range.end;
-            after_at = false;
-            continue;
-        }
-        let next_blocked = blocked
-            .get(block_idx)
-            .map_or(bytes.len(), |range| range.start);
-        if index + 2 <= next_blocked && &bytes[index..index + 2] == b"@<" {
-            if let Some(close_end) = scan_angle_end(bytes, index + 2, next_blocked) {
-                index = close_end;
-                after_at = false;
-                continue;
-            }
-        } else if !after_at
-            && index + 2 <= next_blocked
-            && &bytes[index..index + 2] == b"@@"
-        {
-            if let Some(close_end) = scan_double_at_end(bytes, index + 2, next_blocked) {
-                index = close_end;
-                after_at = true;
-                continue;
-            }
-        } else if index + 4 <= next_blocked && &bytes[index..index + 4] == b"[!--" {
-            let mut search = index + 4;
-            let mut found = None;
-            while let Some(rel) = memchr::memmem::find(&bytes[search..], b"--]") {
-                let close = search + rel;
-                if !range_list_contains(blocked, close) {
-                    found = Some(close);
-                    break;
-                }
-                search = close + 3;
-            }
-            if let Some(close) = found {
-                let end = close + 3;
-                blocks.push(OpaqueBlock {
-                    full: index..end,
-                    body: index + 4..close,
-                    kind: OpaqueKind::Comment,
-                });
-                index = end;
-                after_at = false;
-                continue;
-            }
-            break;
-        }
-        after_at = bytes[index] == b'@';
-        index += 1;
-    }
-}
-
-fn scan_angle_end(bytes: &[u8], from: usize, limit: usize) -> Option<usize> {
     let mut index = from;
     while index < limit {
+        note_scan_step(1);
         if matches!(bytes[index], b'\n' | b'\r' | 0x1f) {
+            *unclosed_limit = index;
             return None;
         }
-        if index + 2 <= limit && &bytes[index..index + 2] == b">@" {
-            return Some(index + 2);
+        if let Some(len) = angle_closer_len(&bytes[index..limit]) {
+            return Some(index + len);
         }
         index += 1;
     }
+    *unclosed_limit = limit;
     None
 }
 
-fn scan_double_at_end(bytes: &[u8], from: usize, limit: usize) -> Option<usize> {
+fn scan_double_at_end(
+    bytes: &[u8],
+    from: usize,
+    limit: usize,
+    unclosed_angle_limit: &mut usize,
+) -> Option<usize> {
     let mut index = from;
     while index < limit {
+        note_scan_step(1);
+        if let Some(len) = angle_opener_len(&bytes[index..limit])
+            && let Some(close_end) =
+                scan_angle_end(bytes, index + len, limit, unclosed_angle_limit)
+        {
+            index = close_end;
+            continue;
+        }
         if index + 2 <= limit && &bytes[index..index + 2] == b"@@" {
             return Some(index + 2);
         }
@@ -607,18 +1233,37 @@ fn find_raw_block_bodies(
     syntax: &str,
     opaque: &[Range<usize>],
     raw_spans: &[RawSpan],
+    raw_closers: &[(usize, usize)],
 ) -> Vec<Range<usize>> {
-    if !contains_ascii_ci(syntax, b"[[raw") || !contains_ascii_ci(syntax, b"[[/raw]]") {
+    if raw_closers.is_empty() {
         return Vec::new();
     }
-    let raw_ranges: Vec<Range<usize>> =
-        raw_spans.iter().map(|span| span.start..span.end).collect();
     let bytes = syntax.as_bytes();
     let mut bodies = Vec::new();
     let mut cursor = 0usize;
+    let mut opaque_idx = 0usize;
+    let mut raw_idx = 0usize;
+    let mut closer_idx = 0usize;
+
     while let Some(rel) = memchr::memmem::find(&bytes[cursor..], b"[[") {
+        note_scan_step(1);
         let start = cursor + rel;
-        if range_list_contains(opaque, start) || range_list_contains(&raw_ranges, start) {
+        while opaque
+            .get(opaque_idx)
+            .is_some_and(|range| range.end <= start)
+        {
+            opaque_idx += 1;
+        }
+        while raw_spans.get(raw_idx).is_some_and(|span| span.end <= start) {
+            raw_idx += 1;
+        }
+        if opaque
+            .get(opaque_idx)
+            .is_some_and(|range| range.start <= start)
+            || raw_spans
+                .get(raw_idx)
+                .is_some_and(|span| span.start <= start)
+        {
             cursor = start + 2;
             continue;
         }
@@ -626,9 +1271,11 @@ fn find_raw_block_bodies(
             cursor = start + 2;
             continue;
         };
-        if let Some(closer_start) = find_ascii_ci(syntax, opener_end, b"[[/raw]]") {
+        if let Some((closer_start, closer_end)) =
+            next_closer(raw_closers, &mut closer_idx, opener_end)
+        {
             bodies.push(opener_end..closer_start);
-            cursor = closer_start + "[[/raw]]".len();
+            cursor = closer_end;
         } else {
             break;
         }
@@ -679,6 +1326,24 @@ fn build_hazards(
                     &["/html", "code", "/code", "gallery"],
                 );
             }
+            OpaqueKind::Math => {
+                mark_tag_hazards(
+                    text,
+                    block.body.clone(),
+                    encoded,
+                    &mut hazards,
+                    &["/math", "code", "/code"],
+                );
+            }
+            OpaqueKind::Embed => {
+                mark_tag_hazards(
+                    text,
+                    block.body.clone(),
+                    encoded,
+                    &mut hazards,
+                    &["/embed", "/embedvideo", "/embedaudio"],
+                );
+            }
             OpaqueKind::Form => {
                 mark_tag_hazards(
                     text,
@@ -695,6 +1360,13 @@ fn build_hazards(
                     encoded,
                     &mut hazards,
                     &["--]", "@<", "@@"],
+                );
+                mark_tag_hazards(
+                    text,
+                    block.body.clone(),
+                    encoded,
+                    &mut hazards,
+                    &["code", "/code"],
                 );
             }
         }
@@ -774,19 +1446,6 @@ fn mark_literal_hazards(
             cursor = start + 1;
         }
     }
-}
-
-fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
-    find_ascii_ci(haystack, 0, needle).is_some()
-}
-
-fn find_ascii_ci(haystack: &str, from: usize, needle: &[u8]) -> Option<usize> {
-    haystack
-        .as_bytes()
-        .get(from..)?
-        .windows(needle.len())
-        .position(|window| window.eq_ignore_ascii_case(needle))
-        .map(|rel| from + rel)
 }
 
 fn is_double_at_raw_breaker(character: char) -> bool {

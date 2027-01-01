@@ -2004,6 +2004,7 @@ mod tests {
         let two_probes = 2 * "[[#ifexpr ".len();
         for (source, remaining) in [
             ("[[#if [[a href=x]]", two_probes),
+            ("[[#ifexpr [[a]]", two_probes - 1),
             ("[[#ifexpr [[a]]", two_probes),
             ("[[#ifexpr [[a]]", two_probes + "[[a]".len()),
             ("[[#expr x", 0),

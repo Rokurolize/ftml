@@ -25,6 +25,7 @@ use super::{
 };
 use crate::delayed::DelayedElement;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
+use crate::settings::WikitextMode;
 use crate::tree::{Alignment, AttributeMap, PartialElement, WikidotBlockShell};
 use std::num::NonZeroU32;
 
@@ -103,7 +104,9 @@ pub fn parse_alignment_block<'r, 't>(
     assert!(!flag_score, "Alignment block doesn't allow score flag");
     assert_block_name(block_rule, name);
 
-    if parser.wikidot_footnote_zone_blocks(opener_start) {
+    if parser.wikidot_footnote_zone_blocks(opener_start)
+        && parser.settings().mode != WikitextMode::List
+    {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 

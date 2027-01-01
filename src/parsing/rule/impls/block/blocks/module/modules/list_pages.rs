@@ -19,6 +19,7 @@
  */
 
 use super::prelude::*;
+use std::borrow::Cow;
 
 pub const MODULE_LIST_PAGES: ModuleRule = ModuleRule {
     name: "module-list-pages",
@@ -45,5 +46,6 @@ fn parse_fn<'r, 't>(
     ok!(false; Module::ListPages {
         arguments: arguments.into_raw_vec(),
         body,
+        legacy_tail: Cow::Borrowed(""),
     })
 }

@@ -318,7 +318,7 @@ pub(super) fn consume_header_once<'r, 't>(
             content_start,
         )
     {
-        if heading.has_toc {
+        if heading.has_toc && parser.settings().register_headings_in_toc {
             parser.push_table_of_contents_entry(heading.level, &[]);
             let empty_heading = Element::Container(Box::new(Container::new(
                 ctype,
@@ -367,7 +367,7 @@ pub(super) fn consume_header_once<'r, 't>(
         }
     }
 
-    if heading.has_toc {
+    if heading.has_toc && parser.settings().register_headings_in_toc {
         match &toc_elements {
             Some(toc) => parser.push_table_of_contents_entry(heading.level, toc),
             None => {
@@ -418,8 +418,7 @@ pub(super) fn consume_header_once<'r, 't>(
 
     if parser.settings().layout.legacy() {
         elements = hoist_heading_explicit_lists(elements);
-        let toc_id = heading
-            .has_toc
+        let toc_id = (heading.has_toc && parser.settings().register_headings_in_toc)
             .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len() - 1)));
         elements = split_wikidot_heading_error_blocks(elements, heading, &toc_id);
         elements = split_wikidot_heading_aligned_images(elements, heading, toc_id);
@@ -792,8 +791,7 @@ fn collect_split_wikidot_heading<'r, 't>(
             same_line_closer,
             collect_collapsible_toc(parser, same_line_closer),
         );
-        let id = heading
-            .has_toc
+        let id = (heading.has_toc && parser.settings().register_headings_in_toc)
             .then(|| Cow::Owned(format!("toc{}", parser.table_of_contents_len())));
         parser.set_wikidot_heading_reopen(Some((
             head,

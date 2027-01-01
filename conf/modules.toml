@@ -11,6 +11,9 @@ includeHidden = { type = "bool", default = false }
 [CSS]
 body = "raw"
 
+[CountPages]
+body = "raw"
+
 [Join]
 body = "none"
 html-attributes = true

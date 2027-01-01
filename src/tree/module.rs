@@ -66,6 +66,12 @@ pub enum Module<'t> {
     ListPages {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
+        legacy_tail: Cow<'t, str>,
+    },
+
+    CountPages {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
     },
 
     /// A body-bearing module whose execution belongs to the application layer.
@@ -131,6 +137,12 @@ enum ModuleSer<'a, 't> {
     ListPages {
         arguments: &'a [RawModuleArgument<'t>],
         body: &'a Cow<'t, str>,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        legacy_tail: &'a Cow<'t, str>,
+    },
+    CountPages {
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
     },
     Runtime {
         name: &'a Cow<'t, str>,
@@ -177,6 +189,12 @@ enum ModuleTaggedDe<'t> {
         attributes: AttributeMap<'t>,
     },
     ListPages {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+        #[serde(default)]
+        legacy_tail: Cow<'t, str>,
+    },
+    CountPages {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
     },
@@ -236,8 +254,17 @@ impl Serialize for Module<'_> {
                 button_text,
                 attributes,
             },
-            Module::ListPages { arguments, body } => {
-                ModuleSer::ListPages { arguments, body }
+            Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            } => ModuleSer::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            },
+            Module::CountPages { arguments, body } => {
+                ModuleSer::CountPages { arguments, body }
             }
             Module::Runtime {
                 name,
@@ -289,8 +316,17 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
                 button_text,
                 attributes,
             }),
-            ModuleDe::Tagged(ModuleTaggedDe::ListPages { arguments, body }) => {
-                Ok(Module::ListPages { arguments, body })
+            ModuleDe::Tagged(ModuleTaggedDe::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            }) => Ok(Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            }),
+            ModuleDe::Tagged(ModuleTaggedDe::CountPages { arguments, body }) => {
+                Ok(Module::CountPages { arguments, body })
             }
             ModuleDe::Tagged(ModuleTaggedDe::Runtime {
                 name,
@@ -417,7 +453,16 @@ impl Module<'_> {
                 button_text: option_string_to_owned(button_text),
                 attributes: attributes.to_owned(),
             },
-            Module::ListPages { arguments, body } => Module::ListPages {
+            Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            } => Module::ListPages {
+                arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
+                body: string_to_owned(body),
+                legacy_tail: string_to_owned(legacy_tail),
+            },
+            Module::CountPages { arguments, body } => Module::CountPages {
                 arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
                 body: string_to_owned(body),
             },
@@ -510,6 +555,14 @@ mod tests {
                     value: Cow::Borrowed("1"),
                 }],
                 body: Cow::Borrowed("%%title%%"),
+                legacy_tail: Cow::Borrowed(" tail"),
+            },
+            Module::CountPages {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("category"),
+                    value: Cow::Borrowed("*"),
+                }],
+                body: Cow::Borrowed("%%total%%"),
             },
             Module::Runtime {
                 name: Cow::Borrowed("CountPages"),

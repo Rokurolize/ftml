@@ -205,7 +205,9 @@ Section two
             .iter()
             .find_map(|element| match element {
                 Element::Module(module) => match module.as_ref() {
-                    Module::ListPages { arguments, body } => Some((arguments, body)),
+                    Module::ListPages {
+                        arguments, body, ..
+                    } => Some((arguments, body)),
                     _ => None,
                 },
                 _ => None,
@@ -249,7 +251,9 @@ Section two
             .expect("owned tree should preserve the ListPages module");
         assert_eq!(owned_module.name(), "ListPages");
         match owned_module {
-            Module::ListPages { arguments, body } => {
+            Module::ListPages {
+                arguments, body, ..
+            } => {
                 assert_eq!(arguments[1].name.as_ref(), "tag");
                 assert_eq!(arguments[1].value.as_ref(), "+scp");
                 assert!(body.contains("%%title_linked%%"));

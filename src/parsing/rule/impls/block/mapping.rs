@@ -20,7 +20,7 @@
 
 use super::{BlockRule, blocks::*};
 use crate::layout::Layout;
-use std::collections::HashMap;
+use crate::parsing::parser::FastMemoMap;
 use std::sync::LazyLock;
 use unicase::UniCase;
 
@@ -98,7 +98,7 @@ pub const BLOCK_RULES: [BlockRule; 71] = [
     BLOCK_VIDEO,
 ];
 
-pub type BlockRuleMap = HashMap<UniCase<&'static str>, &'static BlockRule>;
+pub type BlockRuleMap = FastMemoMap<UniCase<&'static str>, &'static BlockRule>;
 
 pub static BLOCK_RULE_MAP: LazyLock<BlockRuleMap> =
     LazyLock::new(|| build_block_rule_map(&BLOCK_RULES));
@@ -181,7 +181,7 @@ fn wikidot_supports_block_name(name: &str) -> bool {
 }
 
 fn build_block_rule_map(block_rules: &'static [BlockRule]) -> BlockRuleMap {
-    let mut map = HashMap::new();
+    let mut map = BlockRuleMap::default();
 
     for block_rule in block_rules {
         assert!(

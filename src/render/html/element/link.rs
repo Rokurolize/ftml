@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::container::resource::InlineResources;
 use super::prelude::*;
 use crate::render::{ResourceUrl, UrlPolicyOutcome};
 use crate::tree::{
@@ -35,17 +36,29 @@ pub fn render_anchor(
     attributes: &AttributeMap,
     target: Option<AnchorTarget>,
 ) {
+    let resources = InlineResources::plan(ctx, elements);
+    if !resources.suppressed() {
+        render_anchor_with(ctx, &resources, attributes, target);
+    }
+}
+
+pub(super) fn render_anchor_with(
+    ctx: &mut HtmlContext,
+    resources: &InlineResources<'_>,
+    attributes: &AttributeMap,
+    target: Option<AnchorTarget>,
+) {
     debug!("Rendering anchor");
 
     let layout = ctx.layout();
     if layout == Layout::Wikidot {
-        render_wikidot_anchor(ctx, elements, attributes, target);
+        render_wikidot_anchor(ctx, resources, attributes, target);
         return;
     }
 
     let mut updated = None;
     if let Some(href) = attributes.get().get("href") {
-        let resolved = resolve_anchor_href(ctx, href);
+        let resolved = resolve_authored_url(ctx, href);
         if resolved.as_deref() != Some(href.as_ref()) {
             let mut map = attributes.clone();
             match resolved {
@@ -75,7 +88,7 @@ pub fn render_anchor(
             "rel" => "noopener noreferrer"; if opens_new_tab;;
             attributes,
         ))
-        .contents(elements);
+        .inner(|ctx| resources.render_all(ctx, false));
 }
 
 pub(super) fn render_wikidot_paragraph_anchor_iframe(
@@ -233,17 +246,17 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
 
 fn render_wikidot_anchor(
     ctx: &mut HtmlContext,
-    elements: &[Element],
+    resources: &InlineResources<'_>,
     attributes: &AttributeMap,
     target: Option<AnchorTarget>,
 ) {
+    let elements = resources.elements;
     let href = wikidot_anchor_href(ctx, attributes);
     if let Some((index, (user, show_avatar))) =
         elements.iter().enumerate().find_map(|(index, element)| {
             super::user::wikidot_anchor_user(ctx, element).map(|user| (index, user))
         })
     {
-        let (before, rest) = elements.split_at(index);
         {
             let mut tag = ctx.html().a();
             write_wikidot_anchor_attributes(
@@ -253,13 +266,11 @@ fn render_wikidot_anchor(
                 href.as_deref(),
             );
             tag.inner(|ctx| {
-                super::container::render_contents_dropping_final_break_newline(
-                    ctx, before,
-                );
+                resources.render(ctx, 0..index, true);
             });
         }
         super::user::render_wikidot_user_anchors(ctx, &user, show_avatar);
-        super::render_elements(ctx, &rest[1..]);
+        resources.render(ctx, index + 1..elements.len(), false);
         return;
     }
 
@@ -272,7 +283,7 @@ fn render_wikidot_anchor(
         {
             ctx.push_raw_str("</div></div><br />\n");
         }
-        super::container::render_contents_dropping_final_break_newline(ctx, elements);
+        resources.render_all(ctx, true);
     });
 }
 
@@ -419,12 +430,15 @@ fn wikidot_anchor_href<'a>(
     attributes: &'a AttributeMap,
 ) -> Option<Cow<'a, str>> {
     match attributes.get().get("href") {
-        Some(href) => resolve_anchor_href(ctx, href),
+        Some(href) => resolve_authored_url(ctx, href),
         None => Some(Cow::Borrowed("")),
     }
 }
 
-fn resolve_anchor_href<'a>(ctx: &HtmlContext, href: &'a str) -> Option<Cow<'a, str>> {
+pub(super) fn resolve_authored_url<'a>(
+    ctx: &HtmlContext,
+    href: &'a str,
+) -> Option<Cow<'a, str>> {
     let link = LinkLocation::Url(Cow::Borrowed(href));
     resolve_authored_link(ctx, &link, || Cow::Borrowed(href))
 }

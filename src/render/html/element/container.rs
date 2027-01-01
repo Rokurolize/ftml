@@ -18,7 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-mod resource;
+pub(super) mod resource;
 
 use super::iframe::{
     render_legacy_iframe, render_wikidot_heading_contents, render_wikidot_inline_html_run,
@@ -60,9 +60,12 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
-    if resource::render_embed_error_container(ctx, container)
-        || resource::render_resource_container(ctx, container)
-    {
+    if let Some(error) = resource::plan_embed_error_container(ctx, container) {
+        error.render(ctx);
+        return;
+    }
+
+    if resource::render_resource_container(ctx, container) {
         return;
     }
 
@@ -707,6 +710,24 @@ pub fn render_color(
     background: bool,
     elements: &[Element],
 ) {
+    let resources = resource::InlineResources::plan(ctx, elements);
+    if !resources.suppressed() {
+        render_color_with(ctx, color, background, |ctx| {
+            resources.render_all(ctx, color_drops_final_break(ctx, elements));
+        });
+    }
+}
+
+fn color_drops_final_break(ctx: &HtmlContext, elements: &[Element]) -> bool {
+    ctx.layout().legacy() && matches!(elements.last(), Some(Element::LineBreak))
+}
+
+fn render_color_with(
+    ctx: &mut HtmlContext,
+    color: &str,
+    background: bool,
+    render: impl FnMut(&mut HtmlContext),
+) {
     debug!("Rendering color container (color '{color}')");
 
     let property = if background {
@@ -726,13 +747,7 @@ pub fn render_color(
     ctx.html()
         .span()
         .attr(attr!("style" => &style))
-        .inner(|ctx| match elements.split_last() {
-            Some((Element::LineBreak, rest)) if ctx.layout().legacy() => {
-                render_elements(ctx, rest);
-                ctx.html().br();
-            }
-            _ => render_elements(ctx, elements),
-        });
+        .inner(render);
 }
 
 fn choose_id(ctx: &mut HtmlContext, tag_spec: &HtmlTag) -> Option<String> {

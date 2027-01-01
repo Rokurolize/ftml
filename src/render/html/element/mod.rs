@@ -68,9 +68,11 @@ use self::block_frame::{BlockFrame, render_block_frame};
 use self::button::render_standalone_button;
 use self::clear_float::render_clear_float;
 use self::collapsible::{Collapsible, render_collapsible, render_wikidot_frame_link};
+use self::container::resource::EmbedErrorBlock;
 use self::container::{render_color, render_container};
 use self::date::render_date;
 use self::definition_list::render_definition_list;
+use self::embed::layout::{plan_error_blocks, remove_suppressed_error_blocks};
 use self::embed::render_embed;
 use self::embed_video::render_embed_video;
 use self::file::render_file_link;
@@ -105,6 +107,7 @@ use crate::tree::{
     ColorElement, ContainerType, Element, ListItem, PartialElement, WikidotBlockCloseKind,
 };
 use ref_map::*;
+use std::borrow::Borrow;
 
 fn legacy_bare_text_block(element: &Element) -> bool {
     match element {
@@ -127,17 +130,31 @@ fn legacy_bare_text_block(element: &Element) -> bool {
 }
 
 pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
+    let errors = plan_error_blocks(ctx, elements);
+    if errors.iter().any(|(_, error)| error.suppressed()) {
+        let (siblings, errors) = remove_suppressed_error_blocks(elements, errors);
+        render_siblings(ctx, &siblings, &errors);
+    } else {
+        render_siblings(ctx, elements, &errors);
+    }
+}
+
+fn render_siblings<'t>(
+    ctx: &mut HtmlContext,
+    elements: &[impl Borrow<Element<'t>>],
+    errors: &[(usize, EmbedErrorBlock<'_>)],
+) {
     debug!("Rendering elements (length {})", elements.len());
 
+    let element_at = |index| elements.get(index).map(Borrow::borrow);
+    let mut errors = errors.iter().peekable();
     let mut index = 0;
     while index < elements.len() {
         crate::work::record_work(1);
-        match &elements[index] {
+        match elements[index].borrow() {
             Element::Text(_) => {
                 let legacy = ctx.layout().legacy();
-                let prev_element = index
-                    .checked_sub(1)
-                    .and_then(|previous| elements.get(previous));
+                let prev_element = index.checked_sub(1).and_then(element_at);
                 let prev_is_block =
                     legacy && prev_element.is_some_and(legacy_bare_text_block);
                 let prev_is_paragraph = legacy
@@ -154,28 +171,28 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                         Some(Element::LineBreak | Element::LineBreaks(_))
                     );
                 let mut run_end = index;
-                while matches!(elements.get(run_end + 1), Some(Element::Text(_))) {
+                while matches!(element_at(run_end + 1), Some(Element::Text(_))) {
                     run_end += 1;
                 }
-                let next_is_table = legacy
-                    && matches!(elements.get(run_end + 1), Some(Element::Table(_)));
+                let next_is_table =
+                    legacy && matches!(element_at(run_end + 1), Some(Element::Table(_)));
                 let next_is_collapsible = legacy
                     && matches!(
-                        elements.get(run_end + 1),
+                        element_at(run_end + 1),
                         Some(Element::Collapsible { .. })
                     );
                 let starts_with_newline = matches!(
-                    &elements[index],
+                    elements[index].borrow(),
                     Element::Text(text) if text.starts_with('\n')
                 );
                 let run_has_content = elements[index..=run_end].iter().any(
-                    |element| matches!(element, Element::Text(text) if !text.is_empty()),
+                    |element| matches!(element.borrow(), Element::Text(text) if !text.is_empty()),
                 );
                 if prev_is_block && run_has_content && !starts_with_newline {
                     ctx.push_raw('\n');
                 }
                 if run_end == index {
-                    let Element::Text(text) = &elements[index] else {
+                    let Element::Text(text) = elements[index].borrow() else {
                         unreachable!();
                     };
                     let mut run = text.as_ref();
@@ -205,7 +222,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 } else {
                     let mut run = String::new();
                     while index <= run_end {
-                        let Element::Text(text) = &elements[index] else {
+                        let Element::Text(text) = elements[index].borrow() else {
                             unreachable!();
                         };
                         run.push_str(text);
@@ -251,7 +268,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     let trailing =
                         match wikidot_bibliography_residual_crossing(bibliography) {
                             Some(WikidotBibliographyResidualCrossing::OuterTable) => {
-                                elements.get(index + 1).and_then(|next| match next {
+                                element_at(index + 1).and_then(|next| match next {
                                     Element::Container(container)
                                         if container.ctype()
                                             == ContainerType::Paragraph =>
@@ -264,7 +281,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                                 })
                             }
                             Some(WikidotBibliographyResidualCrossing::OuterList) => {
-                                elements.get(index + 1).and_then(|next| match next {
+                                element_at(index + 1).and_then(|next| match next {
                                     Element::Container(container)
                                         if container.ctype()
                                             == ContainerType::Paragraph =>
@@ -302,7 +319,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                         index += 1;
                     }
                 } else {
-                    let element = &elements[index];
+                    let element = elements[index].borrow();
                     render_element(ctx, element);
                     index += 1;
                 }
@@ -311,17 +328,23 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
             element => {
                 let prev_is_table = index
                     .checked_sub(1)
-                    .and_then(|i| elements.get(i))
+                    .and_then(element_at)
                     .is_some_and(|e| matches!(e, Element::Table(_)));
                 ctx.set_wikidot_prev_sibling_is_table(prev_is_table);
-                render_element(ctx, element);
+                if let Some((_, error)) =
+                    errors.next_if(|(position, _)| *position == index)
+                {
+                    error.render(ctx);
+                } else {
+                    render_element(ctx, element);
+                }
                 index += 1;
                 if ctx.layout().legacy()
                     && (matches!(
-                        (element, elements.get(index)),
+                        (element, element_at(index)),
                         (Element::HorizontalRule, Some(Element::HorizontalRule))
                     ) || matches!(
-                        (element, elements.get(index)),
+                        (element, element_at(index)),
                         (
                             Element::Math(prev_math),
                             Some(Element::Math(next_math)),
@@ -333,7 +356,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                             &next_math.latex_source,
                         )
                     ) || matches!(
-                        (element, elements.get(index)),
+                        (element, element_at(index)),
                         (Element::Container(prev), Some(Element::Container(next)))
                             if prev.ctype() == ContainerType::Paragraph
                                 && next.ctype() == ContainerType::Div

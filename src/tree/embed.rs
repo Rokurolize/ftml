@@ -86,6 +86,22 @@ pub struct EmbedCandidate<'t> {
     pub source: Cow<'t, str>,
     pub body: Cow<'t, str>,
     pub fallback: EmbedFallback,
+    #[serde(default, skip_serializing_if = "EmbedErrorSpacing::is_empty")]
+    pub error_spacing: EmbedErrorSpacing,
+}
+
+/// Authored boundaries trimmed when the standalone embed becomes an error block.
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct EmbedErrorSpacing {
+    pub space_before: bool,
+    pub space_after: bool,
+    pub paragraph_break_before: bool,
+}
+
+impl EmbedErrorSpacing {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl EmbedCandidate<'_> {
@@ -96,6 +112,7 @@ impl EmbedCandidate<'_> {
             source: string_to_owned(&self.source),
             body: string_to_owned(&self.body),
             fallback: self.fallback,
+            error_spacing: self.error_spacing,
         }
     }
 }

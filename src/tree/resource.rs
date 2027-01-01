@@ -25,6 +25,7 @@ pub enum ResourceRef<'a> {
         location: &'a LinkLocation<'a>,
         kind: LinkType,
     },
+    AnchorHref(&'a str),
     Gallery(&'a Gallery<'a>),
     Social(&'a SocialButtons),
     Code(&'a CodeBlock<'a>),
@@ -114,6 +115,9 @@ fn element_resource<'a>(element: &'a Element<'a>) -> Option<ResourceRef<'a>> {
             location: link,
             kind: *ltype,
         },
+        Element::Anchor { attributes, .. } => {
+            ResourceRef::AnchorHref(attributes.get().get("href")?)
+        }
         Element::Gallery(gallery) => ResourceRef::Gallery(gallery),
         Element::SocialButtons(social) => ResourceRef::Social(social),
         Element::TabView(items) => ResourceRef::TabView(items),

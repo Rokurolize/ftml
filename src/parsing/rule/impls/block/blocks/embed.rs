@@ -20,7 +20,9 @@
 
 use super::prelude::*;
 use crate::parsing::collect::{consume_valid_comment, is_table_column_token};
-use crate::tree::{AttributeMap, Embed, EmbedCandidate, EmbedFallback, EmbedKind};
+use crate::tree::{
+    AttributeMap, Embed, EmbedCandidate, EmbedErrorSpacing, EmbedFallback, EmbedKind,
+};
 use std::borrow::Cow;
 
 type EmbedBuilderFn = for<'p, 't> fn(
@@ -95,7 +97,10 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
 
     let body_start = parser.current().span_start();
     let body = parser.get_body_text(rule)?;
-    let source = &source[opener_start..parser.current().span_start()];
+    let opener_prefix = &source[..opener_start];
+    let closer_end = parser.current().span_start();
+    let closer_suffix = &source[closer_end..];
+    let source = &source[opener_start..closer_end];
     let body = if parser
         .fused_name_residual()
         .is_some_and(|position| position <= body_start)
@@ -124,6 +129,11 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
         source: Cow::Borrowed(source),
         body,
         fallback,
+        error_spacing: if fallback == EmbedFallback::ErrorBlock {
+            embed_error_spacing(opener_prefix, closer_suffix)
+        } else {
+            EmbedErrorSpacing::default()
+        },
     };
     let element = Element::Embed(Box::new(Embed::Candidate(candidate)));
     if fallback == EmbedFallback::ErrorBlock {
@@ -136,6 +146,20 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
         ))))
     } else {
         ok!(matches!(fallback, EmbedFallback::Iframe | EmbedFallback::SuppressedInline); element)
+    }
+}
+
+fn embed_error_spacing(before: &str, after: &str) -> EmbedErrorSpacing {
+    let before_line = before.trim_end_matches([' ', '\t']);
+    let previous_line = before_line
+        .strip_suffix("\r\n")
+        .or_else(|| before_line.strip_suffix(['\n', '\r']));
+    EmbedErrorSpacing {
+        space_before: before.ends_with([' ', '\t']),
+        space_after: after.starts_with([' ', '\t']),
+        paragraph_break_before: previous_line.is_some_and(|line| {
+            line.trim_end_matches([' ', '\t']).ends_with(['\n', '\r'])
+        }),
     }
 }
 

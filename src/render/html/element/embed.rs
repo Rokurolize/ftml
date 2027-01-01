@@ -18,6 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub(super) mod layout;
+
 use super::prelude::*;
 use crate::parsing::{WikidotEmbedBody, wikidot_embed_body};
 use crate::render::{EmbedPolicyOutcome, IframeResource};

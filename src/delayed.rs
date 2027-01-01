@@ -2105,6 +2105,32 @@ mod targeted_delayed_core_tests {
         ));
     }
 
+    #[test]
+    fn bound_list_row_exposes_authored_anchor_href() {
+        let source =
+            "[[a href=\"/local--files/p/a.png\"]]x[[/a]][[a name=\"mark\"]]y[[/a]]";
+        let input = DelayedInput::new(
+            source,
+            vec![InputSegment::text(0..source.len(), TextOrigin::Authored)],
+        )
+        .unwrap();
+        let page = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            WikitextMode::List,
+            crate::layout::Layout::Wikidot,
+        );
+        let bound = parse_delayed_list(&input, &page, &settings)
+            .unwrap()
+            .bind(&SlotBindings::empty())
+            .unwrap();
+        assert!(matches!(
+            bound.resources().as_slice(),
+            [crate::tree::ResourceRef::AnchorHref(
+                "/local--files/p/a.png"
+            )]
+        ));
+    }
+
     #[cfg(feature = "html")]
     #[test]
     fn bound_delayed_tree_renders_modules_through_render_handle() {

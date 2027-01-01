@@ -19,14 +19,35 @@
  */
 
 use super::prelude::*;
-use crate::render::ResolvedGalleryItem;
 use crate::tree::{Gallery, GalleryEntry, GalleryEntrySource, GallerySelection};
+
+struct GalleryItem {
+    link: Option<GalleryLink>,
+    image_url: String,
+    alt: String,
+}
+
+struct GalleryLink {
+    href: String,
+    target_blank: bool,
+}
 
 pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
     if let Some(items) =
         ctx.resource_policy()
             .resolve_gallery(gallery, ctx.info(), ctx.settings())
     {
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|item| GalleryItem {
+                link: Some(GalleryLink {
+                    href: item.href,
+                    target_blank: item.target_blank,
+                }),
+                image_url: item.image_url,
+                alt: item.alt,
+            })
+            .collect();
         render_gallery_items(ctx, gallery, &items);
         return;
     }
@@ -101,7 +122,7 @@ fn resolve_wikidot_entry(
     ctx: &HtmlContext,
     entry: &GalleryEntry<'_>,
     size: &str,
-) -> Option<ResolvedGalleryItem> {
+) -> Option<GalleryItem> {
     let source = unquoted_gallery_source(entry.image().source());
     let (star, body) = match source.strip_prefix('*') {
         Some(rest) => (true, rest),
@@ -144,39 +165,38 @@ fn resolve_wikidot_entry(
         }
     };
 
-    let (href, target_blank) = if external {
-        (full_url, star)
-    } else {
-        match entry.argument("link") {
-            Some(link) => {
-                let (link_star, link_body) = match link.strip_prefix('*') {
-                    Some(rest) => (true, rest),
-                    None => (false, link),
-                };
-                (link_body.to_owned(), star || link_star)
+    let link = if !external && let Some(link) = entry.argument("link") {
+        let link_body = link.strip_prefix('*');
+        super::link::resolve_authored_url(ctx, link_body.unwrap_or(link)).map(|href| {
+            GalleryLink {
+                href: wikidot_gallery_href(&href),
+                target_blank: star || link_body.is_some(),
             }
-            None => (full_url, star),
-        }
+        })
+    } else {
+        Some(GalleryLink {
+            href: wikidot_gallery_href(&full_url),
+            target_blank: star,
+        })
     };
-    let href = {
-        let probe = href.trim_start().to_ascii_lowercase();
-        if probe.starts_with("javascript:")
-            || probe.starts_with("vbscript:")
-            || probe.starts_with("data:")
-        {
-            "#".to_owned()
-        } else {
-            wikidot_gallery_uri_attr(&href)
-        }
-    };
-    let image_url = wikidot_gallery_uri_attr(&image_url);
 
-    Some(ResolvedGalleryItem {
-        href,
-        target_blank,
-        image_url,
+    Some(GalleryItem {
+        link,
+        image_url: wikidot_gallery_uri_attr(&image_url),
         alt: entry.argument("alt").unwrap_or_default().to_owned(),
     })
+}
+
+fn wikidot_gallery_href(href: &str) -> String {
+    let probe = href.trim_start().to_ascii_lowercase();
+    if probe.starts_with("javascript:")
+        || probe.starts_with("vbscript:")
+        || probe.starts_with("data:")
+    {
+        "#".to_owned()
+    } else {
+        wikidot_gallery_uri_attr(href)
+    }
 }
 
 fn render_wikidot_gallery(
@@ -195,7 +215,7 @@ fn render_wikidot_gallery(
     }
     let size = gallery_size(gallery);
     let attached = matches!(gallery.selection(), GallerySelection::CurrentPageFiles);
-    let items: Vec<ResolvedGalleryItem> = if attached {
+    let items: Vec<GalleryItem> = if attached {
         use crate::tree::ImageSize;
         let display = ImageSize::parse_wikidot(size).unwrap_or(ImageSize::Medium);
         ctx.current_page_images()
@@ -206,9 +226,11 @@ fn render_wikidot_gallery(
                     super::image::attachment_urls(ctx, file, None, Some(size))
                         .map(|(url, _)| url)
                 };
-                Some(ResolvedGalleryItem {
-                    href: resized(ImageSize::Medium)?,
-                    target_blank: false,
+                Some(GalleryItem {
+                    link: Some(GalleryLink {
+                        href: resized(ImageSize::Medium)?,
+                        target_blank: false,
+                    }),
                     image_url: resized(display)?,
                     alt: String::new(),
                 })
@@ -236,7 +258,7 @@ fn gallery_size(gallery: &Gallery<'_>) -> &'static str {
 fn render_gallery_items(
     ctx: &mut HtmlContext,
     gallery: &Gallery<'_>,
-    items: &[ResolvedGalleryItem],
+    items: &[GalleryItem],
 ) {
     let size = gallery_size(gallery);
     let attached = matches!(gallery.selection(), GallerySelection::CurrentPageFiles);
@@ -262,14 +284,16 @@ fn render_gallery_items(
                     .attr(attr!("class" => &item_class))
                     .inner(|ctx| {
                         ctx.push_raw_str("\n<table>\n<tr>\n<td>");
-                        ctx.push_raw_str("<a href=\"");
-                        ctx.push_escaped_wikidot_attribute(&item.href);
-                        if attached {
-                            ctx.push_raw_str("\">");
-                        } else if item.target_blank {
-                            ctx.push_raw_str("\" target=\"_blank\">");
-                        } else {
-                            ctx.push_raw_str("\" class=\"with-lb\">");
+                        if let Some(link) = &item.link {
+                            ctx.push_raw_str("<a href=\"");
+                            ctx.push_escaped_wikidot_attribute(&link.href);
+                            if attached {
+                                ctx.push_raw_str("\">");
+                            } else if link.target_blank {
+                                ctx.push_raw_str("\" target=\"_blank\">");
+                            } else {
+                                ctx.push_raw_str("\" class=\"with-lb\">");
+                            }
                         }
                         ctx.push_raw_str("<img src=\"");
                         ctx.push_escaped_wikidot_attribute(&item.image_url);
@@ -279,7 +303,10 @@ fn render_gallery_items(
                             ctx.push_raw_str("\" class=\"");
                             ctx.push_raw_str(&image_class);
                         }
-                        ctx.push_raw_str("\" /></a>");
+                        ctx.push_raw_str("\" />");
+                        if item.link.is_some() {
+                            ctx.push_raw_str("</a>");
+                        }
                         ctx.push_raw_str("</td>\n</tr>\n</table>\n");
                     });
             }

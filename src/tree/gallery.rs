@@ -159,7 +159,7 @@ impl<'de, 't> serde::Deserialize<'de> for Gallery<'t> {
                             "gallery entry does not match its authored source",
                         ));
                     }
-                    output.push(actual.into_gallery_entry());
+                    output.push(expected.to_owned());
                 }
                 GallerySelection::Explicit(output)
             }
@@ -184,30 +184,6 @@ impl GalleryArgumentData {
             source: Cow::Owned(self.source),
             name: Cow::Owned(self.name),
             value: Cow::Owned(self.value),
-        }
-    }
-}
-
-impl GalleryEntryData {
-    fn into_gallery_entry(self) -> GalleryEntry<'static> {
-        GalleryEntry {
-            source: Cow::Owned(self.source),
-            image: self.image.into_gallery_entry_source(),
-            arguments: self
-                .arguments
-                .into_iter()
-                .map(GalleryArgumentData::into_gallery_argument)
-                .collect(),
-        }
-    }
-}
-
-impl GalleryEntrySourceData {
-    fn into_gallery_entry_source(self) -> GalleryEntrySource<'static> {
-        match self {
-            Self::HttpUrl(source) => GalleryEntrySource::HttpUrl(Cow::Owned(source)),
-            Self::File(source) => GalleryEntrySource::File(Cow::Owned(source)),
-            Self::Inert(source) => GalleryEntrySource::Inert(Cow::Owned(source)),
         }
     }
 }
@@ -875,10 +851,7 @@ mod targeted_tests {
         entry["arguments"] =
             serde_json::json!([{"source": "alt=\"An \"", "name": "alt", "value": "An "}]);
         let restored: Gallery = serde_json::from_value(serialized.clone()).unwrap();
-        assert!(
-            matches!(restored.selection(), GallerySelection::Explicit(entries)
-            if entries[0].argument("alt") == Some("An "))
-        );
+        assert_eq!(restored, gallery);
         serialized["selection"]["entries"][0]["arguments"][0]["value"] =
             serde_json::json!("forged");
         assert!(serde_json::from_value::<Gallery>(serialized).is_err());
@@ -975,11 +948,6 @@ mod targeted_tests {
             serde_json::json!(SourceSha256::digest(trailing).to_hex());
         assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
 
-        assert_eq!(
-            GalleryEntrySourceData::Inert("javascript:alert(1)".to_owned())
-                .into_gallery_entry_source(),
-            GalleryEntrySource::Inert(Cow::Owned("javascript:alert(1)".to_owned())),
-        );
         assert_eq!(parse_gallery_head_arguments("[[gallery]]x", false), None);
         let arguments =
             parse_gallery_head_arguments("[[gallery size =  original]]", false)

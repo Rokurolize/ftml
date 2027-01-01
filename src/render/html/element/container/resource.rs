@@ -22,18 +22,138 @@ use super::super::embed::{
     EmbedOutput, resolve_embed_candidate, resolve_serialized_iframe,
 };
 use super::super::iframe::resolve_iframe_output;
+use super::super::link::render_anchor_with;
 use super::super::prelude::*;
 use super::{
+    color_drops_final_break, container_trailing_break_drops_newline, render_color_with,
     render_container_with, render_contents_dropping_final_break_newline,
     wikidot_iframe_break_tail, wikidot_inline_container_folds_html,
 };
 use crate::tree::{
-    Container, ContainerType, EMBED_NO_MATCH_MESSAGE, Embed, EmbedFallback,
+    AnchorTarget, AttributeMap, ColorElement, Container, ContainerType,
+    EMBED_NO_MATCH_MESSAGE, Embed, EmbedErrorSpacing, EmbedFallback,
 };
+use std::ops::Range;
 
-struct PlannedResource<'a> {
-    wrappers: Vec<&'a Container<'a>>,
-    output: EmbedOutput<'a>,
+enum InlineWrapper<'a> {
+    Container(&'a Container<'a>),
+    Anchor(&'a AttributeMap<'a>, Option<AnchorTarget>),
+    Color(&'a ColorElement<'a>),
+}
+
+enum PlannedResource<'a> {
+    Leaf(EmbedOutput<'a>),
+    Wrapper(InlineWrapper<'a>, InlineResources<'a>),
+}
+
+impl PlannedResource<'_> {
+    fn suppressed(&self) -> bool {
+        match self {
+            Self::Leaf(output) => matches!(output, EmbedOutput::Empty),
+            Self::Wrapper(_, children) => children.suppressed(),
+        }
+    }
+
+    fn breaks_paragraph(&self) -> bool {
+        match self {
+            Self::Leaf(output) => matches!(output, EmbedOutput::Error),
+            Self::Wrapper(InlineWrapper::Container(_), children) => {
+                children.elements.len() == 1 && children.plans[0].1.breaks_paragraph()
+            }
+            Self::Wrapper(_, _) => false,
+        }
+    }
+
+    fn render(&self, ctx: &mut HtmlContext) {
+        if self.suppressed() {
+            return;
+        }
+
+        match self {
+            Self::Leaf(output) => output.render(ctx, true),
+            Self::Wrapper(wrapper, children) => match wrapper {
+                InlineWrapper::Container(container) => {
+                    render_container_with(
+                        ctx,
+                        container,
+                        Some(&mut |ctx| {
+                            let drop_break = ctx.layout().legacy()
+                                && container_trailing_break_drops_newline(
+                                    container.ctype(),
+                                );
+                            children.render_all(ctx, drop_break);
+                        }),
+                    );
+                }
+                InlineWrapper::Anchor(attributes, target) => {
+                    render_anchor_with(ctx, children, attributes, *target);
+                }
+                InlineWrapper::Color(color) => {
+                    render_color_with(ctx, &color.color, color.background, |ctx| {
+                        children.render_all(
+                            ctx,
+                            color_drops_final_break(ctx, children.elements),
+                        );
+                    });
+                }
+            },
+        }
+    }
+}
+
+pub(in crate::render::html::element) struct InlineResources<'a> {
+    pub(in crate::render::html::element) elements: &'a [Element<'a>],
+    plans: Vec<(usize, PlannedResource<'a>)>,
+}
+
+impl<'a> InlineResources<'a> {
+    pub(in crate::render::html::element) fn plan(
+        ctx: &HtmlContext,
+        elements: &'a [Element<'a>],
+    ) -> Self {
+        let plans = elements
+            .iter()
+            .enumerate()
+            .filter_map(|(index, element)| {
+                plan_resource(ctx, element).map(|plan| (index, plan))
+            })
+            .collect();
+        Self { elements, plans }
+    }
+
+    pub(in crate::render::html::element) fn suppressed(&self) -> bool {
+        self.plans.len() == self.elements.len()
+            && !self.plans.is_empty()
+            && self.plans.iter().all(|(_, plan)| plan.suppressed())
+    }
+
+    pub(in crate::render::html::element) fn render_all(
+        &self,
+        ctx: &mut HtmlContext,
+        drop_break: bool,
+    ) {
+        self.render(ctx, 0..self.elements.len(), drop_break);
+    }
+
+    pub(in crate::render::html::element) fn render(
+        &self,
+        ctx: &mut HtmlContext,
+        range: Range<usize>,
+        drop_break: bool,
+    ) {
+        let start = self
+            .plans
+            .partition_point(|(index, _)| *index < range.start);
+        let end =
+            self.plans[start..].partition_point(|(index, _)| *index < range.end) + start;
+        render_planned_contents(
+            ctx,
+            self.elements,
+            range,
+            &self.plans[start..end],
+            drop_break,
+        );
+    }
 }
 
 fn is_inline_wrapper(ctype: ContainerType) -> bool {
@@ -86,10 +206,41 @@ fn render_wrappers(
     }
 }
 
-pub(super) fn render_embed_error_container(
-    ctx: &mut HtmlContext,
-    container: &Container,
-) -> bool {
+pub(in crate::render::html::element) struct EmbedErrorBlock<'a> {
+    container: &'a Container<'a>,
+    wrappers: Vec<&'a Container<'a>>,
+    output: EmbedOutput<'a>,
+    pub spacing: EmbedErrorSpacing,
+}
+
+impl EmbedErrorBlock<'_> {
+    pub fn suppressed(&self) -> bool {
+        matches!(self.output, EmbedOutput::Empty)
+    }
+
+    pub fn render(&self, ctx: &mut HtmlContext) {
+        match &self.output {
+            EmbedOutput::Error => render_container_with(
+                ctx,
+                self.container,
+                Some(&mut |ctx| {
+                    render_wrappers(ctx, &self.wrappers, &mut |ctx| {
+                        ctx.push_escaped_text(EMBED_NO_MATCH_MESSAGE);
+                    });
+                }),
+            ),
+            EmbedOutput::Empty => {}
+            output => {
+                render_wrappers(ctx, &self.wrappers, &mut |ctx| output.render(ctx, false))
+            }
+        }
+    }
+}
+
+pub(in crate::render::html::element) fn plan_embed_error_container<'a>(
+    ctx: &HtmlContext,
+    container: &'a Container<'a>,
+) -> Option<EmbedErrorBlock<'a>> {
     if container.ctype() != ContainerType::Div
         || !container
             .attributes()
@@ -97,57 +248,71 @@ pub(super) fn render_embed_error_container(
             .get("class")
             .is_some_and(|class| class == "error-block")
     {
-        return false;
+        return None;
     }
     let [element] = container.elements() else {
-        return false;
+        return None;
     };
     let (leaf, wrappers) = unwrap_inline(element);
     let Element::Embed(embed) = leaf else {
-        return false;
+        return None;
     };
     let Embed::Candidate(candidate) = embed.as_ref() else {
-        return false;
+        return None;
     };
-    if candidate.fallback != EmbedFallback::ErrorBlock {
-        return false;
-    }
-    match resolve_embed_candidate(ctx, candidate) {
-        EmbedOutput::Error => render_container_with(
-            ctx,
-            container,
-            Some(&mut |ctx| {
-                render_wrappers(ctx, &wrappers, &mut |ctx| {
-                    ctx.push_escaped_text(EMBED_NO_MATCH_MESSAGE);
-                });
-            }),
-        ),
-        EmbedOutput::Empty => {}
-        output => render_wrappers(ctx, &wrappers, &mut |ctx| output.render(ctx, false)),
-    }
-    true
+    (candidate.fallback == EmbedFallback::ErrorBlock).then(|| EmbedErrorBlock {
+        container,
+        wrappers,
+        output: resolve_embed_candidate(ctx, candidate),
+        spacing: candidate.error_spacing,
+    })
 }
 
 fn plan_resource<'a>(
     ctx: &HtmlContext,
     element: &'a Element<'a>,
-    paragraph: bool,
 ) -> Option<PlannedResource<'a>> {
-    let (leaf, wrappers) = if paragraph {
-        unwrap_inline(element)
-    } else {
-        (element, Vec::new())
-    };
-    let output = match leaf {
-        Element::Iframe { .. } => resolve_iframe_output(ctx, leaf),
+    let output = match element {
+        Element::Iframe { .. } => resolve_iframe_output(ctx, element),
         Element::Embed(embed) => match embed.as_ref() {
             Embed::Candidate(candidate) => resolve_embed_candidate(ctx, candidate),
             Embed::Iframe { url, html } => resolve_serialized_iframe(ctx, url, html),
             _ => return None,
         },
-        _ => return None,
+        _ => {
+            let (wrapper, elements) = match element {
+                Element::Container(container) if can_plan_inline(ctx, container) => {
+                    (InlineWrapper::Container(container), container.elements())
+                }
+                Element::Anchor {
+                    attributes,
+                    target,
+                    elements,
+                } => (
+                    InlineWrapper::Anchor(attributes, *target),
+                    elements.as_slice(),
+                ),
+                Element::Color(color) => {
+                    (InlineWrapper::Color(color), color.elements.as_slice())
+                }
+                _ => return None,
+            };
+            let children = InlineResources::plan(ctx, elements);
+            return (!children.plans.is_empty())
+                .then_some(PlannedResource::Wrapper(wrapper, children));
+        }
     };
-    Some(PlannedResource { wrappers, output })
+    Some(PlannedResource::Leaf(output))
+}
+
+fn can_plan_inline(ctx: &HtmlContext, container: &Container) -> bool {
+    is_inline_wrapper(container.ctype())
+        && !(ctx.layout().legacy()
+            && (wikidot_inline_container_folds_html(container)
+                || matches!(
+                    container.ctype(),
+                    ContainerType::Span | ContainerType::Size
+                ) && wikidot_iframe_break_tail(container.elements()).is_some()))
 }
 
 pub(super) fn render_resource_container(
@@ -155,35 +320,21 @@ pub(super) fn render_resource_container(
     container: &Container,
 ) -> bool {
     let paragraph = container.ctype() == ContainerType::Paragraph;
-    if !paragraph
-        && (!is_inline_wrapper(container.ctype())
-            || (ctx.layout().legacy()
-                && (wikidot_inline_container_folds_html(container)
-                    || matches!(
-                        container.ctype(),
-                        ContainerType::Span | ContainerType::Size
-                    ) && wikidot_iframe_break_tail(container.elements()).is_some())))
-    {
+    if !paragraph && !can_plan_inline(ctx, container) {
         return false;
     }
 
-    let elements = container.elements();
-    let plans: Vec<_> = elements
-        .iter()
-        .enumerate()
-        .filter_map(|(index, element)| {
-            plan_resource(ctx, element, paragraph).map(|plan| (index, plan))
-        })
-        .collect();
+    let InlineResources { elements, plans } =
+        InlineResources::plan(ctx, container.elements());
     if plans.is_empty() {
         return false;
     }
 
+    let mut start = 0;
+    let mut first_plan = 0;
     if paragraph {
-        let mut start = 0;
-        let mut first_plan = 0;
         for (position, (index, plan)) in plans.iter().enumerate() {
-            if !matches!(plan.output, EmbedOutput::Error) {
+            if !plan.breaks_paragraph() {
                 continue;
             }
             render_run(
@@ -194,37 +345,51 @@ pub(super) fn render_resource_container(
                 start != 0,
                 true,
             );
-            plan.output.render(ctx, false);
+            EmbedOutput::Error.render(ctx, false);
             start = index + 1;
             first_plan = position + 1;
         }
-        render_run(
-            ctx,
-            container,
-            start..elements.len(),
-            &plans[first_plan..],
-            start != 0,
-            false,
-        );
-    } else {
-        render_run(ctx, container, 0..elements.len(), &plans, false, false);
     }
+    render_run(
+        ctx,
+        container,
+        start..elements.len(),
+        &plans[first_plan..],
+        start != 0,
+        false,
+    );
     true
+}
+
+fn render_planned_contents(
+    ctx: &mut HtmlContext,
+    elements: &[Element],
+    range: Range<usize>,
+    plans: &[(usize, PlannedResource)],
+    drop_break: bool,
+) {
+    let mut start = range.start;
+    for (index, plan) in plans {
+        render_elements(ctx, &elements[start..*index]);
+        plan.render(ctx);
+        start = index + 1;
+    }
+    if drop_break {
+        render_contents_dropping_final_break_newline(ctx, &elements[start..range.end]);
+    } else {
+        render_elements(ctx, &elements[start..range.end]);
+    }
 }
 
 fn render_run(
     ctx: &mut HtmlContext,
     container: &Container,
-    range: std::ops::Range<usize>,
+    range: Range<usize>,
     plans: &[(usize, PlannedResource)],
     after_error: bool,
     before_error: bool,
 ) {
-    if plans.len() == range.len()
-        && plans
-            .iter()
-            .all(|(_, plan)| matches!(plan.output, EmbedOutput::Empty))
-    {
+    if plans.len() == range.len() && plans.iter().all(|(_, plan)| plan.suppressed()) {
         return;
     }
 
@@ -232,24 +397,13 @@ fn render_run(
     let bare = legacy && after_error;
     let render = &mut |ctx: &mut HtmlContext| {
         let output_start = ctx.buffer().len();
-        let mut start = range.start;
-        for (index, plan) in plans {
-            render_elements(ctx, &container.elements()[start..*index]);
-            if !matches!(plan.output, EmbedOutput::Empty) {
-                render_wrappers(ctx, &plan.wrappers, &mut |ctx| {
-                    plan.output.render(ctx, true)
-                });
-            }
-            start = index + 1;
-        }
-        if legacy && !bare {
-            render_contents_dropping_final_break_newline(
-                ctx,
-                &container.elements()[start..range.end],
-            );
-        } else {
-            render_elements(ctx, &container.elements()[start..range.end]);
-        }
+        render_planned_contents(
+            ctx,
+            container.elements(),
+            range.clone(),
+            plans,
+            legacy && !bare,
+        );
         if bare {
             let body = ctx.buffer();
             let run = &body[output_start..];

@@ -1,3 +1,6 @@
+#[path = "layout/tests.rs"]
+mod layout;
+
 #[path = "frames/tests.rs"]
 mod frames;
 
@@ -360,6 +363,68 @@ fn typed_gallery_arguments_are_shared_with_the_native_renderer() {
     );
     assert!(!resolved.body.contains("Blocked"), "{}", resolved.body);
     assert!(!resolved.body.contains("lightBox"), "{}", resolved.body);
+}
+
+#[test]
+fn cached_gallery_with_legacy_arguments_discovers_and_renders_canonical_entry() {
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokens = crate::tokenize(
+        "[[gallery]]\n: photo.png alt=\"An \"inner\" title\" link=\"/photo\"\n[[/gallery]]",
+    );
+    let (fresh, errors) = crate::parse(&tokens, &info, &settings).into();
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut legacy = serde_json::to_value(&fresh).unwrap();
+    let entry = &mut legacy["elements"][0]["data"]["selection"]["entries"][0];
+    assert!(entry.is_object(), "{entry:?}");
+    entry["arguments"] =
+        serde_json::json!([{"source": "alt=\"An \"", "name": "alt", "value": "An "}]);
+
+    let restored: SyntaxTree = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(restored.galleries(), fresh.galleries());
+    let body = HtmlRender.render(&fresh, &info, &settings).body;
+    assert!(
+        body.contains("alt=\"An &quot;inner&quot; title\""),
+        "{body}"
+    );
+    assert!(body.contains("href=\"/photo\""), "{body}");
+    assert_eq!(HtmlRender.render(&restored, &info, &settings).body, body);
+
+    legacy["elements"][0]["data"]["selection"]["entries"][0]["arguments"][0]["value"] =
+        serde_json::json!("forged");
+    assert!(serde_json::from_value::<SyntaxTree>(legacy).is_err());
+}
+
+#[test]
+fn native_gallery_applies_policy_to_authored_links() {
+    let body = render(
+        concat!(
+            "[[gallery]]\n",
+            ": p/a.png link=\"/deny\"\n",
+            ": p/b.png link=\"mailto:reader@example.test\"\n",
+            ": p/c.png link=\"/rewrite-to-mail\"\n",
+            ": p/d.png link=\"*/rewrite\"\n",
+            "[[/gallery]]",
+        ),
+        Layout::Wikidot,
+        &Policy {
+            urls: true,
+            no_mailto: true,
+            ..Policy::default()
+        },
+    )
+    .body;
+    for file in ["a.png", "b.png", "c.png"] {
+        assert!(
+            body.contains(&format!("<td><img src=\"/local--resized-images/p/{file}/")),
+            "{body}"
+        );
+    }
+    assert_eq!(body.matches("<a ").count(), 1, "{body}");
+    assert!(
+        body.contains("<a href=\"/link-policy\" target=\"_blank\">"),
+        "{body}"
+    );
 }
 
 #[test]

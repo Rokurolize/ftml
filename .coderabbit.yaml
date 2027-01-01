@@ -13,3 +13,8 @@ issue_enrichment:
         - "!no-plan"
   labeling:
     auto_apply_labels: true
+
+reviews:
+  path_filters:
+    - "!test/**"
+    - "!tests/fixtures/**"

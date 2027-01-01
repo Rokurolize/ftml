@@ -312,8 +312,8 @@ fn emit_gate(
     cursor: &mut usize,
     seams: &mut Vec<usize>,
 ) {
-    let open = &boundaries[0];
-    let close = boundaries.last().expect("gate closer");
+    let (open, rest) = boundaries.split_first().expect("gate opener");
+    let (close, nested) = rest.split_last().expect("gate closer");
     debug_assert!(close.close);
     if matches!(open.head, Head::Exhibit)
         || (matches!(open.head, Head::Div(_))
@@ -328,12 +328,8 @@ fn emit_gate(
         output.copy(source, *cursor..end);
         seams.push(output.text().len());
         if open.active {
-            let body_end = emit_literal_boundaries(
-                source,
-                &boundaries[1..boundaries.len() - 1],
-                output,
-                open.range.end,
-            );
+            let body_end =
+                emit_literal_boundaries(source, nested, output, open.range.end);
             output.copy(source, body_end..close.range.start);
         }
         seams.push(output.text().len());

@@ -168,6 +168,39 @@ fn include_lowering_checks_discontinuities_past_interior_closing_brackets() {
     }
 }
 
+#[test]
+fn include_lowering_advances_past_earlier_line_terminators() {
+    let source = root(concat!(
+        "[[include example |label=first%%v%%row]]\n",
+        "[[include example |label=second%%v%%row]]\r\n",
+        "[[include example |label=third%%v%%row]] \t\n",
+        "[[include example |label=fourth%%v%%row]] \t",
+    ))
+    .substitute_row_values(&[("v", "")], 512)
+    .unwrap();
+    assert!(source.scan_includes(&settings()).occurrences().is_empty());
+    let output = resolve(&source);
+    let wikitext = output.wikitext_for_parse();
+    let tokens = crate::tokenize(&wikitext);
+    assert!(
+        tokens
+            .tokens()
+            .iter()
+            .all(|token| token.token != Token::LeftBlock),
+        "{wikitext}"
+    );
+    let info = PageInfo::dummy();
+    let settings = settings();
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let text = TextRender.render(&tree, &info, &settings);
+    for label in ["firstrow", "secondrow", "thirdrow", "fourthrow"] {
+        assert!(
+            text.contains(&format!("[[include example |label={label}]]")),
+            "{text:?}"
+        );
+    }
+}
+
 fn assert_inert_structure(source: &ComposedSource, expected: &str) {
     assert_eq!(source.text(), expected);
     assert!(source.scan_includes(&settings()).occurrences().is_empty());

@@ -405,8 +405,12 @@ fn decomposed_preprocess_and_parse_converts_spans_against_preprocessed_text() {
     let page = PageInfo::dummy();
     let mut settings = settings();
     settings.max_work_units = Some(u64::MAX);
-    let (outcome, processed) =
-        preprocess_and_parse_with_processed(source, &page, &settings, &SHARED_HANDLE);
+    let (outcome, processed) = preprocess_and_parse_with_diagnostic_source(
+        source.to_owned(),
+        &page,
+        &settings,
+        &SHARED_HANDLE,
+    );
     assert!(processed.len() > source.len());
     let (_, errors) = outcome.into();
     assert!(!errors.is_empty());
@@ -424,6 +428,89 @@ fn decomposed_preprocess_and_parse_converts_spans_against_preprocessed_text() {
         })
         .is_err()
     );
+}
+
+#[test]
+fn iftags_rewrite_diagnostic_source_avoids_mid_char_utf16_panic() {
+    let source = "[[iftags x]]a木[[/iftags]]abcdef[[code]]";
+    let page = PageInfo::dummy();
+    let settings = settings();
+    let tokens = tokenize(source);
+    let (outcome, rewritten) = parse_with_diagnostic_source(&tokens, &page, &settings);
+    let diag = rewritten.expect("iftags rewrite source");
+    let (_, errors) = outcome.into();
+    assert!(!errors.is_empty());
+    let map = crate::Utf16IndexMap::new(&diag);
+    for error in &errors {
+        let _ = error.to_utf16_indices(&map);
+    }
+    let (pre_outcome, pre_diag) = preprocess_and_parse_with_diagnostic_source(
+        source.to_owned(),
+        &page,
+        &settings,
+        &SHARED_HANDLE,
+    );
+    let (_, pre_errors) = pre_outcome.into();
+    let pre_map = crate::Utf16IndexMap::new(&pre_diag);
+    for error in &pre_errors {
+        let _ = error.to_utf16_indices(&pre_map);
+    }
+    assert!(
+        std::panic::catch_unwind(|| {
+            let bad_map = crate::Utf16IndexMap::new(source);
+            errors
+                .iter()
+                .for_each(|error| _ = error.to_utf16_indices(&bad_map));
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn preprocess_rejection_borrows_source_and_preserves_code_blocks() {
+    let source = "[[code]]\nlet x = 1;\n[[/code]]";
+    let page = PageInfo::dummy();
+    let mut settings = settings();
+    settings.max_parse_bytes = Some(0);
+    let outcome = preprocess_and_parse(source, &page, &settings);
+    assert_eq!(outcome.value().code_blocks.len(), 1);
+    match &outcome.value().elements[0] {
+        Element::LiteralText(Cow::Borrowed(text)) => assert_eq!(*text, source),
+        other => panic!("expected borrowed literal text, got {other:?}"),
+    }
+    let (owned_outcome, diag) = preprocess_and_parse_with_diagnostic_source(
+        source.to_owned(),
+        &page,
+        &settings,
+        &SHARED_HANDLE,
+    );
+    assert!(diag.is_empty());
+    assert_eq!(owned_outcome.value().code_blocks.len(), 1);
+    assert_eq!(
+        owned_outcome.errors()[0].kind(),
+        ParseErrorKind::InputTooLarge
+    );
+}
+
+#[test]
+fn lazy_lexing_observes_active_byte_limit() {
+    let tokens = tokenize("x");
+    assert_eq!(
+        work::with_limits(Some(0), None, || tokens.tokens().len()),
+        Err(Exhaustion::InputTooLarge)
+    );
+    assert_eq!(tokens.tokens().len(), 3);
+    let owned = tokenize("x");
+    assert_eq!(
+        work::with_limits(Some(0), None, || Vec::from(owned).len()),
+        Err(Exhaustion::InputTooLarge)
+    );
+    let prepared = tokenize("x");
+    assert_eq!(
+        work::with_limits(Some(0), None, || prepared.prepare()),
+        Err(Exhaustion::InputTooLarge)
+    );
+    assert_eq!(prepared.tokens().len(), 3);
 }
 
 #[test]

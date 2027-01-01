@@ -92,7 +92,7 @@ use std::borrow::Cow;
 
 pub use self::boolean::{NonBooleanValue, parse_boolean};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use self::budget::preprocess_and_parse_with_processed;
+pub(crate) use self::budget::preprocess_and_parse_with_diagnostic_source;
 pub(crate) use self::budget::{admit_units, check as budget_check};
 pub use self::budget::{preprocess_and_parse, preprocess_and_parse_with_user_info};
 pub use self::error::{HiddenBodyFailure, ParseError, ParseErrorKind};
@@ -175,15 +175,50 @@ pub fn parse_with_user_info<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    budget::run(tokenization.full_text().inner(), settings, || {
+    parse_with_user_info_and_diagnostic_source(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+    )
+    .0
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn parse_with_diagnostic_source<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+    parse_with_user_info_and_diagnostic_source(
+        tokenization,
+        page_info,
+        settings,
+        &SHARED_HANDLE,
+    )
+}
+
+fn parse_with_user_info_and_diagnostic_source<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+    budget::admit(tokenization.full_text().inner(), settings, || {
         tokenization.prepare();
         budget::check()?;
-        Ok(parse_borrowed_admitted(
+        Ok(parse_borrowed_admitted_with_source(
             tokenization,
             page_info,
             settings,
             user_info,
         ))
+    })
+    .unwrap_or_else(|error| {
+        (
+            budget::rejected_outcome(tokenization.full_text().inner(), error),
+            None,
+        )
     })
 }
 
@@ -214,12 +249,12 @@ pub fn parse_owned_with_user_info<'t>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_borrowed_admitted<'r, 't>(
+fn parse_borrowed_admitted_with_source<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     std::thread::scope(|scope| {
         let spawn_result = std::thread::Builder::new()
             .name("ftml-parse".to_owned())
@@ -253,6 +288,16 @@ fn parse_owned_admitted<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
 ) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_owned_admitted_with_source(tokenization, page_info, settings, user_info).0
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_owned_admitted_with_source<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let tokenization_slot = std::sync::Mutex::new(Some(tokenization));
     std::thread::scope(|scope| {
         let spawn_result = std::thread::Builder::new()
@@ -266,7 +311,7 @@ fn parse_owned_admitted<'t>(
                         .expect("owned parser tokenization slot")
                         .take()
                         .expect("owned parser tokenization present");
-                    parse_owned_on_current_stack(
+                    parse_owned_on_current_stack_with_source(
                         tokenization,
                         page_info,
                         settings,
@@ -286,18 +331,20 @@ fn parse_owned_admitted<'t>(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+type ParseWithSource<'t> = (ParseOutcome<SyntaxTree<'t>>, Option<String>);
+#[cfg(not(target_arch = "wasm32"))]
+type WorkerSpawnResult<'scope, 't> = std::io::Result<
+    std::thread::ScopedJoinHandle<'scope, crate::work::WorkerOutput<ParseWithSource<'t>>>,
+>;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn finish_owned_worker_or_fallback<'t>(
-    spawn_result: std::io::Result<
-        std::thread::ScopedJoinHandle<
-            '_,
-            crate::work::WorkerOutput<ParseOutcome<SyntaxTree<'t>>>,
-        >,
-    >,
+    spawn_result: WorkerSpawnResult<'_, 't>,
     tokenization_slot: &std::sync::Mutex<Option<Tokenization<'t>>>,
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let handle = match spawn_result {
         Ok(handle) => handle,
         Err(error) => {
@@ -307,7 +354,7 @@ fn finish_owned_worker_or_fallback<'t>(
                 .expect("owned parser tokenization slot")
                 .take()
                 .expect("owned parser tokenization present");
-            return parse_owned_on_current_stack(
+            return parse_owned_on_current_stack_with_source(
                 tokenization,
                 page_info,
                 settings,
@@ -330,8 +377,8 @@ fn parse_borrowed_with_depth_retry<'r, 't>(
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     retry_on_recursion_depth: bool,
-) -> ParseOutcome<SyntaxTree<'t>> {
-    let ordinary = parse_on_current_stack(
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+    let ordinary = parse_on_current_stack_with_source(
         tokenization,
         page_info,
         settings,
@@ -341,13 +388,14 @@ fn parse_borrowed_with_depth_retry<'r, 't>(
     if !retry_on_recursion_depth
         || crate::work::exhaustion().is_some()
         || !ordinary
+            .0
             .errors()
             .iter()
             .any(|error| error.kind() == ParseErrorKind::RecursionDepthExceeded)
     {
         ordinary
     } else {
-        parse_on_current_stack(
+        parse_on_current_stack_with_source(
             tokenization,
             page_info,
             settings,
@@ -479,13 +527,13 @@ fn parse_owned_final<'t>(
     )
 }
 
-fn parse_owned_on_current_stack<'t>(
+fn parse_owned_on_current_stack_with_source<'t>(
     tokenization: Tokenization<'t>,
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
     retry_on_recursion_depth: bool,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     if settings.layout.legacy() && !tokenization.has_generated() {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -499,23 +547,26 @@ fn parse_owned_on_current_stack<'t>(
                 drop(tokenization);
                 let owned = crate::tokenize(&rewritten);
                 if !budget::prepare_rewrite(&owned) {
-                    return ParseOutcome::default();
+                    return (ParseOutcome::default(), None);
                 }
-                let (mut tree, errors) = parse_owned_inner(
+                let (outcome, inner_source) = parse_owned_inner_with_source(
                     owned,
                     page_info,
                     settings,
                     user_info,
                     retry_on_recursion_depth,
                     Some(pre_iftags_source),
-                )
-                .into();
+                );
+                let (mut tree, errors) = outcome.into();
                 tree.wikitext_len = pre_iftags_source.len();
-                return ParseOutcome::new(tree.to_owned(), errors);
+                return (
+                    ParseOutcome::new(tree.to_owned(), errors),
+                    inner_source.or(Some(rewritten)),
+                );
             }
         }
     }
-    parse_owned_inner(
+    parse_owned_inner_with_source(
         tokenization,
         page_info,
         settings,
@@ -525,19 +576,20 @@ fn parse_owned_on_current_stack<'t>(
     )
 }
 
-fn parse_owned_inner<'t>(
+fn parse_owned_inner_with_source<'t>(
     tokenization: Tokenization<'t>,
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
     retry_on_recursion_depth: bool,
     wikidot_pre_iftags_source: Option<&'t str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     if let Some(repaired) =
         repair_bracket_run_tokenization(&tokenization, page_info, settings)
     {
         drop(tokenization);
-        return parse_owned_with_depth_retry(
+        let repaired_source = repaired.full_text().inner().to_owned();
+        let outcome = parse_owned_with_depth_retry(
             repaired,
             page_info,
             settings,
@@ -545,6 +597,7 @@ fn parse_owned_inner<'t>(
             retry_on_recursion_depth,
             wikidot_pre_iftags_source,
         );
+        return (outcome, Some(repaired_source));
     }
     if settings.layout.legacy()
         && let Some((start, end)) = inline_footnoteblock_strip_range(&tokenization)
@@ -563,7 +616,7 @@ fn parse_owned_inner<'t>(
             wikidot_pre_iftags_source,
         )
         .into();
-        return ParseOutcome::new(tree.to_owned(), errors);
+        return (ParseOutcome::new(tree.to_owned(), errors), Some(stripped));
     }
     if settings.layout.legacy()
         && let Some((start, end)) = single_bracket_url_footnoteblock_range(&tokenization)
@@ -575,7 +628,7 @@ fn parse_owned_inner<'t>(
         drop(tokenization);
         let mut owned = crate::tokenize(&stripped);
         if !budget::prepare_rewrite(&owned) {
-            return ParseOutcome::default();
+            return (ParseOutcome::default(), None);
         }
         owned.set_footnote_block_consumed();
         let (tree, errors) = parse_owned_with_depth_retry(
@@ -587,36 +640,34 @@ fn parse_owned_inner<'t>(
             wikidot_pre_iftags_source,
         )
         .into();
-        return ParseOutcome::new(tree.to_owned(), errors);
+        return (ParseOutcome::new(tree.to_owned(), errors), Some(stripped));
     }
-    parse_owned_with_depth_retry(
-        tokenization,
-        page_info,
-        settings,
-        user_info,
-        retry_on_recursion_depth,
-        wikidot_pre_iftags_source,
+    (
+        parse_owned_with_depth_retry(
+            tokenization,
+            page_info,
+            settings,
+            user_info,
+            retry_on_recursion_depth,
+            wikidot_pre_iftags_source,
+        ),
+        None,
     )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn finish_worker_or_fallback<'r, 't>(
-    spawn_result: std::io::Result<
-        std::thread::ScopedJoinHandle<
-            '_,
-            crate::work::WorkerOutput<ParseOutcome<SyntaxTree<'t>>>,
-        >,
-    >,
+    spawn_result: WorkerSpawnResult<'_, 't>,
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let handle = match spawn_result {
         Ok(handle) => handle,
         Err(error) => {
             warn!("Unable to start bounded parser worker: {error}");
-            return parse_on_current_stack(
+            return parse_on_current_stack_with_source(
                 tokenization,
                 page_info,
                 settings,
@@ -657,13 +708,13 @@ pub(crate) fn repaired_tokenization_for_test<'t>(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn parse_borrowed_admitted<'r, 't>(
+fn parse_borrowed_admitted_with_source<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
-) -> ParseOutcome<SyntaxTree<'t>> {
-    parse_on_current_stack(
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+    parse_on_current_stack_with_source(
         tokenization,
         page_info,
         settings,
@@ -679,12 +730,29 @@ fn parse_owned_admitted<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    parse_owned_on_current_stack(tokenization, page_info, settings, user_info, false)
+    parse_owned_admitted_with_source(tokenization, page_info, settings, user_info).0
+}
+
+#[cfg(target_arch = "wasm32")]
+fn parse_owned_admitted_with_source<'t>(
+    tokenization: Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+    parse_owned_on_current_stack_with_source(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        false,
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DEEP_PARSE_STACK_BYTES: usize = 128 * 1024 * 1024;
 
+#[cfg(test)]
 fn parse_on_current_stack<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
@@ -692,6 +760,23 @@ fn parse_on_current_stack<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
 ) -> ParseOutcome<SyntaxTree<'t>> {
+    parse_on_current_stack_with_source(
+        tokenization,
+        page_info,
+        settings,
+        user_info,
+        max_recursion_depth,
+    )
+    .0
+}
+
+fn parse_on_current_stack_with_source<'r, 't>(
+    tokenization: &'r Tokenization<'t>,
+    page_info: &'r PageInfo<'t>,
+    settings: &'r WikitextSettings,
+    user_info: &'r dyn UserInfoResolver,
+    max_recursion_depth: usize,
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     if settings.layout.legacy() && !tokenization.has_generated() {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -700,7 +785,7 @@ fn parse_on_current_stack<'r, 't>(
         ) {
             self::wikidot_iftags::WikidotIftagsResolution::NotApplicable => {}
             self::wikidot_iftags::WikidotIftagsResolution::Unchanged => {
-                return parse_on_current_stack_inner(
+                return parse_on_current_stack_inner_with_source(
                     tokenization,
                     page_info,
                     settings,
@@ -712,23 +797,26 @@ fn parse_on_current_stack<'r, 't>(
             self::wikidot_iftags::WikidotIftagsResolution::Rewritten(rewritten) => {
                 let owned = crate::tokenize(&rewritten);
                 if !budget::prepare_rewrite(&owned) {
-                    return ParseOutcome::default();
+                    return (ParseOutcome::default(), None);
                 }
-                let (mut tree, errors) = parse_on_current_stack_inner(
+                let (outcome, inner_source) = parse_on_current_stack_inner_with_source(
                     &owned,
                     page_info,
                     settings,
                     user_info,
                     max_recursion_depth,
                     Some(tokenization.full_text().inner()),
-                )
-                .into();
+                );
+                let (mut tree, errors) = outcome.into();
                 tree.wikitext_len = tokenization.full_text().len();
-                return ParseOutcome::new(tree.to_owned(), errors);
+                return (
+                    ParseOutcome::new(tree.to_owned(), errors),
+                    inner_source.or(Some(rewritten)),
+                );
             }
         }
     }
-    parse_on_current_stack_inner(
+    parse_on_current_stack_inner_with_source(
         tokenization,
         page_info,
         settings,
@@ -738,14 +826,14 @@ fn parse_on_current_stack<'r, 't>(
     )
 }
 
-fn parse_on_current_stack_inner<'r, 't>(
+fn parse_on_current_stack_inner_with_source<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     page_info: &'r PageInfo<'t>,
     settings: &'r WikitextSettings,
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     match repair_bracket_run_tokenization(tokenization, page_info, settings) {
         Some(repaired) => parse_repaired_tokenization(
             repaired,
@@ -783,13 +871,16 @@ fn parse_on_current_stack_inner<'r, 't>(
                     wikidot_pre_iftags_source,
                 );
             }
-            parse_and_convert(
-                tokenization,
-                page_info,
-                settings,
-                user_info,
-                max_recursion_depth,
-                wikidot_pre_iftags_source,
+            (
+                parse_and_convert(
+                    tokenization,
+                    page_info,
+                    settings,
+                    user_info,
+                    max_recursion_depth,
+                    wikidot_pre_iftags_source,
+                ),
+                None,
             )
         }
     }
@@ -3279,7 +3370,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let (stripped, remapped) = strip_footnoteblock_source_and_tokens(tokenization, span);
     let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
     owned.set_footnote_block_consumed();
@@ -3292,7 +3383,7 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
         wikidot_pre_iftags_source,
     )
     .into();
-    ParseOutcome::new(tree.to_owned(), errors)
+    (ParseOutcome::new(tree.to_owned(), errors), Some(stripped))
 }
 
 fn single_bracket_url_footnoteblock_range(
@@ -3357,13 +3448,13 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let std::ops::Range { start, end } = span;
     let source = tokenization.full_text().inner();
     let stripped = format!("{}{}", &source[..start], &source[end..]);
     let mut owned = crate::tokenize(&stripped);
     if !budget::prepare_rewrite(&owned) {
-        return ParseOutcome::default();
+        return (ParseOutcome::default(), None);
     }
     owned.set_footnote_block_consumed();
     let (tree, errors) = parse_and_convert(
@@ -3375,7 +3466,7 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
         wikidot_pre_iftags_source,
     )
     .into();
-    ParseOutcome::new(tree.to_owned(), errors)
+    (ParseOutcome::new(tree.to_owned(), errors), Some(stripped))
 }
 
 fn parse_repaired_tokenization<'r, 't>(
@@ -3385,7 +3476,7 @@ fn parse_repaired_tokenization<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> ParseOutcome<SyntaxTree<'t>> {
+) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
     let source: String = repaired.full_text().inner().into();
     let remapped: Vec<ExtractedToken> = repaired
         .tokens()
@@ -3404,7 +3495,7 @@ fn parse_repaired_tokenization<'r, 't>(
         wikidot_pre_iftags_source,
     )
     .into();
-    ParseOutcome::new(tree.to_owned(), errors)
+    (ParseOutcome::new(tree.to_owned(), errors), Some(source))
 }
 
 fn suppression_seam_candidate(
@@ -8790,7 +8881,7 @@ mod targeted_batch3d_tests {
             &settings,
             &SHARED_HANDLE,
         );
-        assert!(outcome.errors().is_empty());
+        assert!(outcome.0.errors().is_empty());
 
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             std::thread::scope(|scope| {
@@ -8819,13 +8910,13 @@ mod targeted_batch3d_tests {
             &settings,
             &SHARED_HANDLE,
         );
-        assert!(outcome.errors().is_empty());
+        assert!(outcome.0.errors().is_empty());
 
         let normal_slot = std::sync::Mutex::new(Some(crate::tokenize("ok")));
         let normal = std::thread::scope(|scope| {
             let handle = scope.spawn(crate::work::worker(|| {
                 let tokenization = normal_slot.lock().unwrap().take().unwrap();
-                parse_owned_on_current_stack(
+                parse_owned_on_current_stack_with_source(
                     tokenization,
                     &page_info,
                     &settings,
@@ -8841,7 +8932,7 @@ mod targeted_batch3d_tests {
                 &SHARED_HANDLE,
             )
         });
-        assert!(normal.errors().is_empty());
+        assert!(normal.0.errors().is_empty());
 
         let panic_slot = std::sync::Mutex::new(Some(crate::tokenize("x")));
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -96,6 +96,10 @@ impl<'t> Tokenization<'t> {
     }
 
     pub(crate) fn prepare(&self) {
+        crate::work::observe_input(self.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return;
+        }
         if let Some(lexed) = self.lexed.get() {
             crate::work::charge(lexed.work);
         } else {
@@ -107,6 +111,10 @@ impl<'t> Tokenization<'t> {
     }
 
     fn data(&self) -> &Lexed {
+        crate::work::observe_input(self.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return &EMPTY_LEXED;
+        }
         if let Some(lexed) = self.lexed.get() {
             return lexed;
         }
@@ -170,6 +178,10 @@ impl<'t> Tokenization<'t> {
 
 impl<'t> From<Tokenization<'t>> for Vec<ExtractedToken> {
     fn from(mut tokenization: Tokenization<'t>) -> Self {
+        crate::work::observe_input(tokenization.full_text.inner().len());
+        if crate::work::exhaustion().is_some() {
+            return Vec::new();
+        }
         tokenization
             .lexed
             .take()

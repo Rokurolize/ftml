@@ -134,11 +134,16 @@ pub fn parse(
     let tokenization = tokens.get();
     let page_info = page_info.get();
     let settings = settings.get();
-    let (syntax_tree, errors) = crate::parse(tokenization, page_info, settings).into();
+    let (outcome, rewritten) =
+        crate::parsing::parse_with_diagnostic_source(tokenization, page_info, settings);
+    let (syntax_tree, errors) = outcome.into();
 
     let syntax_tree = syntax_tree.to_owned();
 
-    let errors = convert_errors_utf16(tokenization.full_text().inner(), errors);
+    let diagnostic_source = rewritten
+        .as_deref()
+        .unwrap_or_else(|| tokenization.full_text().inner());
+    let errors = convert_errors_utf16(diagnostic_source, errors);
 
     let inner = Arc::new(RustParseOutcome::new(syntax_tree, errors));
 

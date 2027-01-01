@@ -59,14 +59,15 @@ pub fn preprocess_and_parse(
     page_info: PageInfo,
     settings: WikitextSettings,
 ) -> Result<ParseOutcome, JsValue> {
-    let (outcome, processed) = crate::parsing::preprocess_and_parse_with_processed(
-        &text,
-        page_info.get(),
-        settings.get(),
-        &crate::render::SHARED_HANDLE,
-    );
+    let (outcome, diagnostic_text) =
+        crate::parsing::preprocess_and_parse_with_diagnostic_source(
+            text,
+            page_info.get(),
+            settings.get(),
+            &crate::render::SHARED_HANDLE,
+        );
     let (tree, errors) = outcome.into();
-    let errors = convert_errors_utf16(&processed, errors);
+    let errors = convert_errors_utf16(&diagnostic_text, errors);
     Ok(ParseOutcome::from_rust(tree, errors))
 }
 
@@ -93,6 +94,12 @@ mod tests {
         let outcome =
             preprocess_and_parse("``木'' [[code]]".to_owned(), page_info, settings)
                 .expect("valid outcome");
+        let outcome = preprocess_and_parse(
+            "[[iftags x]]a木[[/iftags]]abcdef[[code]]".to_owned(),
+            page_info,
+            settings,
+        )
+        .expect("valid outcome");
         assert!(outcome.errors().is_ok());
     }
 }

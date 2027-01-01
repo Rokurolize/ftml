@@ -604,29 +604,11 @@ impl<'t> DelayedSyntaxTree<'t> {
             }
         }
 
-        let units = self
-            .tree
-            .wikitext_len
-            .saturating_add(self.delayed_toc_entries.len())
-            .saturating_add(
-                bindings
-                    .values
-                    .values()
-                    .map(|value| match value {
-                        GeneratedValue::PageLink { page, label } => page
-                            .page
-                            .len()
-                            .saturating_add(page.site.as_ref().map_or(0, String::len))
-                            .saturating_add(page.extra.as_ref().map_or(0, String::len))
-                            .saturating_add(label.len()),
-                        GeneratedValue::TagLinks { tags, separator } => {
-                            separator.len().saturating_add(
-                                tags.iter().map(|tag| tag.tag.len()).sum::<usize>(),
-                            )
-                        }
-                    })
-                    .sum(),
-            );
+        let units = binding_admission_units(
+            self.tree.wikitext_len,
+            self.delayed_toc_entries.len(),
+            bindings,
+        )?;
         match crate::parsing::admit_units(units, settings, || {
             crate::parsing::budget_check()?;
             let tree = self.tree.to_owned();
@@ -662,6 +644,48 @@ fn check_budget() -> Result<(), DelayedError> {
         None => Ok(()),
         Some(error) => Err(error.into()),
     }
+}
+
+fn checked_add_units(lhs: usize, rhs: usize) -> Result<usize, DelayedError> {
+    lhs.checked_add(rhs).ok_or(DelayedError::InputTooLarge)
+}
+
+fn checked_gen_add(lhs: usize, rhs: usize) -> Result<usize, DelayedError> {
+    lhs.checked_add(rhs).ok_or(DelayedError::WorkBudgetExceeded)
+}
+
+fn checked_gen_mul(lhs: usize, rhs: usize) -> Result<usize, DelayedError> {
+    lhs.checked_mul(rhs).ok_or(DelayedError::WorkBudgetExceeded)
+}
+
+fn binding_admission_units(
+    wikitext_len: usize,
+    toc_entries: usize,
+    bindings: &SlotBindings<'_>,
+) -> Result<usize, DelayedError> {
+    let mut total = checked_add_units(wikitext_len, toc_entries)?;
+    for value in bindings.values.values() {
+        let value_units = match value {
+            GeneratedValue::PageLink { page, label } => {
+                let mut size = checked_add_units(
+                    page.page.len(),
+                    page.site.as_ref().map_or(0, String::len),
+                )?;
+                size =
+                    checked_add_units(size, page.extra.as_ref().map_or(0, String::len))?;
+                checked_add_units(size, label.len())?
+            }
+            GeneratedValue::TagLinks { tags, separator } => {
+                let mut size = separator.len();
+                for tag in tags.iter() {
+                    size = checked_add_units(size, tag.tag.len())?;
+                }
+                size
+            }
+        };
+        total = checked_add_units(total, value_units)?;
+    }
+    Ok(total)
 }
 
 fn charge_generated(bytes: usize) -> Result<(), DelayedError> {
@@ -1242,13 +1266,17 @@ fn resolve_delayed(
             Err(DelayedError::UnresolvedGeneratedOwner)
         }
         DelayedNode::RuntimeText(text) => {
+            charge_generated(text.len())?;
             Ok(vec![Element::Text(Cow::Owned(text.to_string()))])
         }
         DelayedNode::Raw { atoms } => {
             let mut raw = String::new();
             for atom in atoms {
                 match atom {
-                    RecoveryAtom::Source(source) => raw.push_str(source),
+                    RecoveryAtom::Source(source) => {
+                        charge_generated(source.len())?;
+                        raw.push_str(source);
+                    }
                     RecoveryAtom::LegacySource { id, kind } => {
                         raw.push_str(&legacy_source(*id, *kind, bindings)?);
                     }
@@ -1264,6 +1292,7 @@ fn resolve_delayed(
             for atom in atoms {
                 match atom {
                     RecoveryAtom::Source(source) => {
+                        charge_generated(source.len())?;
                         output.push(Element::Text(Cow::Owned(source.to_string())));
                     }
                     RecoveryAtom::Active { id, kind } => {
@@ -1281,6 +1310,10 @@ fn resolve_delayed(
             let Some(GeneratedValue::PageLink { page, .. }) = bindings.get(id) else {
                 return Err(DelayedError::BindingSchemaMismatch);
             };
+            let target_len = legacy_page_target_len(page)?;
+            let body_len = checked_gen_add(target_len, false_branch.len())?;
+            let total = checked_gen_add(body_len, "[[[ | ]]]".len())?;
+            charge_generated(total)?;
             Ok(vec![Element::Text(Cow::Owned(format!(
                 "[[[{}] | {}]]",
                 legacy_page_target(page),
@@ -1293,6 +1326,7 @@ fn resolve_delayed(
                 return Err(DelayedError::BindingSchemaMismatch);
             };
             let Some((first, remaining)) = tags.split_first() else {
+                charge_generated(url.len())?;
                 return Ok(vec![Element::Link {
                     ltype: LinkType::Direct,
                     link: Box::new(LinkLocation::Url(Cow::Owned(url.to_string()))),
@@ -1301,20 +1335,14 @@ fn resolve_delayed(
                 }]);
             };
 
+            let first_len = checked_gen_add(legacy_tag_source_len(first)?, url.len())?;
+            charge_generated(first_len)?;
             let first = legacy_tag_source(first);
             let label = first.strip_suffix(']').unwrap_or(&first).to_owned();
             let trailing = if remaining.is_empty() {
                 "]".to_owned()
             } else {
-                charge_generated(
-                    remaining
-                        .iter()
-                        .map(legacy_tag_source_len)
-                        .sum::<usize>()
-                        .saturating_add(
-                            separator.len().saturating_mul(remaining.len() + 1),
-                        ),
-                )?;
+                charge_tag_sources(remaining, separator, 1)?;
                 let remaining = remaining
                     .iter()
                     .map(legacy_tag_source)
@@ -1335,6 +1363,7 @@ fn resolve_delayed(
         DelayedNode::TagImage(image) => {
             let mut generated =
                 legacy_source(image.id, GeneratedKind::TagLinks, bindings)?;
+            charge_generated(image.suffix.len())?;
             generated.push_str(&image.suffix);
             let mut attributes = image.attributes.to_owned();
             let link = match image.attribute {
@@ -1342,9 +1371,17 @@ fn resolve_delayed(
                     attributes.insert("alt", Cow::Owned(generated));
                     image.link.as_ref().map(LinkLocation::to_owned)
                 }
-                GeneratedImageAttribute::Link => Some(LinkLocation::Url(Cow::Owned(
-                    format!("/{}", generated.replace(' ', "%20"),),
-                ))),
+                GeneratedImageAttribute::Link => {
+                    let spaces = generated.bytes().filter(|&b| b == b' ').count();
+                    let extra = checked_gen_mul(spaces, 2)?;
+                    let total =
+                        checked_gen_add(checked_gen_add(generated.len(), 1)?, extra)?;
+                    charge_generated(total)?;
+                    Some(LinkLocation::Url(Cow::Owned(format!(
+                        "/{}",
+                        generated.replace(' ', "%20"),
+                    ))))
+                }
             };
             Ok(vec![Element::Image(Box::new(ImageElement {
                 source: image.source.to_owned(),
@@ -1433,13 +1470,13 @@ fn resolve_active(
         .ok_or(DelayedError::BindingSchemaMismatch)?;
     match value {
         GeneratedValue::PageLink { page, label } => {
-            charge_generated(
-                page.page
-                    .len()
-                    .saturating_add(page.site.as_ref().map_or(0, String::len))
-                    .saturating_add(page.extra.as_ref().map_or(0, String::len))
-                    .saturating_add(label.len()),
+            let mut total = checked_gen_add(
+                page.page.len(),
+                page.site.as_ref().map_or(0, String::len),
             )?;
+            total = checked_gen_add(total, page.extra.as_ref().map_or(0, String::len))?;
+            total = checked_gen_add(total, label.len())?;
+            charge_generated(total)?;
             Ok(vec![Element::Link {
                 ltype: LinkType::Page,
                 link: Box::new(LinkLocation::Page(page.clone())),
@@ -1454,11 +1491,9 @@ fn resolve_active(
                     charge_generated(separator.len())?;
                     output.push(Element::Text(Cow::Owned(separator.to_string())));
                 }
-                charge_generated(
-                    "system:page-tags/tag/"
-                        .len()
-                        .saturating_add(tag.tag.len() * 2),
-                )?;
+                let tag_bytes = checked_gen_mul(tag.tag.len(), 2)?;
+                let total = checked_gen_add("system:page-tags/tag/".len(), tag_bytes)?;
+                charge_generated(total)?;
                 output.push(Element::Link {
                     ltype: LinkType::Page,
                     link: Box::new(LinkLocation::Page(PageRef::page_only(format!(
@@ -1484,20 +1519,21 @@ fn legacy_source(
         .filter(|value| value.kind() == kind)
         .ok_or(DelayedError::BindingSchemaMismatch)?;
     match value {
-        GeneratedValue::PageLink { page, label } => Ok(format!(
-            "[[[{} | {}]]]",
-            legacy_page_target(page),
-            label.replace(['[', ']'], ""),
-        )),
+        GeneratedValue::PageLink { page, label } => {
+            let target_len = legacy_page_target_len(page)?;
+            let label_len =
+                label.len() - label.bytes().filter(|b| matches!(b, b'[' | b']')).count();
+            let body_len = checked_gen_add(target_len, label_len)?;
+            let total = checked_gen_add(body_len, "[[[ | ]]]".len())?;
+            charge_generated(total)?;
+            Ok(format!(
+                "[[[{} | {}]]]",
+                legacy_page_target(page),
+                label.replace(['[', ']'], ""),
+            ))
+        }
         GeneratedValue::TagLinks { tags, separator } => {
-            charge_generated(
-                tags.iter()
-                    .map(legacy_tag_source_len)
-                    .sum::<usize>()
-                    .saturating_add(
-                        separator.len().saturating_mul(tags.len().saturating_sub(1)),
-                    ),
-            )?;
+            charge_tag_sources(tags, separator, 0)?;
             Ok(tags
                 .iter()
                 .map(legacy_tag_source)
@@ -1505,6 +1541,37 @@ fn legacy_source(
                 .join(separator))
         }
     }
+}
+
+fn legacy_page_target_len(page: &PageRef) -> Result<usize, DelayedError> {
+    let site_len = match page.site() {
+        Some(site) => checked_gen_add(site.len(), 2)?,
+        None => 0,
+    };
+    let with_page = checked_gen_add(site_len, page.page().len())?;
+    checked_gen_add(with_page, page.extra().map_or(0, str::len))
+}
+
+fn charge_tag_sources(
+    tags: &[ResolvedTagRef<'_>],
+    separator: &str,
+    extra_separators: usize,
+) -> Result<(), DelayedError> {
+    let mut total = 0usize;
+    for tag in tags {
+        total = checked_gen_add(total, legacy_tag_source_len(tag)?)?;
+    }
+    let sep_count = if extra_separators > 0 {
+        checked_gen_add(tags.len().saturating_sub(1), extra_separators)?
+    } else {
+        tags.len().saturating_sub(1)
+    };
+    let sep_total = checked_gen_mul(separator.len(), sep_count)?;
+    total = checked_gen_add(total, sep_total)?;
+    if extra_separators > 0 {
+        total = checked_gen_add(total, 1)?;
+    }
+    charge_generated(total)
 }
 
 fn legacy_page_target(page: &PageRef) -> String {
@@ -1521,12 +1588,13 @@ fn legacy_page_target(page: &PageRef) -> String {
     target
 }
 
-fn legacy_tag_source_len(tag: &ResolvedTagRef<'_>) -> usize {
+fn legacy_tag_source_len(tag: &ResolvedTagRef<'_>) -> Result<usize, DelayedError> {
     let cleaned =
         tag.tag.len() - tag.tag.bytes().filter(|b| matches!(b, b'[' | b']')).count();
-    "[/system:page-tags/tag/ ]"
-        .len()
-        .saturating_add(cleaned.saturating_mul(2))
+    checked_gen_add(
+        "[/system:page-tags/tag/ ]".len(),
+        checked_gen_mul(cleaned, 2)?,
+    )
 }
 
 fn legacy_tag_source(tag: &ResolvedTagRef<'_>) -> String {
@@ -2078,5 +2146,98 @@ mod targeted_delayed_core_tests {
                 .contains(r#"<div class="delayed-rate" data-id="0"></div>"#),
         );
         assert!(fragment.body().contains("TODO: module Backlinks"));
+    }
+
+    #[test]
+    fn checked_budget_arithmetic_and_projection_charges_reject_overflow() {
+        assert_eq!(
+            checked_add_units(usize::MAX, 1),
+            Err(DelayedError::InputTooLarge)
+        );
+        assert_eq!(
+            checked_gen_add(usize::MAX, 1),
+            Err(DelayedError::WorkBudgetExceeded)
+        );
+        assert_eq!(
+            checked_gen_mul(usize::MAX, 2),
+            Err(DelayedError::WorkBudgetExceeded)
+        );
+        let tags = vec![ResolvedTagRef {
+            tag: Cow::Borrowed("a b"),
+        }];
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            SlotId::new(1),
+            GeneratedValue::TagLinks {
+                tags: Cow::Borrowed(&tags),
+                separator: Cow::Borrowed(","),
+            },
+        );
+        let image_link = DelayedElement {
+            node: DelayedNode::TagImage(Box::new(DelayedTagImage {
+                id: SlotId::new(1),
+                suffix: Cow::Borrowed(" tail"),
+                attribute: GeneratedImageAttribute::Link,
+                source: crate::tree::ImageSource::Flickr {
+                    photo_id: Cow::Borrowed("img.png"),
+                },
+                link: None,
+                alignment: None,
+                attributes: AttributeMap::new(),
+                target: None,
+            })),
+        };
+        let empty_url = DelayedElement {
+            node: DelayedNode::TagExternalLabel {
+                id: SlotId::new(1),
+                url: Box::new(Cow::Borrowed("https://example.com")),
+            },
+        };
+        let mut empty_bindings = BTreeMap::new();
+        empty_bindings.insert(
+            SlotId::new(1),
+            GeneratedValue::TagLinks {
+                tags: Cow::Borrowed(&[]),
+                separator: Cow::Borrowed(","),
+            },
+        );
+        assert_eq!(
+            crate::work::with_limits(None, Some(2), || {
+                resolve_delayed(&image_link, &bindings).map(|_| ())
+            }),
+            Err(crate::work::Exhaustion::WorkBudgetExceeded)
+        );
+        assert_eq!(
+            crate::work::with_limits(None, Some(2), || {
+                resolve_delayed(&empty_url, &empty_bindings).map(|_| ())
+            }),
+            Err(crate::work::Exhaustion::WorkBudgetExceeded)
+        );
+        let recovery = DelayedElement {
+            node: DelayedNode::PageConditionalRecovery {
+                id: SlotId::new(2),
+                false_branch: Box::new(Cow::Borrowed("fallback-branch")),
+            },
+        };
+        bindings.insert(
+            SlotId::new(2),
+            GeneratedValue::PageLink {
+                page: crate::data::PageRef::page_only("target"),
+                label: Cow::Borrowed("lbl"),
+            },
+        );
+        assert_eq!(
+            crate::work::with_limits(None, Some(5), || {
+                resolve_delayed(&recovery, &bindings).map(|_| ())
+            }),
+            Err(crate::work::Exhaustion::WorkBudgetExceeded)
+        );
+        assert_eq!(
+            crate::work::with_limits(None, Some(2), || {
+                resolve_delayed(&DelayedElement::runtime_text("abcdef"), &bindings)
+                    .map(|_| ())
+            }),
+            Err(crate::work::Exhaustion::WorkBudgetExceeded)
+        );
     }
 }

@@ -102,26 +102,38 @@ impl Budget {
 #[derive(Debug)]
 pub struct WorkerOutput<T> {
     value: T,
-    budget: Budget,
+    spent: u64,
+    failure: Option<Exhaustion>,
     diagnostics: usize,
 }
 
 impl<T> WorkerOutput<T> {
     pub fn finish(self) -> T {
-        BUDGET.set(self.budget);
+        let mut current = Budget::current();
+        if current.active {
+            if current.metered {
+                current.charge(self.spent);
+            }
+            if let Some(error) = self.failure {
+                current.failure.get_or_insert(error);
+            }
+            BUDGET.set(current);
+        }
         diagnostic_work(self.diagnostics);
         self.value
     }
 }
 
 pub fn worker<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> WorkerOutput<T> {
-    let budget = Budget::current();
+    let start = Budget::current();
     move || {
-        let (value, budget) = budget.run(f);
+        let diag_before = work_units();
+        let (value, end) = start.run(f);
         WorkerOutput {
             value,
-            budget,
-            diagnostics: work_units(),
+            spent: start.remaining.saturating_sub(end.remaining),
+            failure: end.failure,
+            diagnostics: work_units().saturating_sub(diag_before),
         }
     }
 }
@@ -292,5 +304,34 @@ mod tests {
         });
         assert_eq!(exhaustion(), None);
         assert!(!metered());
+    }
+
+    #[test]
+    fn worker_finish_preserves_intervening_charges_and_failures() {
+        assert_eq!(
+            with_limits(None, Some(1), || {
+                let worker = worker(|| ());
+                record_work(2);
+                worker().finish();
+            }),
+            Err(Exhaustion::WorkBudgetExceeded)
+        );
+        assert_eq!(
+            with_limits(Some(2), Some(5), || {
+                let worker = worker(|| record_work(3));
+                record_work(2);
+                worker().finish();
+                assert_eq!(exhaustion(), None);
+                record_work(1);
+            }),
+            Err(Exhaustion::WorkBudgetExceeded)
+        );
+        assert_eq!(
+            with_limits(Some(2), Some(5), || {
+                let worker = worker(|| observe_input(3));
+                worker().finish();
+            }),
+            Err(Exhaustion::InputTooLarge)
+        );
     }
 }

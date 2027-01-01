@@ -62,32 +62,61 @@ pub(crate) fn admit_units<T>(
     })?
 }
 
+fn fallback_code_blocks<'t>(source: &'t str) -> Vec<CodeBlock<'t>> {
+    crate::code::scan_code_blocks(source)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|block| CodeBlock {
+            contents: block.contents,
+            language: block.language.map(Cow::Borrowed),
+            name: block.name.map(Cow::Owned),
+            ..CodeBlock::default()
+        })
+        .collect()
+}
+
+pub(super) fn rejected_outcome<'t>(
+    source: &'t str,
+    error: Exhaustion,
+) -> ParseOutcome<SyntaxTree<'t>> {
+    ParseOutcome::new(
+        SyntaxTree {
+            elements: vec![Element::LiteralText(Cow::Borrowed(source))],
+            code_blocks: fallback_code_blocks(source),
+            wikitext_len: source.len(),
+            ..SyntaxTree::default()
+        },
+        [ParseError::budget(error)],
+    )
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn rejected_owned_outcome(
+    source: String,
+    error: Exhaustion,
+) -> ParseOutcome<SyntaxTree<'static>> {
+    let code_blocks = fallback_code_blocks(&source)
+        .into_iter()
+        .map(|block| block.to_owned())
+        .collect();
+    let wikitext_len = source.len();
+    ParseOutcome::new(
+        SyntaxTree {
+            elements: vec![Element::LiteralText(Cow::Owned(source))],
+            code_blocks,
+            wikitext_len,
+            ..SyntaxTree::default()
+        },
+        [ParseError::budget(error)],
+    )
+}
+
 pub(super) fn run<'t>(
     source: &'t str,
     settings: &WikitextSettings,
     f: impl FnOnce() -> Result<ParseOutcome<SyntaxTree<'t>>, Exhaustion>,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    admit(source, settings, f).unwrap_or_else(|error| {
-        let code_blocks = crate::code::scan_code_blocks(source)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|block| CodeBlock {
-                contents: block.contents,
-                language: block.language.map(Cow::Borrowed),
-                name: block.name.map(Cow::Owned),
-                ..CodeBlock::default()
-            })
-            .collect();
-        ParseOutcome::new(
-            SyntaxTree {
-                elements: vec![Element::LiteralText(Cow::Borrowed(source))],
-                code_blocks,
-                wikitext_len: source.len(),
-                ..SyntaxTree::default()
-            },
-            [ParseError::budget(error)],
-        )
-    })
+    admit(source, settings, f).unwrap_or_else(|error| rejected_outcome(source, error))
 }
 
 pub(super) fn rejected_internal<'r, 't>(
@@ -122,16 +151,7 @@ pub fn preprocess_and_parse_with_user_info<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    preprocess_and_parse_with_processed(source, page_info, settings, user_info).0
-}
-
-pub(crate) fn preprocess_and_parse_with_processed<'t>(
-    source: &'t str,
-    page_info: &PageInfo<'t>,
-    settings: &WikitextSettings,
-    user_info: &dyn UserInfoResolver,
-) -> (ParseOutcome<SyntaxTree<'static>>, String) {
-    let outcome = admit(source, settings, || {
+    admit(source, settings, || {
         let mut text = source.to_owned();
         crate::preprocess_for_layout_with_html_blocks(
             &mut text,
@@ -145,21 +165,41 @@ pub(crate) fn preprocess_and_parse_with_processed<'t>(
         let (tree, errors) =
             parse_owned_admitted(tokens, page_info, settings, user_info).into();
         check()?;
-        Ok((ParseOutcome::new(tree.to_owned(), errors), text))
+        Ok(ParseOutcome::new(tree.to_owned(), errors))
+    })
+    .unwrap_or_else(|error| rejected_outcome(source, error))
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn preprocess_and_parse_with_diagnostic_source(
+    source: String,
+    page_info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> (ParseOutcome<SyntaxTree<'static>>, String) {
+    let outcome = admit_units(source.len(), settings, || {
+        let mut processed = source.clone();
+        crate::preprocess_for_layout_with_html_blocks(
+            &mut processed,
+            settings.layout,
+            settings.enable_html_blocks,
+        );
+        check()?;
+        let tokens = crate::tokenize(&processed);
+        prepare_rewrite(&tokens);
+        check()?;
+        let (outcome, rewritten) =
+            parse_owned_admitted_with_source(tokens, page_info, settings, user_info);
+        let (tree, errors) = outcome.into();
+        check()?;
+        Ok((
+            ParseOutcome::new(tree.to_owned(), errors),
+            rewritten.unwrap_or(processed),
+        ))
     });
     match outcome {
         Ok(pair) => pair,
-        Err(error) => (
-            ParseOutcome::new(
-                SyntaxTree {
-                    elements: vec![Element::LiteralText(Cow::Owned(source.to_owned()))],
-                    wikitext_len: source.len(),
-                    ..SyntaxTree::default()
-                },
-                [ParseError::budget(error)],
-            ),
-            String::new(),
-        ),
+        Err(error) => (rejected_owned_outcome(source, error), String::new()),
     }
 }
 

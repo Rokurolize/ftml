@@ -280,8 +280,11 @@ fn parse_fn<'r, 't>(
             };
             let css = consume_wikidot_module_body_at(parser, closer)?;
             parser.record_wikidot_module_end(parser.current().span_start());
-            let elements =
-                Elements::from(super::modules::wikidot_css_output(css, arguments));
+            let elements = Elements::from(super::modules::wikidot_css_output(
+                css,
+                arguments,
+                subname.eq_ignore_ascii_case("SCSS"),
+            ));
             return success_elements_with_paragraph_safety(false, elements, Vec::new());
         }
         parser.mark_wikidot_module_empty_body();
@@ -1151,7 +1154,9 @@ mod targeted_batch6_tests {
             .expect("module result");
         assert!(matches!(
             result.item,
-            Elements::Multiple(ref items) if items.len() == 2
+            Elements::Single(Element::Module(module))
+                if matches!(module.as_ref(), Module::Css { arguments, body, is_scss: false }
+                    if arguments.len() == 1 && body == ".a{}")
         ));
     }
 

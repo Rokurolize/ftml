@@ -28,7 +28,7 @@ mod modulepre;
 mod parser_functions;
 
 pub(crate) use self::comments::{
-    has_comment_interrupted_iftags_opener,
+    comment_has_raw_escape, has_comment_interrupted_iftags_opener,
     substitute_wikidot_after_iftags as substitute_wikidot_comments_after_iftags,
 };
 pub(crate) use self::compatibility::{

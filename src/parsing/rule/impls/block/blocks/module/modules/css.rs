@@ -26,7 +26,7 @@ use crate::parsing::rule::impls::block::parser::{
 
 pub const MODULE_CSS: ModuleRule = ModuleRule {
     name: "module-css",
-    accepts_names: &["CSS"],
+    accepts_names: &["CSS", "SCSS"],
     parse_fn: parse_with_wikidot_boundary,
     reads_body: true,
     owns_opener_line: true,
@@ -34,36 +34,28 @@ pub const MODULE_CSS: ModuleRule = ModuleRule {
 
 pub(in super::super) fn wikidot_css_output<'t>(
     css: std::borrow::Cow<'t, str>,
-    mut arguments: Arguments<'t>,
+    arguments: Arguments<'t>,
+    is_scss: bool,
 ) -> ModuleParseOutput<'t> {
-    let show = arguments
-        .get("show")
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
-    css_module_output(css, show)
+    css_module_output(css, arguments, is_scss)
 }
 
 fn css_module_output<'t>(
     css: std::borrow::Cow<'t, str>,
-    show: bool,
+    arguments: Arguments<'t>,
+    is_scss: bool,
 ) -> ModuleParseOutput<'t> {
-    if show {
-        ModuleParseOutput::Elements(vec![
-            Element::Style(css.clone()),
-            Element::Code(Box::new(crate::tree::CodeBlock {
-                contents: css,
-                language: Some(std::borrow::Cow::Borrowed("css")),
-                ..crate::tree::CodeBlock::default()
-            })),
-        ])
-    } else {
-        Element::Style(css).into()
-    }
+    ModuleParseOutput::Module(Module::Css {
+        arguments: arguments.into_raw_vec(),
+        body: css,
+        is_scss,
+    })
 }
 
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &'t str,
-    show: bool,
+    arguments: Arguments<'t>,
 ) -> ParseResult<'r, 't, ModuleParseOutput<'t>> {
     debug!("Parsing categories module");
     assert_module_name(&MODULE_CSS, name);
@@ -72,28 +64,36 @@ fn parse_fn<'r, 't>(
         return ok!(false; ModuleParseOutput::None);
     }
     if !parser.settings().layout.legacy() {
-        if let Some(element) = take_css_through_quoted_closer(parser)? {
+        if let Some(element) = take_css_through_quoted_closer(
+            parser,
+            &arguments,
+            name.eq_ignore_ascii_case("SCSS"),
+        )? {
             return success_value(element.into(), Vec::new(), false);
         }
         let css = parser.get_body_text(&BLOCK_MODULE)?;
-        let element = Element::Style(css);
-        return success_value(element.into(), Vec::new(), false);
+        return success_value(
+            css_module_output(css, arguments, name.eq_ignore_ascii_case("SCSS")),
+            Vec::new(),
+            false,
+        );
     }
     let css = get_css_body_text(parser)?;
-    success_value(css_module_output(css, show), Vec::new(), false)
+    success_value(
+        css_module_output(css, arguments, name.eq_ignore_ascii_case("SCSS")),
+        Vec::new(),
+        false,
+    )
 }
 
 fn parse_with_wikidot_boundary<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &'t str,
-    mut arguments: Arguments<'t>,
+    arguments: Arguments<'t>,
     opener_start: usize,
 ) -> ParseResult<'r, 't, ModuleParseOutput<'t>> {
     assert_module_name(&MODULE_CSS, name);
-    let show = parser.settings().layout.legacy()
-        && arguments
-            .get("show")
-            .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"));
+    let is_scss = name.eq_ignore_ascii_case("SCSS");
 
     if parser.settings().layout.legacy() {
         if parser.take_wikidot_module_empty_body() {
@@ -104,7 +104,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
             return ok!(false; ModuleParseOutput::Element(text!("")));
         }
         if parser.current().token == Token::InputEnd {
-            return parse_fn(parser, name, show);
+            return parse_fn(parser, name, arguments);
         }
         if !wikidot_css_body_starts_on_new_line(parser) {
             let source = parser.full_text().inner();
@@ -131,7 +131,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                         {
                             parser.update(&next_probe);
                             return success_value(
-                                css_module_output(css, show),
+                                css_module_output(css, arguments, is_scss),
                                 Vec::new(),
                                 false,
                             );
@@ -172,7 +172,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
                                             nested_end_blocks,
                                         )?;
                                     return success_value(
-                                        css_module_output(css, show),
+                                        css_module_output(css, arguments, is_scss),
                                         Vec::new(),
                                         false,
                                     );
@@ -190,7 +190,7 @@ fn parse_with_wikidot_boundary<'r, 't>(
         }
     }
 
-    parse_fn(parser, name, show)
+    parse_fn(parser, name, arguments)
 }
 
 fn get_css_body_text<'r, 't>(
@@ -222,6 +222,8 @@ fn get_css_body_text_after_skipping_end_blocks<'r, 't>(
 
 fn take_css_through_quoted_closer<'r, 't>(
     parser: &mut Parser<'r, 't>,
+    arguments: &Arguments<'t>,
+    is_scss: bool,
 ) -> Result<Option<Element<'t>>, ParseError> {
     let body_start = parser.current().span_start();
     let source = parser.full_text().inner();
@@ -238,9 +240,11 @@ fn take_css_through_quoted_closer<'r, 't>(
     while parser.current().span_start() < closer.end {
         parser.step()?;
     }
-    Ok(Some(Element::Style(std::borrow::Cow::Borrowed(
-        &source[body_start..css_end],
-    ))))
+    Ok(Some(Element::Module(Box::new(Module::Css {
+        arguments: arguments.clone().into_raw_vec(),
+        body: std::borrow::Cow::Borrowed(&source[body_start..css_end]),
+        is_scss,
+    }))))
 }
 
 struct CssModuleCloser {
@@ -536,10 +540,12 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            tree.elements,
-            vec![Element::Style(cow!(".a{content:\"[[/module]]\"}"))],
-        );
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Module(module)]
+                if matches!(module.as_ref(), Module::Css { body, is_scss: false, .. }
+                    if body == ".a{content:\"[[/module]]\"}")
+        ));
         let output = HtmlRender.render(&tree, &page_info, &settings);
         assert_eq!(output.body, "");
     }
@@ -554,12 +560,13 @@ mod tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
 
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            tree.elements,
-            vec![Element::Style(cow!(
-                ".raw { --literal: \"[[*bold]] [[span]]\"; }"
-            ))],
-        );
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Module(module)]
+                if matches!(module.as_ref(), Module::Css { body, arguments, .. }
+                    if body == ".raw { --literal: \"[[*bold]] [[span]]\"; }"
+                        && arguments.len() == 2)
+        ));
 
         let output = HtmlRender.render(&tree, &page_info, &settings);
         assert_eq!(output.body, "");
@@ -726,7 +733,7 @@ mod tests {
             !tree
                 .elements
                 .iter()
-                .any(|element| matches!(element, Element::Style(_)))
+                .any(|element| matches!(element, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. })))
         );
     }
 
@@ -748,7 +755,7 @@ mod tests {
             !tree
                 .elements
                 .iter()
-                .any(|element| matches!(element, Element::Style(_)))
+                .any(|element| matches!(element, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. })))
         );
         assert!(tree.elements.iter().any(|element| matches!(
             element,
@@ -775,7 +782,9 @@ mod tests {
         let output = HtmlRender.render(&tree, &page_info, &settings);
 
         assert!(errors.is_empty(), "{errors:#?}");
-        assert!(matches!(tree.elements.as_slice(), [Element::Style(_)]));
+        assert!(
+            matches!(tree.elements.as_slice(), [Element::Module(module)] if matches!(module.as_ref(), Module::Css { .. }))
+        );
         assert!(!format!("{tree:?}").contains("Module(ListPages"));
         assert!(output.body.is_empty());
     }
@@ -799,9 +808,10 @@ mod tests {
         assert!(matches!(
             tree.elements.as_slice(),
             [
-                Element::Style(_),
+                Element::Module(css),
                 Element::Module(module)
-            ] if matches!(module.as_ref(), crate::tree::Module::ListPages { .. }),
+            ] if matches!(css.as_ref(), Module::Css { .. })
+                && matches!(module.as_ref(), crate::tree::Module::ListPages { .. }),
         ));
         assert_eq!(output.styles, [".closed{color:red}"]);
     }
@@ -846,7 +856,7 @@ mod tests {
             !tree
                 .elements
                 .iter()
-                .any(|element| matches!(element, Element::Style(_)))
+                .any(|element| matches!(element, Element::Module(module) if matches!(module.as_ref(), Module::Css { .. })))
         );
         assert!(tree.elements.iter().any(|element| matches!(
             element,
@@ -880,7 +890,7 @@ mod tests {
                 "{source:?}: {errors:#?}",
             );
             assert_eq!(text, source, "{source:?}: {}", output.body);
-            assert!(!format!("{tree:?}").contains("Style("), "{source:?}");
+            assert!(!format!("{tree:?}").contains("Css {"), "{source:?}");
             assert!(!format!("{tree:?}").contains("Module("), "{source:?}");
             assert!(output.styles.is_empty(), "{source:?}");
         }
@@ -1106,10 +1116,12 @@ mod tests {
             crate::tokenize("[[module CSS]]\n.a{content:\"[[/module]]\"}\r\n[[/module]]");
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(
-            tree.elements,
-            vec![Element::Style(cow!(".a{content:\"[[/module]]\"}"))],
-        );
+        assert!(matches!(
+            tree.elements.as_slice(),
+            [Element::Module(module)]
+                if matches!(module.as_ref(), Module::Css { body, .. }
+                    if body == ".a{content:\"[[/module]]\"}")
+        ));
     }
     #[test]
     fn wikidot_css_nested_module_body_branches() {
@@ -1241,7 +1253,7 @@ mod targeted_batch6_tests {
             .expect("empty CSS skip result");
         assert!(matches!(
             result.item,
-            ModuleParseOutput::Element(Element::Style(_))
+            ModuleParseOutput::Module(Module::Css { .. })
         ));
 
         let source = "\u{5b}\u{5b}module CSS]]\n\u{5b}\u{5b}module Rate]]\n\u{5b}\u{5b}/module]]\n\u{5b}\u{5b}/module]]";

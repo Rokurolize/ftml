@@ -1725,6 +1725,14 @@ mod targeted_tests {
 
         let tree = SyntaxTree {
             elements: vec![
+                Element::Module(Box::new(Module::Css {
+                    arguments: vec![crate::tree::RawModuleArgument {
+                        name: cow!("show"),
+                        value: cow!("true"),
+                    }],
+                    body: cow!(".x{}"),
+                    is_scss: false,
+                })),
                 Element::Module(Box::new(Module::rate())),
                 Element::FootnoteBlock {
                     title: None,
@@ -1762,19 +1770,24 @@ mod targeted_tests {
         };
 
         let invocations = tree.module_invocations(crate::layout::Layout::Wikidot);
-        assert_eq!(invocations.len(), 4);
+        assert_eq!(invocations.len(), 5);
         assert_eq!(invocations[0].id, ModuleInvocationId(0));
+        assert!(matches!(invocations[0].module, Module::Css { .. }));
         assert!(!invocations[0].inside_footnote);
         assert!(!invocations[0].inside_bibliography);
         assert_eq!(invocations[1].id, ModuleInvocationId(1));
-        assert!(invocations[1].inside_footnote);
+        assert!(matches!(invocations[1].module, Module::Rate { .. }));
+        assert!(!invocations[1].inside_footnote);
         assert!(!invocations[1].inside_bibliography);
         assert_eq!(invocations[2].id, ModuleInvocationId(2));
-        assert!(!invocations[2].inside_footnote);
-        assert!(invocations[2].inside_bibliography);
+        assert!(invocations[2].inside_footnote);
+        assert!(!invocations[2].inside_bibliography);
         assert_eq!(invocations[3].id, ModuleInvocationId(3));
         assert!(!invocations[3].inside_footnote);
-        assert!(!invocations[3].inside_bibliography);
+        assert!(invocations[3].inside_bibliography);
+        assert_eq!(invocations[4].id, ModuleInvocationId(4));
+        assert!(!invocations[4].inside_footnote);
+        assert!(!invocations[4].inside_bibliography);
 
         let mut deep = Element::Module(Box::new(Module::rate()));
         for _ in 0..80 {

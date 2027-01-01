@@ -90,7 +90,7 @@ use crate::settings::WikitextSettings;
 use crate::tokenizer::Tokenization;
 use crate::tree::{
     AttributeMap, BibliographyList, CodeBlock, ContainerType, Element, LinkLabel,
-    LinkLocation, LinkType, ListItem, ListType, SyntaxTree, WikidotInternalFlags,
+    LinkLocation, LinkType, ListItem, ListType, Module, SyntaxTree, WikidotInternalFlags,
 };
 use std::borrow::Cow;
 
@@ -158,7 +158,10 @@ pub use self::result::{
     success_elements_with_paragraph_safety, success_value,
 };
 pub(crate) use self::rule::impls::decode_semicolon_entities;
-pub(crate) use self::rule::impls::wikidot_math_name;
+pub(crate) use self::rule::impls::{
+    wikidot_math_crosses_bold_owner_parts, wikidot_math_has_forbidden_latex,
+    wikidot_math_name,
+};
 pub use self::token::{ExtractedToken, Token, Utf16ExtractedToken};
 pub(crate) use self::wikidot_text::{
     discard_wikidot_controls, is_discarded_control, trim_cow, trim_wikidot_ascii,
@@ -5387,7 +5390,7 @@ fn restore_wikidot_sole_style_block_trailing_break<'t>(elements: &mut Vec<Elemen
 
 fn restore_sole_style_break_in<'t>(elements: &mut Vec<Element<'t>>) {
     fn sole_style(elements: &[Element<'_>]) -> bool {
-        matches!(elements, [Element::Style(_)])
+        matches!(elements, [Element::Module(module)] if matches!(module.as_ref(), Module::Css { .. }))
     }
     fn is_sole_style_block(element: &Element<'_>) -> bool {
         match element {

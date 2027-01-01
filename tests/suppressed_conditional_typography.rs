@@ -4,7 +4,7 @@ use ftml::render::Render;
 use ftml::render::html::HtmlRender;
 use ftml::render::text::TextRender;
 use ftml::settings::{WikitextMode, WikitextSettings};
-use ftml::tree::{Element, SyntaxTree};
+use ftml::tree::{Element, Module, SyntaxTree};
 use std::borrow::Cow;
 
 fn page_info() -> PageInfo<'static> {
@@ -254,5 +254,8 @@ fn wikijump_kept_body_trailing_break_forms_no_element_before_final_suppression()
     );
     let (_, tree) = parse(source, Layout::Wikijump);
 
-    assert!(matches!(tree.elements.as_slice(), [Element::Style(_)]));
+    assert!(matches!(
+        tree.elements.as_slice(),
+        [Element::Module(module)] if matches!(module.as_ref(), Module::Css { .. })
+    ));
 }

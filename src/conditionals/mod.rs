@@ -23,6 +23,7 @@
 mod comments;
 mod compose;
 pub(crate) mod gates;
+mod lowering;
 mod source;
 
 #[cfg(test)]

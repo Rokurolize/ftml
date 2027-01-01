@@ -852,13 +852,14 @@ fn parse_wikidot_image_link_target<'t>(target: Cow<'t, str>) -> Option<LinkLocat
 
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let anchor = target.starts_with('#');
+    let mailto = crate::url::is_mailto_url(&target);
     let target = if anchor {
         target.as_ref()
     } else {
         target.trim_start_matches('/')
     };
     let mut encoded = String::with_capacity(target.len() + usize::from(!anchor));
-    if !anchor {
+    if !anchor && !mailto {
         encoded.push('/');
     }
     for byte in target.bytes() {

@@ -24,6 +24,9 @@ use super::clone::string_to_owned;
 use crate::parsing::{WikidotEmbedBody, wikidot_embed_body};
 use std::borrow::Cow;
 
+pub(crate) const EMBED_NO_MATCH_MESSAGE: &str =
+    "Sorry, no match for the embedded content.";
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", tag = "embed", content = "data")]
 pub enum Embed<'t> {

@@ -242,11 +242,18 @@ fn wikidot_embed_in_discarded_simple_table_suffix<'r, 't>(
 }
 
 pub(crate) enum WikidotEmbedBody {
-    Iframe { url: String, html: String },
+    Iframe {
+        url: String,
+        #[cfg(feature = "html")]
+        html: String,
+        #[cfg(feature = "html")]
+        has_srcdoc: bool,
+    },
     Suppressed,
     NoMatch,
 }
 
+#[cfg(feature = "html")]
 const WIKIDOT_EMBED_BOOLEAN_ATTRIBUTES: &[&str] =
     &["allowfullscreen", "async", "disabled", "itemscope"];
 
@@ -254,6 +261,7 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 const WIKIDOT_EMBED_EDGE_SPACE_ATTRIBUTES: &[&str] = &["alt", "title", "value"];
 
+#[cfg(feature = "html")]
 fn wikidot_embed_attribute_kept(name: &str, value: &Option<(char, String)>) -> bool {
     if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         return false;
@@ -301,6 +309,7 @@ fn normalize_wikidot_embed_attribute_value(value: &str, name: &str) -> String {
     normalized
 }
 
+#[cfg(feature = "html")]
 fn push_wikidot_embed_attribute_value(html: &mut String, value: &str) {
     for ch in value.chars() {
         if ch == '\u{a0}' {
@@ -440,8 +449,22 @@ pub(crate) fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         return WikidotEmbedBody::Suppressed;
     }
 
+    WikidotEmbedBody::Iframe {
+        #[cfg(feature = "html")]
+        html: wikidot_embed_iframe_html(&source, &attributes),
+        #[cfg(feature = "html")]
+        has_srcdoc: attributes.iter().any(|(name, _)| name == "srcdoc"),
+        url: source,
+    }
+}
+
+#[cfg(feature = "html")]
+fn wikidot_embed_iframe_html(
+    source: &str,
+    attributes: &[(String, Option<(char, String)>)],
+) -> String {
     let mut html = String::from("<iframe");
-    for (name, value) in &attributes {
+    for (name, value) in attributes {
         if !wikidot_embed_attribute_kept(name, value) {
             continue;
         }
@@ -452,7 +475,7 @@ pub(crate) fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
                 html.push('=');
                 html.push(*quote);
                 if name == "src" {
-                    html.push_str(&source);
+                    html.push_str(source);
                 } else {
                     push_wikidot_embed_attribute_value(&mut html, value);
                 }
@@ -468,7 +491,7 @@ pub(crate) fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     }
     html.push_str("></iframe>");
 
-    WikidotEmbedBody::Iframe { url: source, html }
+    html
 }
 
 fn wikidot_embed_source(source: &str) -> String {
@@ -1063,7 +1086,7 @@ fn wikidot_embed_opener_and_body_helpers_cover_rejections() {
     let parsed = wikidot_embed_body("<iframe src=\"a\" src=\"b\"></iframe>");
     assert!(matches!(
         parsed,
-        WikidotEmbedBody::Iframe { url, html }
+        WikidotEmbedBody::Iframe { url, html, .. }
             if url == "b" && html == r#"<iframe src="b"></iframe>"#
     ));
 

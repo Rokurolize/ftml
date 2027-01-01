@@ -22,6 +22,8 @@ use std::num::NonZeroUsize;
 struct Policy {
     approve_embeds: bool,
     approve_iframe: bool,
+    iframe_override: Option<EmbedPolicyOutcome>,
+    embed_candidate_override: Option<EmbedPolicyOutcome>,
     html: bool,
     urls: bool,
     gallery: bool,
@@ -71,6 +73,9 @@ impl ResourcePolicyResolver for Policy {
         _: &PageInfo<'_>,
         _: &WikitextSettings,
     ) -> EmbedPolicyOutcome {
+        if let Some(outcome) = &self.embed_candidate_override {
+            return outcome.clone();
+        }
         if !self.approve_embeds {
             return EmbedPolicyOutcome::Default;
         }
@@ -112,6 +117,9 @@ impl ResourcePolicyResolver for Policy {
         _: &PageInfo<'_>,
         _: &WikitextSettings,
     ) -> EmbedPolicyOutcome {
+        if let Some(outcome) = &self.iframe_override {
+            return outcome.clone();
+        }
         if self.approve_iframe {
             assert!(frame.source.unwrap().contains(frame.url));
             assert_eq!(
@@ -181,6 +189,12 @@ impl ResourcePolicyResolver for Policy {
                 location: LinkLocation::Url(url),
                 ..
             } if url.contains("deny") => UrlPolicyOutcome::Deny,
+            ResourceUrl::Link {
+                location: LinkLocation::Url(url),
+                ..
+            } if url == "/rewrite-to-mail" => {
+                UrlPolicyOutcome::Replace("mailto:rewritten@example.test".into())
+            }
             ResourceUrl::Link {
                 location: LinkLocation::Url(url),
                 ..
@@ -401,6 +415,65 @@ fn wikijump_image_policy_drops_denied_links_and_can_route_links() {
 }
 
 #[test]
+fn authored_anchor_and_image_links_obey_url_and_mail_policy_in_both_layouts() {
+    let source = concat!(
+        "[[a href=\"mailto:reader@example.test\"]]Mail[[/a]]\n",
+        "[[a href=\"/deny\"]]Denied[[/a]]\n",
+        "[[a href=\"/rewrite\"]]Rewritten[[/a]]\n",
+        "[[a href=\"/rewrite-to-mail\"]]Rewritten mail[[/a]]\n",
+        "[[image https://example.test/i.png link=\"mailto:reader@example.test\"]]\n",
+        "[[image https://example.test/j.png link=\"/rewrite-to-mail\"]]",
+    );
+    for layout in [Layout::Wikidot, Layout::Wikijump] {
+        for no_mailto in [true, false] {
+            let body = render(
+                source,
+                layout,
+                &Policy {
+                    urls: true,
+                    no_mailto,
+                    ..Policy::default()
+                },
+            )
+            .body;
+            assert_eq!(
+                body.matches("mailto:").count(),
+                if no_mailto { 0 } else { 4 },
+                "{body}"
+            );
+            assert!(!body.contains("href=\"/deny\""), "{body}");
+            assert!(body.contains("href=\"/link-policy\""), "{body}");
+            assert!(body.contains("Denied</a>"), "{body}");
+            assert_eq!(body.matches("<img").count(), 2, "{body}");
+        }
+    }
+}
+
+#[test]
+fn marker_adjacent_email_respects_mail_policy() {
+    let source = "**reader@example.test** [reader@example.test //Read//]";
+    for (layout, class) in [
+        (Layout::Wikidot, "wiki-email"),
+        (Layout::Wikijump, "wj-email"),
+    ] {
+        let enabled = render(source, layout, &Policy::default()).body;
+        assert!(enabled.contains(class), "{enabled}");
+        let disabled = render(
+            source,
+            layout,
+            &Policy {
+                no_mailto: true,
+                ..Policy::default()
+            },
+        )
+        .body;
+        assert!(!disabled.contains(class), "{disabled}");
+        assert!(disabled.contains("reader@example.test"), "{disabled}");
+        assert!(disabled.contains("Read"), "{disabled}");
+    }
+}
+
+#[test]
 fn code_replacements_and_denials_respect_the_legacy_allowlist_and_source_index() {
     let source = concat!(
         "[[code name=\"excluded\"]]first[[/code]]\n\n",
@@ -496,6 +569,38 @@ fn social_tabview_and_mail_policy_preserve_occurrences() {
     assert!(first.body.contains("reader@example.test"), "{}", first.body);
     assert!(!first.body.contains("wiki-email"), "{}", first.body);
     assert!(!first.body.contains("mailto:"), "{}", first.body);
+}
+
+#[test]
+fn nested_tabview_with_lifted_panels_initializes_each_emitted_root_once() {
+    let source = include_str!(
+        "../../../../test/tabview/nested-view-stray-tab-close-lifted-to-outer/input.ftml"
+    );
+    let output = render(
+        source,
+        Layout::Wikidot,
+        &Policy {
+            tabs: true,
+            ..Policy::default()
+        },
+    );
+    assert_eq!(
+        output.body.matches("class=\"yui-navset\"").count(),
+        2,
+        "{}",
+        output.body
+    );
+    assert_eq!(
+        output.body.matches("tab_init()").count(),
+        2,
+        "{}",
+        output.body
+    );
+    let (nested, outer) = output.body.split_once("<br>[[/tab]]<br>").unwrap();
+    let initialized_root = "</div><script>tab_init()</script>";
+    assert_eq!(nested.matches(initialized_root).count(), 1, "{nested}");
+    assert_eq!(outer.matches(initialized_root).count(), 1, "{outer}");
+    assert!(output.resource_requirements.is_empty());
 }
 
 #[test]

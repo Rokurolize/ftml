@@ -304,6 +304,22 @@ mod tests {
     use std::borrow::Cow;
 
     #[test]
+    fn text_render_keeps_embed_error_without_exposing_payload() {
+        let page = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = crate::tokenize(concat!(
+            "[[embed]]x[[/embed]]\n\n",
+            "[[embed]]<iframe src=\"https://example.test/hidden\"></iframe>[[/embed]]",
+        ));
+        let (tree, errors) = crate::parse(&source, &page, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            TextRender.render(&tree, &page, &settings),
+            "Sorry, no match for the embedded content."
+        );
+    }
+
+    #[test]
     fn text_render_entrypoints_trim_outer_newlines() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);

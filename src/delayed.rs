@@ -781,6 +781,18 @@ pub struct BoundDelayedSyntaxTree {
     delayed_toc_entries: Vec<usize>,
 }
 
+impl BoundDelayedSyntaxTree {
+    /// Discovers resources in the bound tree before rendering.
+    pub fn resources(&self) -> Vec<crate::tree::ResourceRef<'_>> {
+        self.tree.resources()
+    }
+
+    /// Discovers all galleries in the bound tree.
+    pub fn galleries(&self) -> Vec<&crate::tree::Gallery<'_>> {
+        self.tree.galleries()
+    }
+}
+
 #[cfg(feature = "html")]
 impl BoundDelayedSyntaxTree {
     pub fn render_html(
@@ -2066,6 +2078,31 @@ mod targeted_delayed_core_tests {
         assert!(elements_contain_delayed(std::slice::from_ref(
             &nested_include
         )));
+    }
+
+    #[test]
+    fn bound_list_row_exposes_gallery_resources() {
+        let source = "[[gallery]]\n: row.png\n[[/gallery]]";
+        let input = DelayedInput::new(
+            source,
+            vec![InputSegment::text(0..source.len(), TextOrigin::Authored)],
+        )
+        .unwrap();
+        let page = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(
+            WikitextMode::List,
+            crate::layout::Layout::Wikidot,
+        );
+        let delayed = parse_delayed_list(&input, &page, &settings).unwrap();
+        let bound = delayed
+            .bind(&SlotBindings::new(Vec::new()).unwrap())
+            .unwrap();
+        let [gallery] = bound.galleries().try_into().unwrap();
+        assert_eq!(gallery.source(), source);
+        assert!(matches!(
+            bound.resources().as_slice(),
+            [crate::tree::ResourceRef::Gallery(resource)] if std::ptr::eq(*resource, gallery)
+        ));
     }
 
     #[cfg(feature = "html")]

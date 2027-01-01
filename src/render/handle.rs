@@ -297,6 +297,12 @@ pub trait ResourcePolicyResolver: Send + Sync {
         EmbedPolicyOutcome::Default
     }
 
+    /// Explicitly opts into Wikidot's standalone handling of authored embed `srcdoc` on `Default`.
+    #[cfg(feature = "html")]
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        false
+    }
+
     /// Returns authorized gallery items in display order. An empty vector is an explicit empty result.
     #[cfg(feature = "html")]
     fn resolve_gallery(
@@ -490,7 +496,11 @@ impl UserInfoResolver for LegacyResolverHandle<'_> {
 impl ModuleRenderer for LegacyResolverHandle<'_> {}
 
 #[cfg(feature = "html")]
-impl ResourcePolicyResolver for LegacyResolverHandle<'_> {}
+impl ResourcePolicyResolver for LegacyResolverHandle<'_> {
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        true
+    }
+}
 
 /// Resolves whether an internal page reference names an existing page.
 ///
@@ -534,7 +544,12 @@ impl UserInfoResolver for Handle {
 
 impl ModuleRenderer for Handle {}
 
-impl ResourcePolicyResolver for Handle {}
+impl ResourcePolicyResolver for Handle {
+    #[cfg(feature = "html")]
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        true
+    }
+}
 
 pub fn wikidot_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());

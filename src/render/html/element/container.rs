@@ -18,12 +18,14 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+mod resource;
+
 use super::iframe::{
     render_legacy_iframe, render_wikidot_heading_contents, render_wikidot_inline_html_run,
 };
 use super::prelude::*;
 use crate::tree::{
-    ColorElement, Container, ContainerType, Embed, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
+    ColorElement, Container, ContainerType, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
     WIKIDOT_GENERATED_EMPTY_CLASS_MARKER, WIKIDOT_HEADING_BARRIER_MARKER,
     WIKIDOT_HEADING_EMPTIED_MARKER, WIKIDOT_HEADING_REOPEN_MARKER,
@@ -58,8 +60,8 @@ pub fn render_container(ctx: &mut HtmlContext, container: &Container) {
         return;
     }
 
-    if render_embed_error_container(ctx, container)
-        || render_wikidot_embed_paragraph(ctx, container)
+    if resource::render_embed_error_container(ctx, container)
+        || resource::render_resource_container(ctx, container)
     {
         return;
     }
@@ -150,110 +152,6 @@ fn render_wikidot_split_tab_panel(ctx: &mut HtmlContext, container: &Container) 
     true
 }
 
-fn render_embed_error_container(ctx: &mut HtmlContext, container: &Container) -> bool {
-    let [Element::Embed(embed)] = container.elements() else {
-        return false;
-    };
-    let Embed::Candidate(candidate) = embed.as_ref() else {
-        return false;
-    };
-    if container.ctype() != ContainerType::Div
-        || candidate.fallback != crate::tree::EmbedFallback::ErrorBlock
-        || !container
-            .attributes()
-            .get()
-            .get("class")
-            .is_some_and(|class| class == "error-block")
-    {
-        return false;
-    }
-    super::embed::resolve_legacy_embed(ctx, candidate).render(ctx, false);
-    true
-}
-
-fn render_wikidot_embed_paragraph(ctx: &mut HtmlContext, container: &Container) -> bool {
-    use super::embed::{LegacyEmbedOutput, resolve_legacy_embed};
-
-    if !ctx.layout().legacy() || container.ctype() != ContainerType::Paragraph {
-        return false;
-    }
-    let elements = container.elements();
-    let candidates: Vec<_> = elements
-        .iter()
-        .enumerate()
-        .filter_map(|(index, element)| {
-            let Element::Embed(embed) = element else {
-                return None;
-            };
-            let output = match embed.as_ref() {
-                Embed::Candidate(candidate) => resolve_legacy_embed(ctx, candidate),
-                Embed::Iframe { html, .. } if html.is_empty() => LegacyEmbedOutput::Empty,
-                _ => return None,
-            };
-            Some((index, output))
-        })
-        .collect();
-    if candidates.is_empty() {
-        return false;
-    }
-
-    let draw_paragraph =
-        |ctx: &mut HtmlContext, start, end, outputs: &[(usize, LegacyEmbedOutput)]| {
-            if outputs.len() == end - start
-                && !outputs
-                    .iter()
-                    .any(|(_, output)| matches!(output, LegacyEmbedOutput::Html(_)))
-            {
-                return;
-            }
-            let mut paragraph = ctx.html().tag("p");
-            paragraph
-                .attr(attr!(;; container.attributes()))
-                .inner(|ctx| {
-                    let mut position = start;
-                    for (index, output) in outputs {
-                        render_elements(ctx, &elements[position..*index]);
-                        if let LegacyEmbedOutput::Html(html) = output {
-                            ctx.push_raw_str(html);
-                        }
-                        position = index + 1;
-                    }
-                    render_contents_dropping_final_break_newline(
-                        ctx,
-                        &elements[position..end],
-                    );
-                });
-        };
-    let mut start = 0;
-    let mut first_output = 0;
-    for (position, (index, output)) in candidates.iter().enumerate() {
-        if !matches!(output, LegacyEmbedOutput::Error) {
-            continue;
-        }
-        let end = if *index > start
-            && matches!(
-                elements[index - 1],
-                Element::LineBreak | Element::LineBreaks(_)
-            ) {
-            index - 1
-        } else {
-            *index
-        };
-        draw_paragraph(ctx, start, end, &candidates[first_output..position]);
-        LegacyEmbedOutput::Error.render(ctx, false);
-        start = index + 1;
-        if matches!(
-            elements.get(start),
-            Some(Element::LineBreak | Element::LineBreaks(_))
-        ) {
-            start += 1;
-        }
-        first_output = position + 1;
-    }
-    draw_paragraph(ctx, start, elements.len(), &candidates[first_output..]);
-    true
-}
-
 fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool {
     if container.ctype() != ContainerType::Div || !container.attributes().get().is_empty()
     {
@@ -286,7 +184,15 @@ fn render_plain_div_chain(ctx: &mut HtmlContext, container: &Container) -> bool 
     true
 }
 
-pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
+fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
+    render_container_with(ctx, container, None);
+}
+
+fn render_container_with(
+    ctx: &mut HtmlContext,
+    container: &Container,
+    contents: Option<&mut dyn FnMut(&mut HtmlContext)>,
+) {
     let layout = ctx.layout();
     if layout.legacy()
         && let ContainerType::Header(heading) = container.ctype()
@@ -470,7 +376,9 @@ pub fn render_container_internal(ctx: &mut HtmlContext, container: &Container) {
         }
     }
 
-    if layout.legacy() && wikidot_inline_container_folds_html(container) {
+    if let Some(contents) = contents {
+        tag.inner(contents);
+    } else if layout.legacy() && wikidot_inline_container_folds_html(container) {
         tag.inner(|ctx| render_wikidot_inline_html_run(ctx, container.elements()));
     } else if layout.legacy() && matches!(container.ctype(), ContainerType::Header(_)) {
         if heading_barrier

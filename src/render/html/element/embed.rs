@@ -20,104 +20,148 @@
 
 use super::prelude::*;
 use crate::parsing::{WikidotEmbedBody, wikidot_embed_body};
-use crate::render::EmbedPolicyOutcome;
-use crate::tree::{Embed, EmbedCandidate, EmbedFallback};
+use crate::render::{EmbedPolicyOutcome, IframeResource};
+use crate::tree::{EMBED_NO_MATCH_MESSAGE, Embed, EmbedCandidate, EmbedFallback};
 use std::borrow::Cow;
 
-pub(super) enum LegacyEmbedOutput {
+pub(super) enum EmbedOutput<'a> {
     Html(String),
+    Iframe(IframeResource<'a>),
     Empty,
     Error,
 }
 
-impl LegacyEmbedOutput {
-    pub(super) fn render(self, ctx: &mut HtmlContext, inline: bool) {
+impl EmbedOutput<'_> {
+    pub(super) fn from_override(outcome: EmbedPolicyOutcome) -> Option<Self> {
+        match outcome {
+            EmbedPolicyOutcome::Default => None,
+            EmbedPolicyOutcome::AllowHtml(html) => Some(Self::Html(html)),
+            EmbedPolicyOutcome::NoMatch => Some(Self::Error),
+            EmbedPolicyOutcome::Suppress => Some(Self::Empty),
+        }
+    }
+
+    pub(super) fn render(&self, ctx: &mut HtmlContext, inline: bool) {
         match self {
-            Self::Html(html) => ctx.push_raw_str(&html),
+            Self::Html(html) => ctx.push_raw_str(html),
+            Self::Iframe(frame) => super::iframe::write_iframe(ctx, *frame),
             Self::Empty => {}
-            Self::Error if inline => ctx.push_raw_str(
-                r#"<span class="error-inline">Sorry, no match for the embedded content.</span>"#,
-            ),
-            Self::Error => ctx.push_raw_str(
-                r#"<div class="error-block">Sorry, no match for the embedded content.</div>"#,
-            ),
+            Self::Error if inline => {
+                ctx.html()
+                    .span()
+                    .attr(attr!("class" => "error-inline"))
+                    .contents(EMBED_NO_MATCH_MESSAGE);
+            }
+            Self::Error => {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "error-block"))
+                    .contents(EMBED_NO_MATCH_MESSAGE);
+            }
         }
     }
 }
 
-pub(super) fn resolve_legacy_embed(
+fn resolve_iframe_embed(
+    ctx: &HtmlContext,
+    url: &str,
+    html: String,
+    has_srcdoc: bool,
+) -> EmbedOutput<'static> {
+    let embed = Embed::Iframe {
+        url: Cow::Borrowed(url),
+        html: Cow::Borrowed(&html),
+    };
+    let policy = ctx.resource_policy();
+    let outcome = policy.resolve_embed(&embed, ctx.info(), ctx.settings());
+    match EmbedOutput::from_override(outcome) {
+        Some(output) => output,
+        None if has_srcdoc && !policy.allow_standalone_embed_srcdoc() => {
+            EmbedOutput::Empty
+        }
+        None => EmbedOutput::Html(html),
+    }
+}
+
+pub(super) fn resolve_embed_candidate(
     ctx: &HtmlContext,
     candidate: &EmbedCandidate<'_>,
-) -> LegacyEmbedOutput {
+) -> EmbedOutput<'static> {
     let policy = ctx.resource_policy();
-    let mut outcome =
-        policy.resolve_embed_candidate(candidate, ctx.info(), ctx.settings());
-    let fallback = wikidot_embed_body(&candidate.body);
-    if outcome == EmbedPolicyOutcome::Default
-        && let WikidotEmbedBody::Iframe { url, html } = &fallback
-    {
-        let embed = Embed::Iframe {
-            url: Cow::Borrowed(url),
-            html: Cow::Borrowed(html),
-        };
-        outcome = policy.resolve_embed(&embed, ctx.info(), ctx.settings());
+    let outcome = policy.resolve_embed_candidate(candidate, ctx.info(), ctx.settings());
+    if let Some(output) = EmbedOutput::from_override(outcome) {
+        return output;
     }
-    match outcome {
-        EmbedPolicyOutcome::AllowHtml(html) => LegacyEmbedOutput::Html(html),
-        EmbedPolicyOutcome::NoMatch => LegacyEmbedOutput::Error,
-        EmbedPolicyOutcome::Suppress => LegacyEmbedOutput::Empty,
-        EmbedPolicyOutcome::Default => match fallback {
-            WikidotEmbedBody::Iframe { html, .. } => LegacyEmbedOutput::Html(html),
-            WikidotEmbedBody::Suppressed => LegacyEmbedOutput::Empty,
-            WikidotEmbedBody::NoMatch => LegacyEmbedOutput::Error,
-        },
+    match wikidot_embed_body(&candidate.body) {
+        WikidotEmbedBody::Iframe {
+            url,
+            html,
+            has_srcdoc,
+        } => resolve_iframe_embed(ctx, &url, html, has_srcdoc),
+        WikidotEmbedBody::Suppressed => EmbedOutput::Empty,
+        WikidotEmbedBody::NoMatch => EmbedOutput::Error,
     }
+}
+
+pub(super) fn resolve_serialized_iframe(
+    ctx: &HtmlContext,
+    url: &str,
+    html: &str,
+) -> EmbedOutput<'static> {
+    let WikidotEmbedBody::Iframe {
+        url: parsed_url,
+        html,
+        has_srcdoc,
+    } = wikidot_embed_body(html)
+    else {
+        return EmbedOutput::Empty;
+    };
+    if parsed_url != url {
+        return EmbedOutput::Empty;
+    }
+    resolve_iframe_embed(ctx, &parsed_url, html, has_srcdoc)
 }
 
 pub(super) fn render_embed_override(
     ctx: &mut HtmlContext,
     outcome: EmbedPolicyOutcome,
 ) -> bool {
-    let output = match outcome {
-        EmbedPolicyOutcome::Default => return false,
-        EmbedPolicyOutcome::AllowHtml(html) => LegacyEmbedOutput::Html(html),
-        EmbedPolicyOutcome::NoMatch => LegacyEmbedOutput::Error,
-        EmbedPolicyOutcome::Suppress => LegacyEmbedOutput::Empty,
+    let Some(output) = EmbedOutput::from_override(outcome) else {
+        return false;
     };
     output.render(ctx, false);
     true
 }
 
 pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
-    if let Embed::Candidate(candidate) = embed {
-        let output = resolve_legacy_embed(ctx, candidate);
-        if candidate.fallback == EmbedFallback::ErrorBlock
-            && matches!(output, LegacyEmbedOutput::Error)
-        {
-            ctx.push_escaped_text("Sorry, no match for the embedded content.");
-        } else {
-            let inline = matches!(
-                candidate.fallback,
-                EmbedFallback::Iframe | EmbedFallback::SuppressedInline
-            );
-            output.render(ctx, inline);
+    match embed {
+        Embed::Candidate(candidate) => {
+            let output = resolve_embed_candidate(ctx, candidate);
+            match candidate.fallback {
+                EmbedFallback::ErrorBlock if matches!(output, EmbedOutput::Error) => {
+                    ctx.push_escaped_text(EMBED_NO_MATCH_MESSAGE);
+                }
+                fallback => output.render(
+                    ctx,
+                    matches!(
+                        fallback,
+                        EmbedFallback::Iframe | EmbedFallback::SuppressedInline
+                    ),
+                ),
+            }
+            return;
         }
-        return;
+        Embed::Iframe { url, html } => {
+            resolve_serialized_iframe(ctx, url, html).render(ctx, false);
+            return;
+        }
+        _ => {}
     }
 
     let outcome = ctx
         .resource_policy()
         .resolve_embed(embed, ctx.info(), ctx.settings());
     if render_embed_override(ctx, outcome) {
-        return;
-    }
-
-    if let Embed::Iframe { url, html } = embed {
-        if !crate::url::is_script_url(url)
-            && let WikidotEmbedBody::Iframe { html, .. } = wikidot_embed_body(html)
-        {
-            ctx.push_raw_str(&html);
-        }
         return;
     }
 

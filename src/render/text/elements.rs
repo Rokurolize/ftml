@@ -29,8 +29,8 @@ use crate::render::email::{
     wikidot_obfuscated_email_described,
 };
 use crate::tree::{
-    ColorElement, ContainerType, DefinitionListItem, Element, ListItem, Module,
-    PartialElement, TabViewItem,
+    ColorElement, ContainerType, DefinitionListItem, EMBED_NO_MATCH_MESSAGE, Element,
+    Embed, EmbedFallback, ListItem, Module, PartialElement, TabViewItem,
 };
 
 pub fn render_elements(ctx: &mut TextContext, elements: &[Element]) {
@@ -363,7 +363,14 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
                 str_write!(ctx, "[{name}]");
             }
         }
-        Element::Embed(_) | Element::Html { .. } | Element::Iframe { .. } => {}
+        Element::Embed(embed) => {
+            if matches!(embed.as_ref(), Embed::Candidate(candidate)
+                if candidate.fallback == EmbedFallback::ErrorBlock)
+            {
+                ctx.push_str(EMBED_NO_MATCH_MESSAGE);
+            }
+        }
+        Element::Html { .. } | Element::Iframe { .. } => {}
         Element::Include(include) => {
             debug!(
                 "Rendering include (variables length {}, elements length {})",

@@ -18,6 +18,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::embed::EmbedOutput;
 use super::prelude::*;
 use crate::render::{
     EmbedPolicyOutcome, HtmlBlockOutput, HtmlBlockResource, IframeResource,
@@ -74,10 +75,19 @@ pub(super) fn iframe_disposition(
 }
 
 pub fn render_iframe(ctx: &mut HtmlContext, element: &Element<'_>) {
+    resolve_iframe_output(ctx, element).render(ctx, false);
+}
+
+pub(super) fn resolve_iframe_output<'a>(
+    ctx: &HtmlContext,
+    element: &'a Element<'a>,
+) -> EmbedOutput<'a> {
     let iframe = iframe_resource(element);
-    if super::embed::render_embed_override(ctx, iframe_disposition(ctx, iframe)) {
-        return;
-    }
+    EmbedOutput::from_override(iframe_disposition(ctx, iframe))
+        .unwrap_or(EmbedOutput::Iframe(iframe))
+}
+
+pub(super) fn write_iframe(ctx: &mut HtmlContext, iframe: IframeResource<'_>) {
     if ctx.layout().legacy() {
         write_legacy_iframe(ctx, iframe, false, &[]);
     } else {
@@ -99,11 +109,12 @@ pub(super) fn render_legacy_iframe(
     frame: &Element<'_>,
     tail: &[Element],
 ) {
-    let iframe = iframe_resource(frame);
-    if super::embed::render_embed_override(ctx, iframe_disposition(ctx, iframe)) {
-        render_elements(ctx, tail);
-    } else {
-        write_legacy_iframe(ctx, iframe, false, tail);
+    match resolve_iframe_output(ctx, frame) {
+        EmbedOutput::Iframe(iframe) => write_legacy_iframe(ctx, iframe, false, tail),
+        output => {
+            output.render(ctx, true);
+            render_elements(ctx, tail);
+        }
     }
 }
 

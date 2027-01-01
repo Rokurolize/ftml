@@ -27,7 +27,7 @@ fn embed_policy_preserves_kind_and_fails_closed_at_paragraph_seams() {
         "[[embed]]<iframe src=\"https://example.test/suppress\"></iframe>[[/embed]]",
     ), Layout::Wikidot, &policy).body;
     assert!(
-        rejected.contains("</p><div class=\"error-block\">"),
+        rejected.contains("</p>\n<div class=\"error-block\">"),
         "{rejected}"
     );
     assert!(
@@ -36,6 +36,136 @@ fn embed_policy_preserves_kind_and_fails_closed_at_paragraph_seams() {
     );
     assert!(!rejected.contains("suppress"), "{rejected}");
     assert!(!rejected.contains("<p></p>"), "{rejected}");
+}
+
+#[test]
+fn iframe_policy_plans_paragraph_and_bold_wrappers() {
+    let source = include_str!("../../../../../test/iframe/basic/input.ftml")
+        .lines()
+        .next()
+        .unwrap();
+    let allowed = "<iframe-approved></iframe-approved>";
+    let bold = format!("**{source}**");
+    const ERROR: &str =
+        "<div class=\"error-block\">Sorry, no match for the embedded content.</div>";
+    for (outcome, plain, formatted) in [
+        (EmbedPolicyOutcome::NoMatch, ERROR, ERROR),
+        (EmbedPolicyOutcome::Suppress, "", ""),
+        (
+            EmbedPolicyOutcome::AllowHtml(allowed.into()),
+            "<p><iframe-approved></iframe-approved></p>",
+            "<p><strong><iframe-approved></iframe-approved></strong></p>",
+        ),
+    ] {
+        let policy = Policy {
+            iframe_override: Some(outcome),
+            ..Policy::default()
+        };
+        assert_eq!(render(source, Layout::Wikidot, &policy).body, plain);
+        assert_eq!(render(&bold, Layout::Wikidot, &policy).body, formatted);
+    }
+}
+
+#[test]
+fn host_policy_resolves_a_bold_wrapped_embed_before_its_error_wrapper() {
+    let source = "**[[embed]]\nfoo\n[[/embed]]**";
+    for (outcome, expected) in [
+        (EmbedPolicyOutcome::Suppress, ""),
+        (
+            EmbedPolicyOutcome::AllowHtml("<em>approved</em>".into()),
+            "<strong><em>approved</em></strong>",
+        ),
+    ] {
+        let policy = Policy {
+            embed_candidate_override: Some(outcome),
+            ..Policy::default()
+        };
+        assert_eq!(render(source, Layout::Wikidot, &policy).body, expected);
+    }
+}
+
+#[test]
+fn authored_error_class_keeps_wrapping_embeds_without_error_fallbacks() {
+    let page = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let source = crate::tokenize(
+        r#"[[embed]]<iframe src="https://example.test/"></iframe>[[/embed]]"#,
+    );
+    let (parsed, _) = crate::parse(&source, &page, &settings).into();
+    let error_div = |embed| {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("class", cow!("error-block"));
+        Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![Element::Embed(Box::new(embed))],
+            attributes,
+        )))
+    };
+    let tree = SyntaxTree {
+        elements: vec![
+            error_div(parsed.embeds()[0].to_owned()),
+            error_div(Embed::Youtube {
+                video_id: cow!("approved"),
+            }),
+        ],
+        ..SyntaxTree::default()
+    };
+    let body = HtmlRender.render(&tree, &page, &settings).body;
+    assert!(body.contains(r#"<div class="error-block"><iframe src="https://example.test/"></iframe></div>"#), "{body}");
+    assert!(
+        body.contains(r#"<div class="error-block"><div class="wj-embed">"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn default_host_policy_requires_approval_for_embed_srcdoc() {
+    let source = r#"[[embed]]<iframe src="https://example.test/" srcdoc="unapproved"></iframe>[[/embed]]"#;
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let tokens = crate::tokenize(source);
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let standalone = HtmlRender.render(&tree, &info, &settings).body;
+    assert!(standalone.contains("srcdoc=\"unapproved\""), "{standalone}");
+    let standalone = HtmlRender
+        .render_with_user_info(&tree, &info, &settings, &Policy::default())
+        .body;
+    assert!(standalone.contains("srcdoc=\"unapproved\""), "{standalone}");
+    assert_eq!(render(source, Layout::Wikidot, &Policy::default()).body, "");
+    let approved = Policy {
+        approve_embeds: true,
+        ..Policy::default()
+    };
+    assert_eq!(
+        render(source, Layout::Wikidot, &approved).body,
+        "<p><embed-approved></embed-approved></p>"
+    );
+}
+
+#[test]
+fn legacy_iframe_embed_rejects_html_with_a_different_url() {
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let frame: Element = serde_json::from_value(serde_json::json!({
+        "element": "embed",
+        "data": {"embed": "iframe", "data": {"url": "https://example.test/checked", "html": "<iframe src=\"https://example.test/unapproved\"></iframe>"}}
+    })).unwrap();
+    let tree = SyntaxTree {
+        elements: vec![frame],
+        ..SyntaxTree::default()
+    };
+    for policy in [
+        Policy::default(),
+        Policy {
+            approve_embeds: true,
+            ..Policy::default()
+        },
+    ] {
+        let body = HtmlRender
+            .render_with_handle(&tree, &info, &settings, &policy)
+            .body;
+        assert!(body.is_empty(), "{body}");
+    }
 }
 
 #[test]
@@ -152,7 +282,7 @@ fn legacy_serialized_resource_nodes_keep_safe_fallbacks() {
 }
 
 #[test]
-fn embed_block_errors_trim_adjacent_breaks_and_keep_other_embeds() {
+fn embed_block_errors_preserve_preceding_breaks_and_keep_other_embeds() {
     let source = concat!(
         "[[embedaudio]]<iframe src=\"https://example.test/keep\"></iframe>[[/embedaudio]]\n",
         "[[embed]]<iframe src=\"https://example.test/error\"></iframe>[[/embed]]\n",
@@ -164,10 +294,24 @@ fn embed_block_errors_trim_adjacent_breaks_and_keep_other_embeds() {
     };
     let body = render(source, Layout::Wikidot, &policy).body;
     assert!(
-        body.contains("<p><audio-approved></audio-approved></p><div"),
+        body.contains("<p><audio-approved></audio-approved><br /></p>\n<div"),
         "{body}"
     );
-    assert!(body.ends_with("</div><p>after</p>"), "{body}");
+    assert!(body.ends_with("</div><br />\nafter"), "{body}");
+    let rejected =
+        "[[embed]]<iframe src=\"https://example.test/error\"></iframe>[[/embed]]";
+    for source in [
+        format!("x {rejected} y\nmore"),
+        format!("text\n{rejected} trailing"),
+        format!("text\n{rejected}\nafter"),
+        format!("{rejected} mid {rejected} end"),
+    ] {
+        let standalone = source.replace(rejected, "[[embed]]x[[/embed]]");
+        assert_eq!(
+            render(&source, Layout::Wikidot, &policy).body,
+            render(&standalone, Layout::Wikidot, &Policy::default()).body
+        );
+    }
     let tokens = crate::tokenize(
         "[[embedaudio]]<iframe src=\"vbscript:void(0)\"></iframe>[[/embedaudio]]",
     );

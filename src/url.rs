@@ -104,6 +104,12 @@ pub fn is_url(url: &str) -> bool {
     }
 }
 
+pub(crate) fn is_mailto_url(url: &str) -> bool {
+    url.trim_start_matches(|character| character <= ' ')
+        .get(..7)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("mailto:"))
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum HrefKind {
     NoOp,

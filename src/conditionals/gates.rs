@@ -399,6 +399,7 @@ fn emit_gate(
     let (open, rest) = boundaries.split_first().expect("gate opener");
     let (close, nested) = rest.split_last().expect("gate closer");
     debug_assert!(close.close);
+    let mut next = close.range.end;
     if matches!(open.head, Head::Exhibit)
         || (matches!(open.head, Head::Div(_))
             && source.text()[open.range.end..close.range.start].contains('\n'))
@@ -417,8 +418,20 @@ fn emit_gate(
             output.copy(source, body_end..close.range.start);
         }
         seams.push(output.text().len());
+        if matches!(open.head, Head::Div(_)) && !open.active {
+            let tail = &source.text()[next..];
+            let continuation = if tail.starts_with("]]") {
+                2
+            } else {
+                usize::from(tail.starts_with([' ', '\t']))
+            };
+            if continuation != 0 && source.authored_syntax(next..next + continuation) {
+                output.copy_joined(source, next..next + continuation);
+                next += continuation;
+            }
+        }
     }
-    *cursor = close.range.end;
+    *cursor = next;
 }
 
 fn emit_literal_boundaries(

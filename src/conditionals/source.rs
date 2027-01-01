@@ -21,6 +21,9 @@
 use std::borrow::Cow;
 use std::fmt::Write;
 use std::ops::Range;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 /// The page or occurrence that owns a source fragment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,6 +70,8 @@ impl SourceSpan {
 pub struct ComposedSource {
     text: String,
     origins: Vec<SourceSpan>,
+    leading_discontinuity: bool,
+    trailing_discontinuity: bool,
     resolved: bool,
 }
 
@@ -89,6 +94,9 @@ impl ComposedSource {
     pub fn scalar(text: &str) -> Self {
         let mut result = Self::default();
         result.push_span(text, SourceOrigin::RuntimeScalar, None, true, None);
+        if text.is_empty() {
+            result.break_join();
+        }
         result
     }
 
@@ -122,7 +130,7 @@ impl ComposedSource {
         self.resolved = false;
     }
 
-    /// Encode literal spans and discontinuous gate boundaries for the ordinary FTML tokenizer.
+    /// Encode literal spans and discontinuous structural syntax for the ordinary FTML tokenizer.
     ///
     /// Resolve the assembled composition with boundary deferral disabled before parsing.
     ///
@@ -130,7 +138,7 @@ impl ComposedSource {
     /// Panics if conditional resolution has not been run on this composition.
     pub fn wikitext_for_parse(&self) -> Cow<'_, str> {
         assert!(self.resolved, "resolve the composition before parsing");
-        let mut syntax = self.syntax();
+        let mut syntax = self.masked_syntax(true);
         if self.origins.iter().skip(1).any(|span| !span.joins_previous) {
             super::gates::mask_rejected_boundaries(self, &mut syntax);
         }
@@ -179,7 +187,12 @@ impl ComposedSource {
     }
 
     pub(crate) fn syntax(&self) -> String {
+        self.masked_syntax(false)
+    }
+
+    fn masked_syntax(&self, complete_directives: bool) -> String {
         let mut syntax = self.literal_syntax();
+        self.mask_discontinuous_heads(&mut syntax, complete_directives);
         self.mask_discontinuous_delimiters(&mut syntax);
         syntax
     }
@@ -212,15 +225,64 @@ impl ComposedSource {
                     }
                 }
             }
-            let left = &self.text[pair[0].range.clone()];
-            let right = &self.text[pair[1].range.clone()];
-            let word_start = left.trim_end_matches(is_head_byte).len();
-            if right.starts_with(is_head_byte)
-                && let Some(prefix) = left[..word_start].strip_suffix("[[")
-            {
-                let start = pair[0].range.start + prefix.len();
-                syntax.replace_range(start..start + 1, "\x01");
+        }
+    }
+
+    fn mask_discontinuous_heads(&self, syntax: &mut String, complete_directives: bool) {
+        static HEADS: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"\[\[[A-Za-z0-9#_*/-]+|\{\$[A-Za-z0-9_-]+\}|%%[A-Za-z0-9_-]+%%")
+                .expect("structural heads")
+        });
+        if !self.origins.iter().skip(1).any(|span| !span.joins_previous) {
+            return;
+        }
+        let mut runs = self
+            .origins
+            .chunk_by(|_, right| right.joins_previous)
+            .peekable();
+        let mut closers = memchr::memmem::find_iter(syntax.as_bytes(), b"]]").peekable();
+        let mut rejected: Vec<Range<usize>> = Vec::new();
+        for head in HEADS.find_iter(syntax) {
+            let start = head.start();
+            let mut end = head.end();
+            if let Some(name) = head.as_str().strip_prefix("[[") {
+                let tail = &syntax[end..];
+                if tail.starts_with("]]") {
+                    end += 2;
+                } else if tail.as_bytes().first().is_some_and(u8::is_ascii_whitespace) {
+                    end += 1;
+                    if complete_directives
+                        && (name.eq_ignore_ascii_case("include")
+                            || name.eq_ignore_ascii_case("module"))
+                    {
+                        while closers.next_if(|&close| close < end).is_some() {}
+                        if let Some(close) = closers.peek() {
+                            end = close + 2;
+                        }
+                    }
+                }
             }
+            while runs
+                .next_if(|run| run[run.len() - 1].range.end <= start)
+                .is_some()
+            {}
+            if !runs.peek().is_some_and(|run| {
+                run[0].range.start <= start
+                    && !run[0].literal
+                    && matches!(run[0].origin, SourceOrigin::Authored(_))
+                    && end <= run[run.len() - 1].range.end
+            }) {
+                if let Some(last) = rejected.last_mut()
+                    && start < last.end
+                {
+                    last.end = last.end.max(end);
+                } else {
+                    rejected.push(start..end);
+                }
+            }
+        }
+        for range in rejected {
+            syntax.replace_range(range.clone(), &"\x01".repeat(range.len()));
         }
     }
 
@@ -244,9 +306,15 @@ impl ComposedSource {
         self.origins.get(self.span_index_at(offset))
     }
 
-    pub(super) fn joins_at(&self, offset: usize) -> bool {
-        self.span_at(offset)
-            .is_some_and(|span| span.range.start < offset || span.joins_previous)
+    fn discontinuity_at(&self, offset: usize) -> bool {
+        if offset == 0 {
+            self.leading_discontinuity
+        } else if offset == self.text.len() {
+            self.trailing_discontinuity
+        } else {
+            self.span_at(offset)
+                .is_some_and(|span| span.range.start == offset && !span.joins_previous)
+        }
     }
 
     fn span_index_at(&self, offset: usize) -> usize {
@@ -266,8 +334,8 @@ impl ComposedSource {
         self.copy_range(source, range, true, None);
     }
 
-    pub(super) fn copy_joined(&mut self, source: &Self, range: Range<usize>, join: bool) {
-        self.copy_range(source, range, false, Some(join));
+    pub(super) fn copy_joined(&mut self, source: &Self, range: Range<usize>) {
+        self.copy_range(source, range, false, Some(true));
     }
 
     fn copy_range(
@@ -277,6 +345,9 @@ impl ComposedSource {
         literal: bool,
         join: Option<bool>,
     ) {
+        if source.discontinuity_at(range.start) {
+            self.break_join();
+        }
         if range.is_empty() {
             return;
         }
@@ -303,6 +374,12 @@ impl ComposedSource {
                 join,
             );
         }
+        self.trailing_discontinuity = source.discontinuity_at(range.end);
+    }
+
+    pub(super) fn break_join(&mut self) {
+        self.leading_discontinuity |= self.text.is_empty();
+        self.trailing_discontinuity = true;
     }
 
     pub(super) fn pad(&mut self, padding: &str) {
@@ -325,6 +402,11 @@ impl ComposedSource {
         if text.is_empty() {
             return;
         }
+        let join = if std::mem::take(&mut self.trailing_discontinuity) {
+            Some(false)
+        } else {
+            join
+        };
         let start = self.text.len();
         self.text.push_str(text);
         let end = self.text.len();
@@ -352,8 +434,4 @@ impl ComposedSource {
             });
         }
     }
-}
-
-fn is_head_byte(value: char) -> bool {
-    value.is_ascii_alphanumeric() || matches!(value, '#' | '/' | '_' | '-')
 }

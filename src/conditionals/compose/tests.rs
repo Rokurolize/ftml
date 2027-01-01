@@ -23,7 +23,7 @@ use super::super::{
     resolve_wikidot_conditionals,
 };
 use crate::includes::IncludeScan;
-use crate::{data::PageInfo, render::Render, render::text::TextRender};
+use crate::{data::PageInfo, parsing::Token, render::Render, render::text::TextRender};
 
 #[test]
 fn forwarded_arguments_and_defaults_preserve_utf8_offsets() {
@@ -363,6 +363,122 @@ fn ordered_replacements_cannot_rejoin_empty_scalar_include_boundaries() {
             Err(CompositionError::InvalidInclude),
         );
     }
+}
+
+#[test]
+fn extracted_defaults_keep_discontinuities_at_both_edges() {
+    for template in [
+        "[[inclu{$tail|%%v%%de} example]]",
+        "[[{$head|inclu%%v%%}de example]]",
+        "[[inclu{$outer|{$inner:-%%v%%de}} example]]",
+        "[[include {$target|%%v%%example}]]",
+    ] {
+        let source = root(template)
+            .substitute_row_values(&[("v", "")], 256)
+            .unwrap()
+            .substitute_include_variables(&[], 256)
+            .unwrap()
+            .substitute_include_variables(&[], 256)
+            .unwrap();
+        assert_inert_structure(&source, "[[include example]]");
+    }
+
+    let authored = root("[[inclu{$tail|de} example]]")
+        .substitute_include_variables(&[], 256)
+        .unwrap();
+    assert_eq!(authored.scan_includes(&settings()).occurrences().len(), 1);
+}
+
+#[test]
+fn forwarded_values_keep_discontinuities_at_both_edges() {
+    for (argument, range, template) in [
+        ("%%v%%de", 0..2, "[[inclu{$part} example]]"),
+        ("inclu%%v%%", 0..5, "[[{$part|unused}de example]]"),
+        ("甲%%v%%de", 3..5, "[[inclu{$part|unused} example]]"),
+        ("inclu%%v%%甲", 0..5, "[[{$part}de example]]"),
+    ] {
+        let value = root(argument)
+            .substitute_row_values(&[("v", "")], 256)
+            .unwrap();
+        let slice = value.slice(range).unwrap();
+        let source = root(template)
+            .substitute_include_variables(&[("part", &slice)], 256)
+            .unwrap();
+        assert_inert_structure(&source, "[[include example]]");
+    }
+}
+
+#[test]
+fn discontinuous_heads_across_joined_spans_stay_literal_in_legacy_parsing() {
+    let empty = ComposedSource::scalar("");
+    for (head, tail, rest, expected) in [
+        ("mod", "ule", " Rate]]", "[[module Rate]]"),
+        ("inclu", "de", " example]]", "[[include example]]"),
+        (
+            "ift",
+            "ags",
+            " +missing]]SECRET[[/iftags]]",
+            "[[iftags +missing]]SECRET[[/iftags]]",
+        ),
+        (
+            "ifcat",
+            "egory",
+            " +missing]]SECRET[[/ifcategory]]",
+            "[[ifcategory +missing]]SECRET[[/ifcategory]]",
+        ),
+        ("di", "v", "]]", "[[div]]"),
+        ("/di", "v", "]]", "[[/div]]"),
+        ("/mod", "ule", "]]", "[[/module]]"),
+    ] {
+        let source = root(&format!("[[{{$head}}{{$v}}{{$tail}}{rest}"))
+            .substitute_include_variables(
+                &[("v", &empty), ("tail", &root(tail)), ("head", &root(head))],
+                256,
+            )
+            .unwrap();
+        assert_eq!(source.origins()[0].range, 0..2);
+        assert!(source.authored_syntax(0..2 + head.len()));
+        assert_inert_structure(&source, expected);
+    }
+}
+
+#[test]
+fn discontinuous_structural_arguments_and_terminators_stay_literal() {
+    for (template, expected) in [
+        ("[[module Ra%%v%%te]]", "[[module Rate]]"),
+        ("[[include exa%%v%%mple]]", "[[include example]]"),
+        ("[[div%%v%%]]", "[[div]]"),
+        ("[[/div%%v%%]]", "[[/div]]"),
+        (
+            "[[include %%v%%page |x=[[mo%%v%%dule Rate]]]]",
+            "[[include page |x=[[module Rate]]]]",
+        ),
+    ] {
+        let source = root(template)
+            .substitute_row_values(&[("v", "")], 256)
+            .unwrap();
+        assert_inert_structure(&source, expected);
+    }
+}
+
+fn assert_inert_structure(source: &ComposedSource, expected: &str) {
+    assert_eq!(source.text(), expected);
+    assert!(source.scan_includes(&settings()).occurrences().is_empty());
+    let output = resolve(source);
+    let wikitext = output.wikitext_for_parse();
+    let tokens = crate::tokenize(&wikitext);
+    assert!(
+        tokens
+            .tokens()
+            .iter()
+            .all(|token| !matches!(token.token, Token::LeftBlock | Token::LeftBlockEnd)),
+        "{wikitext}"
+    );
+    let info = PageInfo::dummy();
+    let settings = settings();
+    let (tree, _) = crate::parse(&tokens, &info, &settings).into();
+    let rendered = TextRender.render(&tree, &info, &settings);
+    assert!(rendered.contains(expected), "{rendered:?}");
 }
 
 #[test]

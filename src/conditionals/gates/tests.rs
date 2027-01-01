@@ -214,7 +214,11 @@ fn div_heads_select_partial_syntax_and_keep_quoted_exhibits() {
             .text()
             .starts_with("[[div style=\"display:none\"]]")
     );
-    assert!(matches!(hidden.wikitext_for_parse(), Cow::Owned(_)));
+    assert!(
+        hidden
+            .wikitext_for_parse()
+            .starts_with("[[div]]\n[[div_ class=\"x\"]]\n")
+    );
     let simple = resolve(&root("普通"));
     assert!(matches!(simple.wikitext_for_parse(), Cow::Borrowed("普通")));
 }

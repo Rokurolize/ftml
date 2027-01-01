@@ -137,26 +137,15 @@ fn replace_variables<'a>(
 ) -> Result<ComposedSource, CompositionError> {
     let mut output = ComposedSource::default();
     let mut cursor = 0;
-    let mut join = false;
     for (placeholder, value, value_range) in replacements {
-        let gap = cursor..placeholder.start;
-        let join_left = if gap.is_empty() {
-            join
-        } else {
-            source.joins_at(placeholder.start)
-        };
-        copy_bounded(&mut output, source, gap, limit, join)?;
+        copy_bounded(&mut output, source, cursor..placeholder.start, limit)?;
+        if value_range.is_empty() {
+            output.break_join();
+        }
+        copy_bounded(&mut output, value, value_range, limit)?;
         cursor = placeholder.end;
-        join = !value_range.is_empty() && source.joins_at(cursor);
-        copy_bounded(&mut output, value, value_range, limit, join_left)?;
     }
-    copy_bounded(
-        &mut output,
-        source,
-        cursor..source.text().len(),
-        limit,
-        join,
-    )?;
+    copy_bounded(&mut output, source, cursor..source.text().len(), limit)?;
     Ok(output)
 }
 
@@ -165,12 +154,11 @@ fn copy_bounded(
     source: &ComposedSource,
     range: Range<usize>,
     limit: usize,
-    join: bool,
 ) -> Result<(), CompositionError> {
     if range.len() > limit - output.text().len() {
         return Err(CompositionError::OutputTooLarge);
     }
-    output.copy_joined(source, range, join);
+    output.copy_joined(source, range);
     Ok(())
 }
 
@@ -196,19 +184,12 @@ impl ComposedSource {
             if !self.authored_syntax(range.clone()) {
                 continue;
             }
-            copy_bounded(
-                &mut output,
-                self,
-                cursor..range.start,
-                max_output_bytes,
-                false,
-            )?;
+            copy_bounded(&mut output, self, cursor..range.start, max_output_bytes)?;
             copy_bounded(
                 &mut output,
                 &Self::scalar(value),
                 0..value.len(),
                 max_output_bytes,
-                false,
             )?;
             cursor = range.end;
         }
@@ -217,7 +198,6 @@ impl ComposedSource {
             self,
             cursor..self.text().len(),
             max_output_bytes,
-            false,
         )?;
         Ok(output)
     }

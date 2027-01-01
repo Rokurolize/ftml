@@ -414,3 +414,6 @@ fn hold_whitespace_lines(source: ComposedSource, seams: Vec<usize>) -> ComposedS
     output.copy(&source, cursor..source.text().len());
     output
 }
+
+#[cfg(test)]
+mod tests;

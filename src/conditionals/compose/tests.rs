@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/composition.rs
+ * conditionals/compose/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -17,7 +17,13 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
-use super::*;
+use super::super::tests::{ROOT, assert_origins, include, resolve, root, settings};
+use super::super::{
+    ComposedSource, CompositionError, ConditionalPolicy, SourceOrigin,
+    resolve_wikidot_conditionals,
+};
+use crate::includes::IncludeScan;
+use crate::{data::PageInfo, render::Render, render::text::TextRender};
 
 #[test]
 fn forwarded_arguments_and_defaults_preserve_utf8_offsets() {

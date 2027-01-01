@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/functions.rs
+ * conditionals/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -18,6 +18,52 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 use super::*;
+use crate::layout::Layout;
+use crate::preproc::WikidotZeroOperatorPolicy;
+use crate::settings::{WikitextMode, WikitextSettings};
+
+pub(super) const ROOT: SourceIdentity = SourceIdentity {
+    source: 1,
+    occurrence: 0,
+    owner: SourceOwner::Root,
+};
+
+pub(super) fn include(occurrence: u64) -> SourceIdentity {
+    SourceIdentity {
+        source: 2,
+        occurrence,
+        owner: SourceOwner::Include(occurrence),
+    }
+}
+
+pub(super) fn root(text: &str) -> ComposedSource {
+    ComposedSource::authored(text, ROOT)
+}
+
+pub(super) fn settings() -> WikitextSettings {
+    WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
+}
+
+pub(super) fn assert_origins(composed: &ComposedSource) {
+    let mut end = 0;
+    for span in composed.origins() {
+        assert_eq!(span.range.start, end);
+        assert!(!span.range.is_empty());
+        assert!(composed.text().get(span.range.clone()).is_some());
+        assert_eq!(
+            span.source_start.is_some(),
+            matches!(span.origin, SourceOrigin::Authored(_))
+        );
+        end = span.range.end;
+    }
+    assert_eq!(end, composed.text().len());
+}
+
+pub(super) fn resolve(source: &ComposedSource) -> ComposedSource {
+    let output = resolve_wikidot_conditionals(source, ConditionalPolicy::default());
+    assert_origins(&output);
+    output
+}
 
 #[test]
 fn parser_functions_bind_central_parade_totals_and_keep_comment_delimiter_origins() {

@@ -1,5 +1,5 @@
 /*
- * conditionals/tests/gates.rs
+ * conditionals/gates/tests.rs
  *
  * ftml - Library to parse Wikidot text
  * Copyright (C) 2019-2026 Wikijump Team
@@ -17,7 +17,15 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
-use super::*;
+use super::super::tests::ROOT;
+use super::super::tests::{assert_origins, include, resolve, root, settings};
+use super::super::{
+    ComposedSource, ConditionalPolicy, SourceOrigin, SourceSpan,
+    resolve_wikidot_conditionals,
+};
+use crate::includes::IncludeScan;
+use crate::{data::PageInfo, render::Render, render::text::TextRender};
+use std::borrow::Cow;
 
 const DOCUMENTATION: &str = concat!(
     "[!-- Begin metacomponent context detection --]\n",

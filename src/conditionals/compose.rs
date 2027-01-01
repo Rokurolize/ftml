@@ -196,3 +196,6 @@ impl ComposedSource {
         Ok(output)
     }
 }
+
+#[cfg(test)]
+mod tests;

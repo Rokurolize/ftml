@@ -23,8 +23,9 @@ use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tokenizer::{Tokenization, tokenize_delayed_segments};
 use crate::tree::{
     AnchorTarget, AttributeMap, ColorElement, Element, FloatAlignment, ImageElement,
-    ImageSource, LinkLabel, LinkLocation, LinkType, ListItem, PartialElement, SyntaxTree,
-    run_on_bounded_tree_stack, tree_requires_bounded_tree_stack,
+    ImageSource, LinkLabel, LinkLocation, LinkType, ListItem, ModuleInvocationRef,
+    PartialElement, SyntaxTree, run_on_bounded_tree_stack,
+    tree_requires_bounded_tree_stack,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -566,6 +567,7 @@ pub struct DelayedSyntaxTree<'t> {
     delayed_toc_entries: Vec<usize>,
     errors: Vec<ParseError>,
     wikidot_typography: bool,
+    layout: Layout,
 }
 
 impl<'t> DelayedSyntaxTree<'t> {
@@ -620,6 +622,7 @@ impl<'t> DelayedSyntaxTree<'t> {
                         bindings,
                         self.expected_occurrences,
                         self.wikidot_typography,
+                        self.layout,
                         delayed_toc_entries,
                     )
                 })
@@ -629,6 +632,7 @@ impl<'t> DelayedSyntaxTree<'t> {
                     bindings,
                     self.expected_occurrences,
                     self.wikidot_typography,
+                    self.layout,
                     delayed_toc_entries,
                 )
             })
@@ -698,6 +702,7 @@ fn bind_delayed_tree(
     bindings: &SlotBindings<'_>,
     expected_occurrences: usize,
     wikidot_typography: bool,
+    layout: Layout,
     delayed_toc_entries: Vec<usize>,
 ) -> Result<BoundDelayedSyntaxTree, DelayedError> {
     check_budget()?;
@@ -770,6 +775,7 @@ fn bind_delayed_tree(
     Ok(BoundDelayedSyntaxTree {
         tree,
         delayed_toc_entries,
+        layout,
     })
 }
 
@@ -779,6 +785,7 @@ fn bind_delayed_tree(
 pub struct BoundDelayedSyntaxTree {
     tree: SyntaxTree<'static>,
     delayed_toc_entries: Vec<usize>,
+    layout: Layout,
 }
 
 impl BoundDelayedSyntaxTree {
@@ -790,6 +797,10 @@ impl BoundDelayedSyntaxTree {
     /// Discovers all galleries in the bound tree.
     pub fn galleries(&self) -> Vec<&crate::tree::Gallery<'_>> {
         self.tree.galleries()
+    }
+
+    pub fn module_invocations(&self) -> Vec<ModuleInvocationRef<'_>> {
+        self.tree.module_invocations(self.layout)
     }
 }
 
@@ -870,6 +881,10 @@ pub struct SealedFragment {
 impl SealedFragment {
     pub fn body(&self) -> &str {
         &self.output.body
+    }
+
+    pub fn styles(&self) -> &[String] {
+        &self.output.styles
     }
 
     pub fn html_blocks(&self) -> &[Cow<'static, str>] {
@@ -954,6 +969,7 @@ pub fn parse_delayed_list<'t>(
         delayed_toc_entries,
         errors,
         wikidot_typography: settings.layout.legacy(),
+        layout: settings.layout,
     })
 }
 
@@ -1810,6 +1826,7 @@ mod targeted_delayed_tests {
             delayed_toc_entries: Vec::new(),
             errors: Vec::new(),
             wikidot_typography: false,
+            layout: Layout::Wikijump,
         };
         let wrong_id = SlotBindings::new(vec![(
             SlotId::new(2),
@@ -1944,6 +1961,7 @@ mod targeted_delayed_tests {
             &SlotBindings::empty(),
             1,
             false,
+            Layout::Wikijump,
             Vec::new(),
         );
         assert!(matches!(bound, Err(DelayedError::UnresolvedGeneratedOwner)));
@@ -1955,6 +1973,7 @@ mod targeted_delayed_tests {
                     ..SyntaxTree::default()
                 },
                 delayed_toc_entries: Vec::new(),
+                layout: Layout::Wikijump,
             };
             let page = PageInfo::dummy();
             let settings =
@@ -1974,7 +1993,7 @@ mod targeted_delayed_core_tests {
     use super::*;
     use crate::tree::{
         AttributeMap, Container, ContainerType, Element, IncludeElement, ListItem,
-        ListType, PartialElement, RubyText, WikidotBlockFrameElement,
+        ListType, Module, PartialElement, RubyText, WikidotBlockFrameElement,
     };
 
     fn tag_bindings() -> BTreeMap<SlotId, GeneratedValue<'static>> {
@@ -2133,6 +2152,29 @@ mod targeted_delayed_core_tests {
 
     #[cfg(feature = "html")]
     #[test]
+    fn sealed_fragment_exposes_module_styles() {
+        let bound = BoundDelayedSyntaxTree {
+            tree: SyntaxTree {
+                elements: vec![Element::Module(Box::new(Module::Css {
+                    arguments: Vec::new(),
+                    body: Cow::Borrowed(".sealed-fragment { color: red; }"),
+                    is_scss: false,
+                }))],
+                ..SyntaxTree::default()
+            },
+            delayed_toc_entries: Vec::new(),
+            layout: Layout::Wikidot,
+        };
+        let fragment = bound.render_html(
+            &PageInfo::dummy(),
+            &WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot),
+        );
+        assert_eq!(fragment.styles().len(), 1);
+        assert!(fragment.styles()[0].contains(".sealed-fragment"));
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
     fn bound_delayed_tree_renders_modules_through_render_handle() {
         use crate::data::PageRef;
         use crate::render::{
@@ -2192,7 +2234,9 @@ mod targeted_delayed_core_tests {
                 ..SyntaxTree::default()
             },
             delayed_toc_entries: Vec::new(),
+            layout: Layout::Wikidot,
         };
+        assert_eq!(bound.module_invocations().len(), 2);
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(
             WikitextMode::List,

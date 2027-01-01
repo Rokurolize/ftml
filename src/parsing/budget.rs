@@ -204,4 +204,6 @@ pub(crate) fn preprocess_and_parse_with_diagnostic_source(
 }
 
 #[cfg(test)]
+mod repair_tests;
+#[cfg(test)]
 mod tests;

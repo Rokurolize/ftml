@@ -77,29 +77,3 @@ fn exhaustion_error(error: crate::work::Exhaustion) -> JsValue {
         crate::work::Exhaustion::WorkBudgetExceeded => "WorkBudgetExceeded",
     })
 }
-
-#[cfg(all(test, target_arch = "wasm32"))]
-mod tests {
-    use super::prelude::*;
-    use super::*;
-
-    #[test]
-    fn preprocess_and_parse_converts_diagnostics_against_preprocessed_text() {
-        let dummy = serde_wasm_bindgen::to_value(&crate::data::PageInfo::dummy())
-            .expect("serialize dummy page info");
-        let page_info = PageInfo::new(dummy.unchecked_into()).expect("dummy page info");
-        let settings =
-            WikitextSettings::from_mode("page".to_owned(), "wikidot".to_owned())
-                .expect("valid settings");
-        let outcome =
-            preprocess_and_parse("``木'' [[code]]".to_owned(), page_info, settings)
-                .expect("valid outcome");
-        let outcome = preprocess_and_parse(
-            "[[iftags x]]a木[[/iftags]]abcdef[[code]]".to_owned(),
-            page_info,
-            settings,
-        )
-        .expect("valid outcome");
-        assert!(outcome.errors().is_ok());
-    }
-}

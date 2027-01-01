@@ -4098,13 +4098,13 @@ fn repair_bracket_run_tokenization<'t>(
                 tokenization,
                 page_info,
                 settings,
-            ) || bracket_run_comment_head_resolves(
+            )? || bracket_run_comment_head_resolves(
                 &candidate,
                 index,
                 tokenization,
                 page_info,
                 settings,
-            ) {
+            )? {
                 tokens = Cow::Owned(candidate);
                 repaired = true;
                 index += 2;
@@ -4178,7 +4178,7 @@ fn repair_bracket_run_tokenization<'t>(
                 token_at(Token::LeftBlock, start + 2..start + 4),
             ],
         );
-        if bracket_run_block_parses(&candidate, index, tokenization, page_info, settings)
+        if bracket_run_block_parses(&candidate, index, tokenization, page_info, settings)?
         {
             tokens = Cow::Owned(candidate);
             repaired = true;
@@ -4203,7 +4203,7 @@ fn repair_bracket_run_tokenization<'t>(
             tokenization,
             page_info,
             settings,
-        ) {
+        )? {
             tokens = Cow::Owned(candidate);
             repaired = true;
             index += 3;
@@ -4218,7 +4218,7 @@ fn repair_bracket_run_tokenization<'t>(
             page_info,
             settings,
             source,
-        ) {
+        )? {
             tokens = Cow::Owned(segment_candidate);
             repaired = true;
             index += 2;
@@ -4742,24 +4742,46 @@ fn bracket_run_iftags_head_may_start(
     )
 }
 
+fn bracket_run_with_probe<'t>(
+    tokens: &[ExtractedToken],
+    target: usize,
+    tokenization: &Tokenization<'t>,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    check: impl FnOnce(&mut Parser<'_, 't>) -> bool,
+) -> Option<bool> {
+    if crate::work::exhaustion().is_some() {
+        return None;
+    }
+    let candidate = tokenization.with_tokens(tokens.to_vec());
+    let mut parser = Parser::new(&candidate, page_info, settings);
+    for _ in 0..target {
+        if parser.step().is_err() {
+            return crate::work::exhaustion().is_none().then_some(false);
+        }
+    }
+    let matched = check(&mut parser);
+    crate::work::exhaustion().is_none().then_some(matched)
+}
+
 fn bracket_run_block_parses<'t>(
     tokens: &[ExtractedToken],
     target: usize,
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
-) -> bool {
-    let candidate = tokenization.with_tokens(tokens.to_vec());
-    let mut parser = Parser::new(&candidate, page_info, settings);
-    for _ in 0..target {
-        if parser.step().is_err() {
-            return false;
-        }
-    }
-    parser.current().token == Token::LeftBlock
-        && self::rule::impls::RULE_BLOCK
-            .try_consume(&mut parser)
-            .is_ok()
+) -> Option<bool> {
+    bracket_run_with_probe(
+        tokens,
+        target,
+        tokenization,
+        page_info,
+        settings,
+        |parser| {
+            parser.current().token == Token::LeftBlock
+                && self::rule::impls::RULE_BLOCK.try_consume(parser).is_ok()
+        },
+    )
 }
 
 fn bracket_run_comment_head_resolves<'t>(
@@ -4768,16 +4790,18 @@ fn bracket_run_comment_head_resolves<'t>(
     tokenization: &Tokenization<'t>,
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
-) -> bool {
-    let candidate = tokenization.with_tokens(tokens.to_vec());
-    let mut parser = Parser::new(&candidate, page_info, settings);
-    for _ in 0..target {
-        if parser.step().is_err() {
-            return false;
-        }
-    }
-    parser.current().token == Token::LeftBlock
-        && self::rule::impls::head_word_names_known_block(&mut parser)
+) -> Option<bool> {
+    bracket_run_with_probe(
+        tokens,
+        target,
+        tokenization,
+        page_info,
+        settings,
+        |parser| {
+            parser.current().token == Token::LeftBlock
+                && self::rule::impls::head_word_names_known_block(parser)
+        },
+    )
 }
 
 fn bracket_run_segment_prefix<'t>(
@@ -4787,32 +4811,36 @@ fn bracket_run_segment_prefix<'t>(
     page_info: &PageInfo<'t>,
     settings: &WikitextSettings,
     source: &'t str,
-) -> bool {
-    let candidate = tokenization.with_tokens(tokens.to_vec());
-    let mut parser = Parser::new(&candidate, page_info, settings);
-    for _ in 0..target {
-        if parser.step().is_err() {
-            return false;
-        }
-    }
-    let Some(segment) = self::collect::iftags_segment_fused(&parser) else {
-        return false;
-    };
-    let mut word = String::new();
-    if segment.include_body {
-        word.push_str(&source[segment.body.clone()]);
-    }
-    let rest = &source[segment.range.end..];
-    let tail: String = rest
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
-        .collect();
-    word.push_str(&tail);
-    if word.is_empty() {
-        return false;
-    }
-    let after = &rest[tail.len()..];
-    after.is_empty() || after.starts_with(']') || after.starts_with(char::is_whitespace)
+) -> Option<bool> {
+    bracket_run_with_probe(
+        tokens,
+        target,
+        tokenization,
+        page_info,
+        settings,
+        |parser| {
+            let Some(segment) = self::collect::iftags_segment_fused(parser) else {
+                return false;
+            };
+            let mut word = String::new();
+            if segment.include_body {
+                word.push_str(&source[segment.body.clone()]);
+            }
+            let rest = &source[segment.range.end..];
+            let tail: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
+                .collect();
+            word.push_str(&tail);
+            if word.is_empty() {
+                return false;
+            }
+            let after = &rest[tail.len()..];
+            after.is_empty()
+                || after.starts_with(']')
+                || after.starts_with(char::is_whitespace)
+        },
+    )
 }
 
 fn find_ascii_case_insensitive_from(
@@ -8440,28 +8468,45 @@ mod targeted_batch3d_tests {
         let base = crate::tokenize("");
         let tokens = vec![token(Token::InputStart, "", 0, 0)];
         let tokenization = base.with_tokens(tokens.clone());
-        assert!(!bracket_run_block_parses(
-            &tokens,
-            1,
-            &tokenization,
-            &page_info,
-            &settings
-        ));
-        assert!(!bracket_run_comment_head_resolves(
-            &tokens,
-            1,
-            &tokenization,
-            &page_info,
-            &settings
-        ));
-        assert!(!bracket_run_segment_prefix(
-            &tokens,
-            1,
-            &tokenization,
-            &page_info,
-            &settings,
-            ""
-        ));
+        assert_eq!(
+            bracket_run_block_parses(&tokens, 1, &tokenization, &page_info, &settings),
+            Some(false)
+        );
+        assert_eq!(
+            bracket_run_comment_head_resolves(
+                &tokens,
+                1,
+                &tokenization,
+                &page_info,
+                &settings
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            bracket_run_segment_prefix(
+                &tokens,
+                1,
+                &tokenization,
+                &page_info,
+                &settings,
+                ""
+            ),
+            Some(false)
+        );
+        let exhausted = crate::work::with_limits(None, Some(0), || {
+            crate::work::record_work(1);
+            assert_eq!(
+                bracket_run_block_parses(
+                    &tokens,
+                    1,
+                    &tokenization,
+                    &page_info,
+                    &settings
+                ),
+                None
+            );
+        });
+        assert_eq!(exhausted, Err(crate::work::Exhaustion::WorkBudgetExceeded));
     }
 
     #[test]
@@ -8478,14 +8523,17 @@ mod targeted_batch3d_tests {
             .iter()
             .position(|token| token.token == Token::LeftBlock)
             .expect("iftags opener should exist");
-        assert!(bracket_run_segment_prefix(
-            tokens,
-            index,
-            &tokenization,
-            &page_info,
-            &settings,
-            source
-        ));
+        assert_eq!(
+            bracket_run_segment_prefix(
+                tokens,
+                index,
+                &tokenization,
+                &page_info,
+                &settings,
+                source
+            ),
+            Some(true)
+        );
 
         let source = "[[iftags +x]]word[[/iftags]]]";
         let tokenization = crate::tokenize(source);
@@ -8494,14 +8542,55 @@ mod targeted_batch3d_tests {
             .iter()
             .position(|token| token.token == Token::LeftBlock)
             .expect("iftags opener should exist");
-        assert!(!bracket_run_segment_prefix(
-            tokens,
-            index,
-            &tokenization,
-            &page_info,
-            &settings,
-            source
-        ));
+        assert_eq!(
+            bracket_run_segment_prefix(
+                tokens,
+                index,
+                &tokenization,
+                &page_info,
+                &settings,
+                source
+            ),
+            Some(false)
+        );
+
+        let source = "[[div]]";
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let index = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("div opener should exist");
+        assert_eq!(
+            bracket_run_segment_prefix(
+                tokens,
+                index,
+                &tokenization,
+                &page_info,
+                &settings,
+                source
+            ),
+            Some(false)
+        );
+
+        let source = "[[iftags +a]]word[[/iftags]] ";
+        let tokenization = crate::tokenize(source);
+        let tokens = tokenization.tokens();
+        let index = tokens
+            .iter()
+            .position(|token| token.token == Token::LeftBlock)
+            .expect("iftags opener should exist");
+        assert_eq!(
+            bracket_run_segment_prefix(
+                tokens,
+                index,
+                &tokenization,
+                &page_info,
+                &settings,
+                source
+            ),
+            Some(true)
+        );
     }
 
     #[test]

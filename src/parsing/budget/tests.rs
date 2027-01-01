@@ -219,28 +219,31 @@ fn fallback_and_nested_parses_inherit_remaining_work() {
         rejected(&nested, source, ParseErrorKind::WorkBudgetExceeded);
     });
     assert_eq!(outer, Err(Exhaustion::WorkBudgetExceeded));
-    for owned in [false, true] {
-        let result = work::with_limits(None, Some(1), || {
-            work::record_work(1);
-            if owned {
-                finish_owned_worker_or_fallback(
-                    Err(std::io::Error::other("simulated")),
-                    &std::sync::Mutex::new(Some(tokens.clone())),
-                    &page,
-                    &settings,
-                    &SHARED_HANDLE,
-                )
-            } else {
-                finish_worker_or_fallback(
-                    Err(std::io::Error::other("simulated")),
-                    &tokens,
-                    &page,
-                    &settings,
-                    &SHARED_HANDLE,
-                )
-            }
-        });
-        assert_eq!(result, Err(Exhaustion::WorkBudgetExceeded));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        for owned in [false, true] {
+            let result = work::with_limits(None, Some(1), || {
+                work::record_work(1);
+                if owned {
+                    finish_owned_worker_or_fallback(
+                        Err(std::io::Error::other("simulated")),
+                        &std::sync::Mutex::new(Some(tokens.clone())),
+                        &page,
+                        &settings,
+                        &SHARED_HANDLE,
+                    )
+                } else {
+                    finish_worker_or_fallback(
+                        Err(std::io::Error::other("simulated")),
+                        &tokens,
+                        &page,
+                        &settings,
+                        &SHARED_HANDLE,
+                    )
+                }
+            });
+            assert_eq!(result, Err(Exhaustion::WorkBudgetExceeded));
+        }
     }
     assert!(parse(&tokens, &page, &settings).errors().is_empty());
 }

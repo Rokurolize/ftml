@@ -477,6 +477,17 @@ pub(crate) struct RuleAttemptSuccess<'t> {
     wikidot: WikidotState,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuleAttemptApplication {
+    consumed: usize,
+    accepts_partial: AcceptsPartial,
+    accepts_partial_offset: Option<isize>,
+    boundary: WikidotBoundaryState,
+    native_blockquote_depth: u32,
+    quote_body_cursor: Option<QuoteBodyCursor>,
+    wikidot: WikidotState,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct RecursionDepthFailureKey {
     rule: &'static str,
@@ -5851,7 +5862,7 @@ impl<'r, 't> Parser<'r, 't> {
         &self,
         rule: &'static str,
     ) -> Option<(
-        RuleAttemptSuccess<'t>,
+        RuleAttemptApplication,
         super::result::ParseSuccess<'r, 't, Elements<'t>>,
     )> {
         let recorded = self
@@ -5874,13 +5885,13 @@ impl<'r, 't> Parser<'r, 't> {
         let next_tick = cache.rule_attempt_success_clock + 1;
         let max_depth = self.max_recursion_depth;
         let depth = self.depth;
-        let (success, height) = if let Some(entry) = cache
+        let hit = if let Some(entry) = cache
             .rule_attempt_successes
             .get_mut(&key)
             .filter(|(_, height, _)| depth + *height <= max_depth)
         {
             entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
+            Some((&entry.0, entry.1))
         } else {
             let at_depth = (
                 RuleAttemptKey {
@@ -5889,14 +5900,15 @@ impl<'r, 't> Parser<'r, 't> {
                 },
                 key.1,
             );
-            let entry = cache.rule_attempt_successes.get_mut(&at_depth)?;
-            entry.2 = next_tick;
-            (entry.0.clone(), entry.1)
+            cache
+                .rule_attempt_successes
+                .get_mut(&at_depth)
+                .map(|entry| {
+                    entry.2 = next_tick;
+                    (&entry.0, entry.1)
+                })
         };
-        cache.rule_attempt_success_clock = next_tick;
-        cache
-            .peak_depth
-            .set(cache.peak_depth.get().max(self.depth + height));
+        let (success, height) = hit?;
         let output = super::result::ParseSuccess::from_parts(
             success.item.clone(),
             success.errors.clone(),
@@ -5904,7 +5916,20 @@ impl<'r, 't> Parser<'r, 't> {
             success.paragraph_split.clone(),
             success.split_close_leftover.clone(),
         );
-        Some((success, output))
+        let application = RuleAttemptApplication {
+            consumed: success.consumed,
+            accepts_partial: success.accepts_partial,
+            accepts_partial_offset: success.accepts_partial_offset,
+            boundary: success.boundary,
+            native_blockquote_depth: success.native_blockquote_depth,
+            quote_body_cursor: success.quote_body_cursor,
+            wikidot: success.wikidot,
+        };
+        cache.rule_attempt_success_clock = next_tick;
+        cache
+            .peak_depth
+            .set(cache.peak_depth.get().max(self.depth + height));
+        Some((application, output))
     }
 
     pub(crate) fn cache_rule_attempt_success(
@@ -5992,7 +6017,7 @@ impl<'r, 't> Parser<'r, 't> {
 
     pub(crate) fn apply_rule_attempt_success(
         &mut self,
-        success: &RuleAttemptSuccess<'t>,
+        success: &RuleAttemptApplication,
     ) {
         if success.consumed > 0 {
             self.step_to_remaining(success.consumed - 1);
@@ -9260,11 +9285,20 @@ mod targeted_batch3d_tests {
         let key = parser
             .rule_attempt_key("cold-a")
             .expect("rule key should exist");
-        let mut success = parser
-            .rule_attempt_success("cold")
-            .expect("success should exist")
-            .0;
-        success.consumed = 600_000;
+        let success = RuleAttemptSuccess {
+            item: output.item.clone(),
+            errors: output.errors.clone(),
+            paragraph_safe: output.paragraph_safe,
+            paragraph_split: output.paragraph_split.clone(),
+            split_close_leftover: output.split_close_leftover.clone(),
+            consumed: 600_000,
+            accepts_partial: sub_parser.accepts_partial,
+            accepts_partial_offset: None,
+            boundary: sub_parser.boundary,
+            native_blockquote_depth: sub_parser.native_blockquote_depth,
+            quote_body_cursor: sub_parser.quote_body_cursor,
+            wikidot: sub_parser.wikidot,
+        };
         let key_b = parser
             .rule_attempt_key("cold-b")
             .expect("second rule key should exist");

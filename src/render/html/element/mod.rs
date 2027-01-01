@@ -175,35 +175,65 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 if prev_is_block && run_has_content && !starts_with_newline {
                     ctx.push_raw('\n');
                 }
-                let mut run = String::new();
-                while index <= run_end {
+                if run_end == index {
                     let Element::Text(text) = &elements[index] else {
                         unreachable!();
                     };
-                    run.push_str(text);
+                    let mut run = text.as_ref();
                     index += 1;
-                }
-                if next_is_collapsible {
-                    run.truncate(run.trim_end_matches([' ', '\t']).len());
-                }
-                if prev_is_block && starts_with_newline {
-                    let rest = run.strip_prefix('\n').expect("leading newline run");
-                    ctx.push_raw('\n');
-                    ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
-                } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
-                    ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    if next_is_collapsible {
+                        run = run.trim_end_matches([' ', '\t']);
+                    }
+                    if prev_is_block && starts_with_newline {
+                        let rest = run.strip_prefix('\n').expect("leading newline run");
+                        ctx.push_raw('\n');
+                        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
+                    } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
+                        ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    } else {
+                        ctx.push_escaped_text(run);
+                    }
+                    if !run.ends_with('\n')
+                        && ((next_is_table && run_has_content)
+                            || (next_is_collapsible
+                                && (!run.is_empty()
+                                    || (prev_element.is_some()
+                                        && !prev_is_block
+                                        && !prev_is_break))))
+                    {
+                        ctx.push_raw('\n');
+                    }
                 } else {
-                    ctx.push_escaped_text(&run);
-                }
-                if !run.ends_with('\n')
-                    && ((next_is_table && run_has_content)
-                        || (next_is_collapsible
-                            && (!run.is_empty()
-                                || (prev_element.is_some()
-                                    && !prev_is_block
-                                    && !prev_is_break))))
-                {
-                    ctx.push_raw('\n');
+                    let mut run = String::new();
+                    while index <= run_end {
+                        let Element::Text(text) = &elements[index] else {
+                            unreachable!();
+                        };
+                        run.push_str(text);
+                        index += 1;
+                    }
+                    if next_is_collapsible {
+                        run.truncate(run.trim_end_matches([' ', '\t']).len());
+                    }
+                    if prev_is_block && starts_with_newline {
+                        let rest = run.strip_prefix('\n').expect("leading newline run");
+                        ctx.push_raw('\n');
+                        ctx.push_escaped_text(rest.trim_start_matches([' ', '\t']));
+                    } else if prev_is_paragraph || prev_is_collapsible || prev_is_break {
+                        ctx.push_escaped_text(run.trim_start_matches([' ', '\t']));
+                    } else {
+                        ctx.push_escaped_text(&run);
+                    }
+                    if !run.ends_with('\n')
+                        && ((next_is_table && run_has_content)
+                            || (next_is_collapsible
+                                && (!run.is_empty()
+                                    || (prev_element.is_some()
+                                        && !prev_is_block
+                                        && !prev_is_break))))
+                    {
+                        ctx.push_raw('\n');
+                    }
                 }
             }
             Element::BibliographyBlock {
@@ -1074,7 +1104,38 @@ mod targeted_element_tests {
     use crate::layout::Layout;
     use crate::render::{Render, html::HtmlRender};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Element, PartialElement, SyntaxTree};
+    use crate::tree::{
+        AttributeMap, CollapsibleElement, Element, PartialElement, SyntaxTree,
+    };
+
+    #[test]
+    fn whitespace_run_before_collapsible_keeps_inline_break() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::LiteralText(cow!("x")),
+                Element::Text(cow!(" ")),
+                Element::Text(cow!("\t")),
+                Element::Collapsible(Box::new(CollapsibleElement {
+                    elements: Vec::new(),
+                    unfolded_tail_start: None,
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_bottom_label_spans: None,
+                    wikidot_block_open_elements: Vec::new(),
+                    attributes: AttributeMap::new(),
+                    start_open: false,
+                    show_text: None,
+                    hide_text: None,
+                    show_top: true,
+                    show_bottom: true,
+                })),
+            ],
+            ..SyntaxTree::default()
+        };
+        let body = HtmlRender.render(&tree, &page_info, &settings).body;
+        assert!(body.contains("x\n<div"), "{body}");
+    }
 
     #[test]
     fn bibliography_fallback_and_partial_tails_render() {

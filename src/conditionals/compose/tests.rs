@@ -25,6 +25,7 @@ use super::super::{
 use crate::includes::IncludeScan;
 use crate::{data::PageInfo, render::Render, render::text::TextRender};
 
+#[path = "tests/lowering/tests.rs"]
 mod lowering;
 
 #[test]

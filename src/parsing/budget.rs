@@ -122,7 +122,16 @@ pub fn preprocess_and_parse_with_user_info<'t>(
     settings: &WikitextSettings,
     user_info: &dyn UserInfoResolver,
 ) -> ParseOutcome<SyntaxTree<'t>> {
-    run(source, settings, || {
+    preprocess_and_parse_with_processed(source, page_info, settings, user_info).0
+}
+
+pub(crate) fn preprocess_and_parse_with_processed<'t>(
+    source: &'t str,
+    page_info: &PageInfo<'t>,
+    settings: &WikitextSettings,
+    user_info: &dyn UserInfoResolver,
+) -> (ParseOutcome<SyntaxTree<'static>>, String) {
+    let outcome = admit(source, settings, || {
         let mut text = source.to_owned();
         crate::preprocess_for_layout_with_html_blocks(
             &mut text,
@@ -136,8 +145,22 @@ pub fn preprocess_and_parse_with_user_info<'t>(
         let (tree, errors) =
             parse_owned_admitted(tokens, page_info, settings, user_info).into();
         check()?;
-        Ok(ParseOutcome::new(tree.to_owned(), errors))
-    })
+        Ok((ParseOutcome::new(tree.to_owned(), errors), text))
+    });
+    match outcome {
+        Ok(pair) => pair,
+        Err(error) => (
+            ParseOutcome::new(
+                SyntaxTree {
+                    elements: vec![Element::LiteralText(Cow::Owned(source.to_owned()))],
+                    wikitext_len: source.len(),
+                    ..SyntaxTree::default()
+                },
+                [ParseError::budget(error)],
+            ),
+            String::new(),
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -480,6 +503,36 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_lexing_is_not_cached_and_retries_with_fresh_budget() {
+        let source = "x y";
+        let page = PageInfo::dummy();
+        let mut settings = settings();
+        settings.max_work_units = None;
+
+        let tokens = tokenize(source);
+        assert_eq!(
+            work::with_limits(None, Some(0), || {
+                let _ = tokens.tokens();
+                crate::work::exhaustion()
+            }),
+            Err(Exhaustion::WorkBudgetExceeded)
+        );
+        assert!(parse_internal(&page, &settings, &tokens).result.is_ok());
+        assert_eq!(tokens.tokens().len(), 5);
+
+        let tokens = tokenize(source);
+        assert_eq!(
+            work::with_limits(None, Some(4), || {
+                let _ = tokens.tokens();
+                crate::work::exhaustion()
+            }),
+            Err(Exhaustion::WorkBudgetExceeded)
+        );
+        assert!(parse_internal(&page, &settings, &tokens).result.is_ok());
+        assert_eq!(tokens.tokens().len(), 5);
+    }
+
+    #[test]
     fn direct_token_access_cancels_lexing_under_an_active_budget() {
         let source = "x".repeat(32_768);
         assert_eq!(
@@ -498,6 +551,33 @@ mod tests {
                 crate::work::exhaustion()
             }),
             Err(Exhaustion::WorkBudgetExceeded)
+        );
+    }
+
+    #[test]
+    fn decomposed_preprocess_and_parse_converts_spans_against_preprocessed_text() {
+        let source = "``木'' [[code]]";
+        let page = PageInfo::dummy();
+        let mut settings = settings();
+        settings.max_work_units = Some(u64::MAX);
+        let (outcome, processed) =
+            preprocess_and_parse_with_processed(source, &page, &settings, &SHARED_HANDLE);
+        assert!(processed.len() > source.len());
+        let (_, errors) = outcome.into();
+        assert!(!errors.is_empty());
+        let processed_map = crate::Utf16IndexMap::new(&processed);
+        for error in &errors {
+            let converted = error.to_utf16_indices(&processed_map);
+            assert!(converted.span().start <= converted.span().end);
+        }
+        assert!(
+            std::panic::catch_unwind(|| {
+                let original_map = crate::Utf16IndexMap::new(source);
+                errors
+                    .iter()
+                    .for_each(|error| _ = error.to_utf16_indices(&original_map));
+            })
+            .is_err()
         );
     }
 

@@ -2085,3 +2085,51 @@ fn delayed_binding_respects_byte_and_work_admission() {
         Err(crate::work::Exhaustion::WorkBudgetExceeded)
     );
 }
+
+#[test]
+fn expanded_tag_bytes_are_charged_before_allocation() {
+    let source = "%%tags_linked%%";
+    let input = DelayedInput::new(
+        source,
+        vec![InputSegment::generated(GeneratedInput {
+            source_range: 0..source.len(),
+            id: SlotId::new(2),
+            kind: GeneratedKind::TagLinks,
+            occurrence: 0,
+        })],
+    )
+    .expect("valid delayed tag input");
+    let separator = "--SEPARATOR--";
+    let tags = vec![
+        ResolvedTagRef {
+            tag: Cow::Borrowed("t"),
+        };
+        128
+    ];
+    let bindings = SlotBindings::new(vec![(
+        SlotId::new(2),
+        GeneratedValue::TagLinks {
+            tags: Cow::Borrowed(&tags),
+            separator: Cow::Borrowed(separator),
+        },
+    )])
+    .expect("unique bindings");
+    let page = PageInfo::dummy();
+    let parse_settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
+    let mut settings = parse_settings.clone();
+    settings.max_work_units = Some(u64::MAX);
+    let delayed =
+        parse_delayed_list(&input, &page, &parse_settings).expect("valid delayed input");
+    crate::work::reset_work();
+    assert!(delayed.bind_with_settings(&bindings, &settings).is_ok());
+    let cost = crate::work::work_units() as u64;
+    let admission = source.len() as u64 + separator.len() as u64 + tags.len() as u64;
+    assert!(cost > admission + 256);
+    settings.max_work_units = Some(admission + 256);
+    assert_eq!(
+        delayed.bind_with_settings(&bindings, &settings).map(|_| ()),
+        Err(DelayedError::WorkBudgetExceeded)
+    );
+    settings.max_work_units = Some(cost);
+    assert!(delayed.bind_with_settings(&bindings, &settings).is_ok());
+}

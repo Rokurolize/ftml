@@ -59,10 +59,14 @@ pub fn preprocess_and_parse(
     page_info: PageInfo,
     settings: WikitextSettings,
 ) -> Result<ParseOutcome, JsValue> {
-    let outcome =
-        crate::preprocess_and_parse(text.as_str(), page_info.get(), settings.get());
-    let tree = outcome.value().to_owned();
-    let errors = convert_errors_utf16(&text, outcome.errors().to_vec());
+    let (outcome, processed) = crate::parsing::preprocess_and_parse_with_processed(
+        &text,
+        page_info.get(),
+        settings.get(),
+        &crate::render::SHARED_HANDLE,
+    );
+    let (tree, errors) = outcome.into();
+    let errors = convert_errors_utf16(&processed, errors);
     Ok(ParseOutcome::from_rust(tree, errors))
 }
 
@@ -71,4 +75,24 @@ fn exhaustion_error(error: crate::work::Exhaustion) -> JsValue {
         crate::work::Exhaustion::InputTooLarge => "InputTooLarge",
         crate::work::Exhaustion::WorkBudgetExceeded => "WorkBudgetExceeded",
     })
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use super::prelude::*;
+    use super::*;
+
+    #[test]
+    fn preprocess_and_parse_converts_diagnostics_against_preprocessed_text() {
+        let dummy = serde_wasm_bindgen::to_value(&crate::data::PageInfo::dummy())
+            .expect("serialize dummy page info");
+        let page_info = PageInfo::new(dummy.unchecked_into()).expect("dummy page info");
+        let settings =
+            WikitextSettings::from_mode("page".to_owned(), "wikidot".to_owned())
+                .expect("valid settings");
+        let outcome =
+            preprocess_and_parse("``木'' [[code]]".to_owned(), page_info, settings)
+                .expect("valid outcome");
+        assert!(outcome.errors().is_ok());
+    }
 }

@@ -71,6 +71,12 @@ impl DelayedMarker {
     }
 }
 
+static EMPTY_LEXED: Lexed = Lexed {
+    tokens: Vec::new(),
+    delayed_markers: BTreeMap::new(),
+    work: 0,
+};
+
 impl<'t> Tokenization<'t> {
     fn lex(&self, cancellable: bool) -> Lexed {
         let text = self.full_text.inner();
@@ -101,7 +107,15 @@ impl<'t> Tokenization<'t> {
     }
 
     fn data(&self) -> &Lexed {
-        self.lexed.get_or_init(|| self.lex(true))
+        if let Some(lexed) = self.lexed.get() {
+            return lexed;
+        }
+        let lexed = self.lex(true);
+        if crate::work::exhaustion().is_some() {
+            return &EMPTY_LEXED;
+        }
+        let _ = self.lexed.set(lexed);
+        self.lexed.get().expect("lexed tokens initialized")
     }
 
     pub fn tokens(&self) -> &[ExtractedToken] {

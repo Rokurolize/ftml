@@ -664,6 +664,11 @@ fn check_budget() -> Result<(), DelayedError> {
     }
 }
 
+fn charge_generated(bytes: usize) -> Result<(), DelayedError> {
+    crate::work::record_work(bytes);
+    check_budget()
+}
+
 fn bind_delayed_tree(
     mut tree: SyntaxTree<'static>,
     bindings: &SlotBindings<'_>,
@@ -933,8 +938,7 @@ fn resolve_elements(
                     .active_tag_links_are_empty(bindings)
                     && index + 1 == element_count;
                 let replacement = resolve_delayed(delayed, bindings)?;
-                crate::work::record_work(replacement.len());
-                check_budget()?;
+                charge_generated(replacement.len())?;
                 if trim_preceding_line_end_space && replacement.is_empty() {
                     trim_trailing_ascii_space(&mut resolved);
                 }
@@ -1302,6 +1306,15 @@ fn resolve_delayed(
             let trailing = if remaining.is_empty() {
                 "]".to_owned()
             } else {
+                charge_generated(
+                    remaining
+                        .iter()
+                        .map(legacy_tag_source_len)
+                        .sum::<usize>()
+                        .saturating_add(
+                            separator.len().saturating_mul(remaining.len() + 1),
+                        ),
+                )?;
                 let remaining = remaining
                     .iter()
                     .map(legacy_tag_source)
@@ -1419,18 +1432,33 @@ fn resolve_active(
         .filter(|value| value.kind() == kind)
         .ok_or(DelayedError::BindingSchemaMismatch)?;
     match value {
-        GeneratedValue::PageLink { page, label } => Ok(vec![Element::Link {
-            ltype: LinkType::Page,
-            link: Box::new(LinkLocation::Page(page.clone())),
-            label: Box::new(LinkLabel::Text(Cow::Owned(label.to_string()))),
-            target: None,
-        }]),
+        GeneratedValue::PageLink { page, label } => {
+            charge_generated(
+                page.page
+                    .len()
+                    .saturating_add(page.site.as_ref().map_or(0, String::len))
+                    .saturating_add(page.extra.as_ref().map_or(0, String::len))
+                    .saturating_add(label.len()),
+            )?;
+            Ok(vec![Element::Link {
+                ltype: LinkType::Page,
+                link: Box::new(LinkLocation::Page(page.clone())),
+                label: Box::new(LinkLabel::Text(Cow::Owned(label.to_string()))),
+                target: None,
+            }])
+        }
         GeneratedValue::TagLinks { tags, separator } => {
             let mut output = Vec::new();
             for (index, tag) in tags.iter().enumerate() {
                 if index > 0 {
+                    charge_generated(separator.len())?;
                     output.push(Element::Text(Cow::Owned(separator.to_string())));
                 }
+                charge_generated(
+                    "system:page-tags/tag/"
+                        .len()
+                        .saturating_add(tag.tag.len() * 2),
+                )?;
                 output.push(Element::Link {
                     ltype: LinkType::Page,
                     link: Box::new(LinkLocation::Page(PageRef::page_only(format!(
@@ -1461,11 +1489,21 @@ fn legacy_source(
             legacy_page_target(page),
             label.replace(['[', ']'], ""),
         )),
-        GeneratedValue::TagLinks { tags, separator } => Ok(tags
-            .iter()
-            .map(legacy_tag_source)
-            .collect::<Vec<_>>()
-            .join(separator)),
+        GeneratedValue::TagLinks { tags, separator } => {
+            charge_generated(
+                tags.iter()
+                    .map(legacy_tag_source_len)
+                    .sum::<usize>()
+                    .saturating_add(
+                        separator.len().saturating_mul(tags.len().saturating_sub(1)),
+                    ),
+            )?;
+            Ok(tags
+                .iter()
+                .map(legacy_tag_source)
+                .collect::<Vec<_>>()
+                .join(separator))
+        }
     }
 }
 
@@ -1481,6 +1519,14 @@ fn legacy_page_target(page: &PageRef) -> String {
         target.push_str(extra);
     }
     target
+}
+
+fn legacy_tag_source_len(tag: &ResolvedTagRef<'_>) -> usize {
+    let cleaned =
+        tag.tag.len() - tag.tag.bytes().filter(|b| matches!(b, b'[' | b']')).count();
+    "[/system:page-tags/tag/ ]"
+        .len()
+        .saturating_add(cleaned.saturating_mul(2))
 }
 
 fn legacy_tag_source(tag: &ResolvedTagRef<'_>) -> String {

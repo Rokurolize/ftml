@@ -91,6 +91,8 @@ use crate::tree::{
 use std::borrow::Cow;
 
 pub use self::boolean::{NonBooleanValue, parse_boolean};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use self::budget::preprocess_and_parse_with_processed;
 pub(crate) use self::budget::{admit_units, check as budget_check};
 pub use self::budget::{preprocess_and_parse, preprocess_and_parse_with_user_info};
 pub use self::error::{HiddenBodyFailure, ParseError, ParseErrorKind};

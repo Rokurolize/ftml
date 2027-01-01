@@ -19,6 +19,7 @@
  */
 
 use super::arguments::{Arguments, wikidot_attribute_control_only_is_preserved};
+use super::blocks::wikidot_module_body_blank;
 use super::{BlockKind, BlockRule};
 use crate::layout::Layout;
 use crate::parsing::collect::{
@@ -6967,7 +6968,7 @@ impl<'r, 't> Parser<'r, 't> {
         let mut probe = self.clone();
         match probe.get_body_text(block_rule) {
             Ok(body)
-                if body.trim().is_empty()
+                if wikidot_module_body_blank(&body)
                     || wikidot_nested_module_disqualifies_body(&body, &probe) =>
             {
                 Ok(Cow::Borrowed(""))
@@ -6993,7 +6994,7 @@ impl<'r, 't> Parser<'r, 't> {
         let mut probe = self.clone();
         probe.module_line_start_closer = true;
         if let Ok(body) = probe.get_body_text(block_rule)
-            && !body.trim().is_empty()
+            && !wikidot_module_body_blank(&body)
             && !wikidot_nested_module_disqualifies_body(&body, &probe)
         {
             self.update(&probe);

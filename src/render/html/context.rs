@@ -33,17 +33,20 @@ use crate::data::{Backlinks, PageInfo};
 use crate::info;
 use crate::layout::Layout;
 use crate::next_index::{Incrementer, NextIndex, TableOfContentsIndex};
-use crate::render::{Handle, PageExistenceResolver, UserInfoResolver};
+use crate::render::{Handle, ModuleRenderContext, RenderHandle, RenderHandleRef};
 use crate::settings::WikitextSettings;
 use crate::tree::{
     AttributeMap, Bibliography, BibliographyList, CodeBlock, Element, EmbedVideo,
-    Gallery, LinkLocation, SocialButtons, StandaloneButtonAction, VariableScopes,
+    Gallery, LinkLocation, ModuleInvocationRef, SocialButtons, StandaloneButtonAction,
+    VariableScopes,
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 const MIN_BODY_CAPACITY: usize = 4096;
 const MAX_BODY_CAPACITY: usize = 1024 * 1024;
@@ -86,8 +89,7 @@ where
     backlinks: Backlinks<'static>,
     info: &'i PageInfo<'i>,
     handle: &'h Handle,
-    page_existence: &'h dyn PageExistenceResolver,
-    user_info: &'h dyn UserInfoResolver,
+    render_handle: RenderHandleRef<'h>,
     settings: &'e WikitextSettings,
     random: Random,
 
@@ -122,7 +124,48 @@ where
     wikidot_tabview_lift_armed: bool,
     bibliography_render_stack: Vec<String>,
     footnote_render_stack: Vec<usize>,
+    inside_footnote_block: bool,
+    inside_direct_bibliography: bool,
+    module_invocations: Vec<ModuleInvocationRef<'e>>,
+    module_invocation_index: usize,
+    active_footnote_entries: Rc<RefCell<Vec<usize>>>,
+    active_bibliography_blocks: Rc<RefCell<Vec<usize>>>,
     wikidot_prev_sibling_is_table: bool,
+}
+
+pub(crate) struct ActivePathGuard {
+    stack: Rc<RefCell<Vec<usize>>>,
+    index: usize,
+    pushed: bool,
+}
+
+impl ActivePathGuard {
+    fn enter(stack: &Rc<RefCell<Vec<usize>>>, index: usize) -> Self {
+        let mut entries = stack.borrow_mut();
+        let pushed = !entries.contains(&index);
+        if pushed {
+            entries.push(index);
+        }
+        Self {
+            stack: Rc::clone(stack),
+            index,
+            pushed,
+        }
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.pushed
+    }
+}
+
+impl Drop for ActivePathGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            let mut entries = self.stack.borrow_mut();
+            let popped = entries.pop();
+            debug_assert_eq!(popped, Some(self.index));
+        }
+    }
 }
 
 impl fmt::Debug for HtmlContext<'_, '_, '_, '_> {
@@ -150,73 +193,30 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         bibliographies: &'e BibliographyList<'t>,
         wikitext_len: usize,
     ) -> Self {
-        Self::with_page_existence(
+        Self::with_handle_and_code_link_allowlist(
             info,
             handle,
             settings,
             table_of_contents,
             footnotes,
             bibliographies,
-            wikitext_len,
-        )
-    }
-
-    pub fn with_page_existence(
-        info: &'i PageInfo<'i>,
-        page_existence: &'h dyn PageExistenceResolver,
-        settings: &'e WikitextSettings,
-        table_of_contents: &'e [Element<'t>],
-        footnotes: &'e [Vec<Element<'t>>],
-        bibliographies: &'e BibliographyList<'t>,
-        wikitext_len: usize,
-    ) -> Self {
-        Self::with_resolvers(
-            info,
-            (page_existence, &Handle),
-            settings,
-            table_of_contents,
-            footnotes,
-            bibliographies,
             &[],
-            wikitext_len,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_resolvers(
-        info: &'i PageInfo<'i>,
-        resolvers: (&'h dyn PageExistenceResolver, &'h dyn UserInfoResolver),
-        settings: &'e WikitextSettings,
-        table_of_contents: &'e [Element<'t>],
-        footnotes: &'e [Vec<Element<'t>>],
-        bibliographies: &'e BibliographyList<'t>,
-        code_blocks: &'e [CodeBlock<'t>],
-        wikitext_len: usize,
-    ) -> Self {
-        Self::with_resolvers_and_code_link_allowlist(
-            info,
-            resolvers,
-            settings,
-            table_of_contents,
-            footnotes,
-            bibliographies,
-            code_blocks,
             wikitext_len,
             None,
         )
     }
 
-    /// Builds a context with a caller-supplied allowlist of normalized
-    /// code-link names.
+    /// Builds a context backed by a unified [`RenderHandle`] and an optional
+    /// allowlist of normalized code-link names.
     ///
     /// `None` preserves standalone source-order ownership. For `Some`, the
     /// caller is responsible for omitting include-contributed or
     /// collision-unsafe names; omitting a collided name fails closed and
     /// suppresses the link on every copy.
     #[allow(clippy::too_many_arguments)]
-    pub fn with_resolvers_and_code_link_allowlist(
+    pub fn with_handle_and_code_link_allowlist(
         info: &'i PageInfo<'i>,
-        resolvers: (&'h dyn PageExistenceResolver, &'h dyn UserInfoResolver),
+        render_handle: &'h dyn RenderHandle,
         settings: &'e WikitextSettings,
         table_of_contents: &'e [Element<'t>],
         footnotes: &'e [Vec<Element<'t>>],
@@ -225,7 +225,6 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         wikitext_len: usize,
         allowed_code_link_names: Option<&'e HashSet<String>>,
     ) -> Self {
-        let (page_existence, user_info) = resolvers;
         let estimated_capacity = wikitext_len.saturating_add(wikitext_len / 8);
         let capacity = estimated_capacity.clamp(MIN_BODY_CAPACITY, MAX_BODY_CAPACITY);
         let code_block_owners = code_block_owner_map(code_blocks);
@@ -238,8 +237,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             backlinks: Backlinks::new(),
             info,
             handle: &Handle,
-            page_existence,
-            user_info,
+            render_handle: RenderHandleRef::new(render_handle),
             settings,
             random: Random::default(),
             variables: VariableScopes::new(),
@@ -264,6 +262,12 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             wikidot_tabview_lift_armed: false,
             bibliography_render_stack: Vec::new(),
             footnote_render_stack: Vec::new(),
+            inside_footnote_block: false,
+            inside_direct_bibliography: false,
+            module_invocations: Vec::new(),
+            module_invocation_index: 0,
+            active_footnote_entries: Rc::new(RefCell::new(Vec::new())),
+            active_bibliography_blocks: Rc::new(RefCell::new(Vec::new())),
             wikidot_prev_sibling_is_table: false,
         }
     }
@@ -329,8 +333,91 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     }
 
     #[inline]
-    pub fn user_info(&self, name: &str) -> Option<crate::data::UserInfo<'static>> {
-        self.user_info.user_info(name)
+    pub(crate) fn user_info(&self, name: &str) -> Option<crate::data::UserInfo<'static>> {
+        self.render_handle.get().user_info(name)
+    }
+
+    #[inline]
+    pub(crate) fn inside_footnote_block(&self) -> bool {
+        self.inside_footnote_block
+    }
+
+    #[inline]
+    pub(crate) fn set_inside_footnote_block(&mut self, value: bool) {
+        self.inside_footnote_block = value;
+    }
+
+    #[inline]
+    pub(crate) fn inside_direct_bibliography(&self) -> bool {
+        self.inside_direct_bibliography
+    }
+
+    #[inline]
+    pub(crate) fn set_inside_direct_bibliography(&mut self, value: bool) {
+        self.inside_direct_bibliography = value;
+    }
+
+    #[inline]
+    pub(crate) fn inside_footnote(&self) -> bool {
+        self.inside_footnote_block || !self.footnote_render_stack.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn inside_bibliography(&self) -> bool {
+        self.rendering_wikidot_bibliography
+            || self.inside_direct_bibliography
+            || !self.bibliography_render_stack.is_empty()
+    }
+
+    pub(crate) fn set_module_invocations(
+        &mut self,
+        invocations: Vec<ModuleInvocationRef<'e>>,
+    ) {
+        self.module_invocations = invocations;
+        self.module_invocation_index = 0;
+    }
+
+    pub(crate) fn assert_module_invocations_consumed(&self) {
+        assert_eq!(
+            self.module_invocation_index,
+            self.module_invocations.len(),
+            "planned module invocations were not fully consumed",
+        );
+    }
+
+    pub(crate) fn footnote_entry_guard(&self, index: usize) -> ActivePathGuard {
+        ActivePathGuard::enter(&self.active_footnote_entries, index)
+    }
+
+    pub(crate) fn bibliography_block_guard(&self, index: usize) -> ActivePathGuard {
+        ActivePathGuard::enter(&self.active_bibliography_blocks, index)
+    }
+
+    pub(crate) fn with_module_render_context<R>(
+        &mut self,
+        module: &crate::tree::Module<'_>,
+        f: impl FnOnce(&'h dyn RenderHandle, &mut ModuleRenderContext<'_>) -> R,
+    ) -> R {
+        let planned = &self.module_invocations[self.module_invocation_index];
+        self.module_invocation_index += 1;
+        assert_eq!(module, planned.module);
+        let inside_footnote = self.inside_footnote();
+        let inside_bibliography = self.inside_bibliography();
+        assert_eq!(planned.inside_footnote, inside_footnote);
+        assert_eq!(planned.inside_bibliography, inside_bibliography);
+        let handle = self.render_handle.get();
+        let mut module_ctx = ModuleRenderContext::new(
+            planned.id,
+            self.info,
+            self.settings,
+            &mut self.styles,
+            &mut self.meta,
+            &mut self.backlinks,
+            &mut self.resource_requirements,
+            inside_footnote,
+            inside_bibliography,
+        );
+        f(handle, &mut module_ctx)
     }
 
     #[inline]
@@ -585,7 +672,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     }
 
     pub(crate) fn current_page_images(&self) -> Option<&[String]> {
-        self.page_existence.current_page_images()
+        self.render_handle.get().current_page_images()
     }
 
     pub fn page_exists(&mut self, page_ref: &PageRef) -> bool {
@@ -594,7 +681,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         match self.pages_exists.get(page_ref) {
             Some(exists) => *exists,
             None => {
-                let exists = self.page_existence.page_exists(site, page);
+                let exists = self.render_handle.get().page_exists(site, page);
                 self.pages_exists.insert(page_ref.to_owned(), exists);
                 exists
             }
@@ -603,7 +690,7 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
 
     pub fn page_title(&self, page_ref: &PageRef) -> Option<String> {
         let (site, page, _) = page_ref.fields_or(&self.info.site);
-        self.page_existence.page_title(site, page)
+        self.render_handle.get().page_title(site, page)
     }
 
     #[inline]

@@ -393,7 +393,7 @@ fn parse_fn<'r, 't>(
                 let closer = scan.closer.expect("closer presence checked");
                 let mut probe = parser.clone();
                 if let Ok(body) = consume_wikidot_module_body_at(&mut probe, closer)
-                    && !body.trim().is_empty()
+                    && !wikidot_module_body_blank(&body)
                 {
                     parser.update(&probe);
                 }
@@ -458,9 +458,42 @@ struct WikidotModuleCloser {
     body_end: usize,
 }
 
-fn wikidot_module_body_blank(body: &str) -> bool {
+pub(crate) fn wikidot_module_body_blank(body: &str) -> bool {
     body.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\0' | '\u{b}'))
         .is_empty()
+}
+
+pub(crate) fn consume_wikidot_module_boundary_body<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+) -> Option<Cow<'t, str>> {
+    let body_start = parser.current().span_start();
+    let scan = scan_wikidot_module_boundary(parser, body_start);
+    if scan.has_nested_module {
+        return None;
+    }
+    let closer = scan.closer?;
+    let source = parser.full_text().inner();
+    let code_ranges = crate::preproc::merge_sorted_ranges(
+        crate::wikidot_code::active_ranges_from_candidates(
+            source,
+            &parser.wikidot_code_candidates(),
+        ),
+    );
+    let has_form_before_closer =
+        crate::parsing::rule::impls::block::blocks::form::wikidot_form_ranges(
+            source,
+            &code_ranges,
+        )
+        .iter()
+        .any(|range| range.start >= body_start && range.start < closer.start);
+    if !has_form_before_closer {
+        return None;
+    }
+    let mut probe = parser.clone();
+    probe.module_line_start_closer = true;
+    let body = consume_wikidot_module_body_at(&mut probe, closer).ok()?;
+    parser.update(&probe);
+    Some(body)
 }
 
 struct WikidotModuleBoundaryScan {

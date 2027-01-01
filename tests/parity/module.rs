@@ -59,7 +59,13 @@ fn wikijump_layout_keeps_leading_space_module_extension() {
     let (tree, errors) = ftml::parse(&tokenization, &page_info, &settings).into();
 
     assert!(errors.is_empty(), "{errors:#?}");
-    assert!(format!("{tree:?}").contains("Module(Rate)"));
+    assert!(
+        tree.elements.iter().any(|element| matches!(
+            element,
+            Element::Module(module) if matches!(module.as_ref(), Module::Rate { .. })
+        )),
+        "{tree:?}"
+    );
 }
 
 #[test]

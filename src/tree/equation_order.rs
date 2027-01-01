@@ -41,7 +41,14 @@ pub(crate) fn wikidot_equation_order<'t>(
         next: NonZeroUsize::new(1).unwrap(),
     };
     let mut footnote_walked = vec![false; footnotes.len()];
-    order.walk_slices(&[elements], footnotes, bibliographies, &mut footnote_walked);
+    let mut bibliography_walked = vec![false; bibliographies.slice().len()];
+    order.walk_slices(
+        &[elements],
+        footnotes,
+        bibliographies,
+        &mut footnote_walked,
+        &mut bibliography_walked,
+    );
     if needs_footnote_block {
         let bodies: Vec<&[Element]> = footnotes
             .iter()
@@ -49,7 +56,13 @@ pub(crate) fn wikidot_equation_order<'t>(
             .filter(|(_, walked)| !**walked)
             .map(|(body, _)| body.as_slice())
             .collect();
-        order.walk_slices(&bodies, footnotes, bibliographies, &mut footnote_walked);
+        order.walk_slices(
+            &bodies,
+            footnotes,
+            bibliographies,
+            &mut footnote_walked,
+            &mut bibliography_walked,
+        );
     }
     order
 }
@@ -61,6 +74,7 @@ impl WikidotEquationOrder {
         footnotes: &[Vec<Element<'t>>],
         bibliographies: &BibliographyList<'t>,
         footnote_walked: &mut [bool],
+        bibliography_walked: &mut [bool],
     ) {
         let mut stack: Vec<(&[Element], usize)> =
             initial.iter().rev().map(|slice| (*slice, 0)).collect();
@@ -151,9 +165,16 @@ impl WikidotEquationOrder {
                 Element::BibliographyBlock {
                     index: block_index, ..
                 } => {
-                    if let Some(bibliography) = bibliographies.slice().get(*block_index) {
-                        for (_, elements) in bibliography.slice().iter().rev() {
-                            stack.push((elements.as_slice(), 0));
+                    if let Some(walked) = bibliography_walked.get_mut(*block_index)
+                        && !*walked
+                    {
+                        *walked = true;
+                        if let Some(bibliography) =
+                            bibliographies.slice().get(*block_index)
+                        {
+                            for (_, elements) in bibliography.slice().iter().rev() {
+                                stack.push((elements.as_slice(), 0));
+                            }
                         }
                     }
                 }

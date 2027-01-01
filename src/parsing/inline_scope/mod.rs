@@ -13285,6 +13285,12 @@ fn span_or_size_elements<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Elemen
 /// re-wrapped the lone scope in a paragraph.
 pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
     for element in elements.iter_mut() {
+        if matches!(
+            element,
+            Element::Container(container) if container.ctype() == ContainerType::Paragraph
+        ) {
+            continue;
+        }
         visit_children_mut(element, &mut |children| {
             split_module_scope_paragraphs(children);
         });
@@ -13366,6 +13372,11 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
                     )
                 {
                     Some(2)
+                } else if children.len() >= 2
+                    && lone_module_scope(children.last().expect("non-empty"))
+                    && matches!(children.last(), Some(Element::Container(_)))
+                {
+                    Some(3)
                 } else {
                     None
                 }
@@ -13373,84 +13384,113 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
             _ => None,
         };
         match action {
-            Some(0) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let mut inner = std::mem::take(container.elements_mut());
-                    inner
-                        .drain(..)
-                        .find(|child| lone_module_scope(child))
-                        .expect("lone module scope checked")
-                } else {
-                    unreachable!()
-                };
+            Some(0) if let Element::Container(container) = &mut elements[index] => {
+                let mut inner = std::mem::take(container.elements_mut());
+                let scope = inner
+                    .drain(..)
+                    .find(|child| lone_module_scope(child))
+                    .expect("lone module scope checked");
                 elements[index] = scope;
                 index += 1;
             }
-            Some(1) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let scope = container
-                        .elements_mut()
-                        .pop()
-                        .expect("trailing module scope checked");
-                    container.elements_mut().pop();
-                    scope
-                } else {
-                    unreachable!()
-                };
+            Some(1) if let Element::Container(container) = &mut elements[index] => {
+                let scope = container
+                    .elements_mut()
+                    .pop()
+                    .expect("trailing module scope checked");
+                container.elements_mut().pop();
                 elements.insert(index + 1, scope);
                 index += 2;
             }
-            Some(2) => {
-                let scope = if let Element::Container(container) = &mut elements[index] {
-                    let scope = container.elements_mut().remove(0);
-                    container.elements_mut().remove(0);
-                    scope
-                } else {
-                    unreachable!()
-                };
+            Some(2) if let Element::Container(container) = &mut elements[index] => {
+                let scope = container.elements_mut().remove(0);
+                container.elements_mut().remove(0);
                 elements.insert(index, scope);
+                index += 2;
+            }
+            Some(3) if let Element::Container(container) = &mut elements[index] => {
+                let children = container.elements_mut();
+                let scope = children.pop().expect("trailing module scope checked");
+                while let Some(Element::Text(text)) = children.last_mut() {
+                    let trimmed_len = text.trim_end_matches([' ', '\t']).len();
+                    if trimmed_len == 0 {
+                        children.pop();
+                    } else {
+                        if trimmed_len < text.len() {
+                            *text = Cow::Owned(text[..trimmed_len].to_owned());
+                        }
+                        break;
+                    }
+                }
+                elements.insert(index + 1, scope);
                 index += 2;
             }
             _ => index += 1,
         }
     }
-    // A bare inline scope segment with text directly after a lone
-    // module scope lost its paragraph when the module interrupted
-    // paragraph formation; live keeps it as its own paragraph.
-    fn scope_has_text(element: &Element<'_>) -> bool {
+    fn has_visible_inline_content(element: &Element<'_>) -> bool {
         match element {
+            Element::LineBreak | Element::LineBreaks(_) => false,
             Element::Text(text) => !text.trim().is_empty(),
+            Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+                | PartialElement::WikidotEmptyRawSpan,
+            ) => false,
             Element::Container(container)
                 if matches!(
                     container.ctype(),
                     ContainerType::Span | ContainerType::Size
                 ) =>
             {
-                container.elements().iter().any(scope_has_text)
+                container.elements().iter().any(has_visible_inline_content)
             }
-            _ => false,
+            _ => true,
         }
     }
     let mut index = 0;
     while index + 1 < elements.len() {
-        let wrap_next = lone_module_scope(&elements[index])
+        if lone_module_scope(&elements[index])
             && matches!(&elements[index], Element::Container(_))
-            && scope_has_text(&elements[index + 1])
-            && !lone_module_scope(&elements[index + 1]);
-        if wrap_next {
-            let segment = elements.remove(index + 1);
-            elements.insert(
-                index + 1,
-                Element::Container(Box::new(Container::new(
-                    ContainerType::Paragraph,
-                    vec![segment],
-                    AttributeMap::new(),
-                ))),
-            );
-            index += 2;
-        } else {
-            index += 1;
+        {
+            let mut run_end = index + 1;
+            while run_end < elements.len()
+                && elements[run_end].paragraph_safe()
+                && !lone_module_scope(&elements[run_end])
+                && !matches!(elements[run_end], Element::Footnote(_))
+            {
+                run_end += 1;
+            }
+            if run_end > index + 1
+                && elements[index + 1..run_end]
+                    .iter()
+                    .any(has_visible_inline_content)
+            {
+                let mut run: Vec<Element<'_>> =
+                    elements.drain(index + 1..run_end).collect();
+                while let Some(Element::Text(text)) = run.first_mut() {
+                    let trimmed = text.trim_start_matches([' ', '\t']);
+                    if trimmed.is_empty() {
+                        run.remove(0);
+                    } else {
+                        if trimmed.len() < text.len() {
+                            *text = Cow::Owned(trimmed.to_owned());
+                        }
+                        break;
+                    }
+                }
+                elements.insert(
+                    index + 1,
+                    Element::Container(Box::new(Container::new(
+                        ContainerType::Paragraph,
+                        run,
+                        AttributeMap::new(),
+                    ))),
+                );
+                index += 2;
+                continue;
+            }
         }
+        index += 1;
     }
 }
 

@@ -20,6 +20,7 @@
 
 use super::AttributeMap;
 use super::clone::{option_string_to_owned, string_to_owned};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::num::NonZeroU32;
 use strum_macros::IntoStaticStr;
@@ -40,8 +41,7 @@ impl RawModuleArgument<'_> {
     }
 }
 
-#[derive(Serialize, Deserialize, IntoStaticStr, Debug, Clone, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case", tag = "module", content = "data")]
+#[derive(IntoStaticStr, Debug, Clone, PartialEq, Eq)]
 pub enum Module<'t> {
     /// Lists all the backlinks on the given page.
     ///
@@ -50,12 +50,10 @@ pub enum Module<'t> {
         page: Option<Cow<'t, str>>,
     },
 
-    #[serde(rename_all = "kebab-case")]
     Categories {
         include_hidden: bool,
     },
 
-    #[serde(rename_all = "kebab-case")]
     Join {
         button_text: Option<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
@@ -84,21 +82,22 @@ pub enum Module<'t> {
     ///
     /// Shows the hierarchy of parent relationships present on the given page.
     /// If no root page is listed, the tree returned is for the current page.
-    #[serde(rename_all = "kebab-case")]
     PageTree {
         root: Option<Cow<'t, str>>,
         show_root: bool,
         depth: Option<NonZeroU32>,
     },
 
-    Rate,
+    Rate {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Option<Cow<'t, str>>,
+    },
 
     /// Redirects the browser to another page or URL.
     ///
     /// The destination is preserved verbatim. HTTP redirection, trailing-slash
     /// mapping, and the no-redirect notice belong to the application layer,
     /// which has the request URL and viewer context.
-    #[serde(rename_all = "kebab-case")]
     Redirect {
         destination: Option<Cow<'t, str>>,
     },
@@ -112,6 +111,217 @@ pub enum Module<'t> {
     TagCloud {
         arguments: Vec<RawModuleArgument<'t>>,
     },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case", tag = "module", content = "data")]
+enum ModuleSer<'a, 't> {
+    Backlinks {
+        page: &'a Option<Cow<'t, str>>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Categories {
+        include_hidden: bool,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Join {
+        button_text: &'a Option<Cow<'t, str>>,
+        attributes: &'a AttributeMap<'t>,
+    },
+    ListPages {
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
+    },
+    Runtime {
+        name: &'a Cow<'t, str>,
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    PageTree {
+        root: &'a Option<Cow<'t, str>>,
+        show_root: bool,
+        depth: Option<NonZeroU32>,
+    },
+    #[serde(rename = "rate")]
+    RateEmpty,
+    #[serde(rename = "rate")]
+    Rate {
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        arguments: &'a [RawModuleArgument<'t>],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        body: &'a Option<Cow<'t, str>>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Redirect {
+        destination: &'a Option<Cow<'t, str>>,
+    },
+    TagCloud {
+        arguments: &'a [RawModuleArgument<'t>],
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "module", content = "data")]
+enum ModuleTaggedDe<'t> {
+    Backlinks {
+        page: Option<Cow<'t, str>>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Categories {
+        include_hidden: bool,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Join {
+        button_text: Option<Cow<'t, str>>,
+        attributes: AttributeMap<'t>,
+    },
+    ListPages {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+    },
+    Runtime {
+        name: Cow<'t, str>,
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    PageTree {
+        root: Option<Cow<'t, str>>,
+        show_root: bool,
+        depth: Option<NonZeroU32>,
+    },
+    Rate {
+        #[serde(default)]
+        arguments: Vec<RawModuleArgument<'t>>,
+        #[serde(default)]
+        body: Option<Cow<'t, str>>,
+    },
+    #[serde(rename_all = "kebab-case")]
+    Redirect {
+        destination: Option<Cow<'t, str>>,
+    },
+    TagCloud {
+        arguments: Vec<RawModuleArgument<'t>>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "module")]
+enum ModuleRateUnitDe {
+    Rate,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ModuleDe<'t> {
+    Tagged(ModuleTaggedDe<'t>),
+    RateUnit(ModuleRateUnitDe),
+}
+
+impl Serialize for Module<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let proxy = match self {
+            Module::Backlinks { page } => ModuleSer::Backlinks { page },
+            Module::Categories { include_hidden } => ModuleSer::Categories {
+                include_hidden: *include_hidden,
+            },
+            Module::Join {
+                button_text,
+                attributes,
+            } => ModuleSer::Join {
+                button_text,
+                attributes,
+            },
+            Module::ListPages { arguments, body } => {
+                ModuleSer::ListPages { arguments, body }
+            }
+            Module::Runtime {
+                name,
+                arguments,
+                body,
+            } => ModuleSer::Runtime {
+                name,
+                arguments,
+                body,
+            },
+            Module::PageTree {
+                root,
+                show_root,
+                depth,
+            } => ModuleSer::PageTree {
+                root,
+                show_root: *show_root,
+                depth: *depth,
+            },
+            Module::Rate { arguments, body }
+                if arguments.is_empty() && body.is_none() =>
+            {
+                ModuleSer::RateEmpty
+            }
+            Module::Rate { arguments, body } => ModuleSer::Rate { arguments, body },
+            Module::Redirect { destination } => ModuleSer::Redirect { destination },
+            Module::TagCloud { arguments } => ModuleSer::TagCloud { arguments },
+        };
+        proxy.serialize(serializer)
+    }
+}
+
+impl<'de, 't> Deserialize<'de> for Module<'t> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        match ModuleDe::deserialize(deserializer)? {
+            ModuleDe::Tagged(ModuleTaggedDe::Backlinks { page }) => {
+                Ok(Module::Backlinks { page })
+            }
+            ModuleDe::Tagged(ModuleTaggedDe::Categories { include_hidden }) => {
+                Ok(Module::Categories { include_hidden })
+            }
+            ModuleDe::Tagged(ModuleTaggedDe::Join {
+                button_text,
+                attributes,
+            }) => Ok(Module::Join {
+                button_text,
+                attributes,
+            }),
+            ModuleDe::Tagged(ModuleTaggedDe::ListPages { arguments, body }) => {
+                Ok(Module::ListPages { arguments, body })
+            }
+            ModuleDe::Tagged(ModuleTaggedDe::Runtime {
+                name,
+                arguments,
+                body,
+            }) => Ok(Module::Runtime {
+                name,
+                arguments,
+                body,
+            }),
+            ModuleDe::Tagged(ModuleTaggedDe::PageTree {
+                root,
+                show_root,
+                depth,
+            }) => Ok(Module::PageTree {
+                root,
+                show_root,
+                depth,
+            }),
+            ModuleDe::Tagged(ModuleTaggedDe::Rate { arguments, body }) => {
+                Ok(Module::Rate { arguments, body })
+            }
+            ModuleDe::Tagged(ModuleTaggedDe::Redirect { destination }) => {
+                Ok(Module::Redirect { destination })
+            }
+            ModuleDe::Tagged(ModuleTaggedDe::TagCloud { arguments }) => {
+                Ok(Module::TagCloud { arguments })
+            }
+            ModuleDe::RateUnit(ModuleRateUnitDe::Rate) => Ok(Module::rate()),
+        }
+    }
 }
 
 /// Standard Wikidot modules that are evaluated at runtime by the application
@@ -171,6 +381,14 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
 
 impl Module<'_> {
     #[inline]
+    pub const fn rate() -> Self {
+        Self::Rate {
+            arguments: Vec::new(),
+            body: None,
+        }
+    }
+
+    #[inline]
     pub fn name(&self) -> &'static str {
         self.into()
     }
@@ -221,13 +439,103 @@ impl Module<'_> {
                 show_root: *show_root,
                 depth: *depth,
             },
-            Module::Rate => Module::Rate,
+            Module::Rate { arguments, body } => Module::Rate {
+                arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
+                body: option_string_to_owned(body),
+            },
             Module::Redirect { destination } => Module::Redirect {
                 destination: option_string_to_owned(destination),
             },
             Module::TagCloud { arguments } => Module::TagCloud {
                 arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_serde_preserves_legacy_rate_and_round_trips_all_variants() {
+        let legacy_rate: Module<'static> =
+            serde_json::from_str(r#"{"module":"rate"}"#).unwrap();
+        assert_eq!(legacy_rate, Module::rate());
+        assert_eq!(legacy_rate.name(), "Rate");
+        assert_eq!(
+            serde_json::to_value(&legacy_rate).unwrap(),
+            serde_json::json!({"module": "rate"}),
+        );
+
+        let empty_data_rate: Module<'static> =
+            serde_json::from_str(r#"{"module":"rate","data":{}}"#).unwrap();
+        assert_eq!(empty_data_rate, Module::rate());
+
+        let rich_rate = Module::Rate {
+            arguments: vec![RawModuleArgument {
+                name: Cow::Borrowed("mode"),
+                value: Cow::Borrowed("stars"),
+            }],
+            body: Some(Cow::Borrowed("* star")),
+        };
+        let rich_json = serde_json::to_value(&rich_rate).unwrap();
+        assert_eq!(
+            rich_json,
+            serde_json::json!({
+                "module": "rate",
+                "data": {
+                    "arguments": [{"name": "mode", "value": "stars"}],
+                    "body": "* star",
+                }
+            }),
+        );
+        let decoded: Module<'static> = serde_json::from_value(rich_json).unwrap();
+        assert_eq!(decoded, rich_rate.to_owned());
+
+        let variants = [
+            Module::Backlinks {
+                page: Some(Cow::Borrowed("p")),
+            },
+            Module::Categories {
+                include_hidden: true,
+            },
+            Module::Join {
+                button_text: Some(Cow::Borrowed("Join")),
+                attributes: AttributeMap::new(),
+            },
+            Module::ListPages {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("limit"),
+                    value: Cow::Borrowed("1"),
+                }],
+                body: Cow::Borrowed("%%title%%"),
+            },
+            Module::Runtime {
+                name: Cow::Borrowed("CountPages"),
+                arguments: Vec::new(),
+                body: Cow::Borrowed("%%total%%"),
+            },
+            Module::PageTree {
+                root: Some(Cow::Borrowed("start")),
+                show_root: true,
+                depth: NonZeroU32::new(2),
+            },
+            Module::Redirect {
+                destination: Some(Cow::Borrowed("other")),
+            },
+            Module::TagCloud {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("limit"),
+                    value: Cow::Borrowed("10"),
+                }],
+            },
+        ];
+
+        for variant in variants {
+            let encoded = serde_json::to_string(&variant).unwrap();
+            let decoded: Module<'static> = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(decoded, variant.to_owned());
         }
     }
 }

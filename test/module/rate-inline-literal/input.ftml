@@ -1,0 +1,7 @@
+before [[module Rate]] after
+
+[[module Rate]] trailing
+
+[[module Rate]][[/module]]
+
+> [[module Rate]]

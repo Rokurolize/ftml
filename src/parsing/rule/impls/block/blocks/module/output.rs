@@ -68,11 +68,11 @@ mod tests {
 
     #[test]
     fn module_parse_output_converts_into_elements() {
-        let module_output = ModuleParseOutput::Module(Module::Rate);
+        let module_output = ModuleParseOutput::Module(Module::rate());
         let module_elements = Elements::from(module_output);
         assert_eq!(
             module_elements,
-            Elements::Single(Element::Module(Box::new(Module::Rate)))
+            Elements::Single(Element::Module(Box::new(Module::rate())))
         );
 
         let element_output = ModuleParseOutput::Element(Element::LineBreak);
@@ -87,8 +87,8 @@ mod tests {
     #[test]
     fn module_parse_output_from_conversions_preserve_variants() {
         assert!(matches!(
-            ModuleParseOutput::from(Module::Rate),
-            ModuleParseOutput::Module(Module::Rate),
+            ModuleParseOutput::from(Module::rate()),
+            ModuleParseOutput::Module(Module::Rate { .. }),
         ));
 
         assert!(matches!(

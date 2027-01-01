@@ -212,6 +212,7 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                 ..
             } if ctx.layout().legacy() => {
                 if let Some(bibliography) = ctx.get_bibliography(*bib_index) {
+                    let guard = ctx.bibliography_block_guard(*bib_index);
                     let title = title.as_deref().map(std::borrow::Cow::as_ref);
                     let title_default = ctx
                         .handle()
@@ -259,9 +260,16 @@ pub fn render_elements(ctx: &mut HtmlContext, elements: &[Element]) {
                     } else {
                         Some(title_ref)
                     };
-                    render_wikidot_bibliography(ctx, title_arg, bibliography, trailing);
+                    if guard.is_active() {
+                        render_wikidot_bibliography(
+                            ctx,
+                            title_arg,
+                            bibliography,
+                            trailing,
+                        );
+                    }
                     index += 1;
-                    if trailing.is_some() {
+                    if guard.is_active() && trailing.is_some() {
                         index += 1;
                     }
                 } else {

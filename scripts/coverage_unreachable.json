@@ -851,24 +851,6 @@
       "Inside Element::List arm."
     ],
     [
-      13194,
-      "split_module_scope_paragraphs",
-      "220d4e162829be6f",
-      "Some(0) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
-      13208,
-      "split_module_scope_paragraphs",
-      "e96f6054c4201e65",
-      "Some(1) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
-      13219,
-      "split_module_scope_paragraphs",
-      "5c46f1017e3ab73c",
-      "Some(2) is set only for a paragraph container at the same index without mutation."
-    ],
-    [
       13447,
       "collapse_heading_scope_chain",
       "92cab4dd2e96fcad",
@@ -3575,12 +3557,6 @@
       "render_wikidot_footnote_tier",
       "a0ec566f79284cb3",
       "Inside while loop guarding matches!(contents[index], Element::Text(_))."
-    ],
-    [
-      526,
-      "wikidot_footnote_tiers",
-      "a9974998700eab9c",
-      "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
     ]
   ],
   "src/render/html/element/tabs.rs": [
@@ -3607,6 +3583,14 @@
       "nested_tabview_lift",
       "5111991663dea121",
       "tail index points at a content item."
+    ]
+  ],
+  "src/tree/mod.rs": [
+    [
+      1211,
+      "wikidot_footnote_tiers",
+      "a9974998700eab9c",
+      "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
     ]
   ]
 }

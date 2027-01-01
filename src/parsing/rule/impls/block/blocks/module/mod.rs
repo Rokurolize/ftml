@@ -35,6 +35,9 @@ use std::fmt::{self, Debug};
 pub use self::output::ModuleParseOutput;
 pub(crate) use self::plan::WikidotModulePlan;
 pub use self::rule::BLOCK_MODULE;
+pub(crate) use self::rule::{
+    consume_wikidot_module_boundary_body, wikidot_module_body_blank,
+};
 
 #[derive(Clone)]
 pub struct ModuleRule {

@@ -111,7 +111,12 @@ pub fn render_footnote(ctx: &mut HtmlContext, index: usize, broke_anchor: bool) 
                         .attr(attr!("class" => "wj-footnote-ref-contents"))
                         .inner(|ctx| match tooltip_text.as_deref() {
                             Some(text) => render_tooltip_text(ctx, text),
-                            None => render_elements(ctx, contents),
+                            None => {
+                                let guard = ctx.footnote_entry_guard(index.get());
+                                if guard.is_active() {
+                                    render_elements(ctx, contents);
+                                }
+                            }
                         });
                 });
         });
@@ -204,12 +209,13 @@ pub fn render_footnote_block(
                     }
                 }
                 for (index, contents) in ctx.footnotes().iter().enumerate() {
+                    let guard = ctx.footnote_entry_guard(index + 1);
                     let tiers = &tiers[index];
-                    let index = index + 1;
-                    let id = index.to_string();
-                    let footnote_id = format!("footnote-{index}");
+                    let display_index = index + 1;
+                    let id = display_index.to_string();
+                    let footnote_id = format!("footnote-{display_index}");
                     let onclick = format!(
-                        "WIKIDOT.page.utils.scrollToReference('footnoteref-{index}')"
+                        "WIKIDOT.page.utils.scrollToReference('footnoteref-{display_index}')"
                     );
                     ctx.html()
                         .div()
@@ -253,27 +259,34 @@ pub fn render_footnote_block(
                                     FootnoteRenderTier::InsideFooter,
                                 );
                             };
-                            if wrappers.is_empty() {
-                                body(ctx);
-                            } else {
-                                render_wikidot_wrapped(ctx, wrappers, &mut body);
+                            if guard.is_active() {
+                                if wrappers.is_empty() {
+                                    body(ctx);
+                                } else {
+                                    render_wikidot_wrapped(ctx, wrappers, &mut body);
+                                }
                             }
                         });
-                    render_wikidot_footnote_tier(
-                        ctx,
-                        contents,
-                        tiers,
-                        FootnoteRenderTier::AfterFooter,
-                    );
+                    if guard.is_active() {
+                        render_wikidot_footnote_tier(
+                            ctx,
+                            contents,
+                            tiers,
+                            FootnoteRenderTier::AfterFooter,
+                        );
+                    }
                 }
             });
         for (index, contents) in ctx.footnotes().iter().enumerate() {
-            render_wikidot_footnote_tier(
-                ctx,
-                contents,
-                &tiers[index],
-                FootnoteRenderTier::AfterFootnotesBox,
-            );
+            let guard = ctx.footnote_entry_guard(index + 1);
+            if guard.is_active() {
+                render_wikidot_footnote_tier(
+                    ctx,
+                    contents,
+                    &tiers[index],
+                    FootnoteRenderTier::AfterFootnotesBox,
+                );
+            }
         }
     } else {
         ctx.html()
@@ -287,8 +300,9 @@ pub fn render_footnote_block(
 
                 ctx.html().ol().inner(|ctx| {
                     for (index, contents) in ctx.footnotes().iter().enumerate() {
-                        let index = index + 1;
-                        let id = &format!("{index}");
+                        let guard = ctx.footnote_entry_guard(index + 1);
+                        let display_index = index + 1;
+                        let id = &format!("{display_index}");
 
                         ctx.html()
                             .li()
@@ -305,7 +319,7 @@ pub fn render_footnote_block(
                                         "role" => "link",
                                     ))
                                     .inner(|ctx| {
-                                        str_write!(ctx, "{index}");
+                                        str_write!(ctx, "{display_index}");
 
                                         ctx.html()
                                             .span()
@@ -313,10 +327,12 @@ pub fn render_footnote_block(
                                             .inner(|ctx| ctx.push_raw('.'));
                                     });
 
-                                ctx.html()
-                                .div()
-                                .attr(attr!("class" => "wj-footnote-list-item-contents"))
-                                .contents(contents);
+                                if guard.is_active() {
+                                    ctx.html()
+                                        .div()
+                                        .attr(attr!("class" => "wj-footnote-list-item-contents"))
+                                        .contents(contents);
+                                }
                             });
                     }
                 });

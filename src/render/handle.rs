@@ -213,6 +213,11 @@ pub enum EmbedPolicyOutcome {
 }
 
 /// Synchronous host policy and snapshot resolver for files, hosted code links, embeds, galleries, social buttons, mailto policy, and tabview scripts.
+///
+/// Slice 1a declares these hooks for downstream renderers; HTML rendering
+/// currently invokes [`ModuleRenderer`] and the code-link allowlist, while
+/// embed, gallery, and social policy enforcement is reserved for downstream
+/// renderer slices.
 pub trait ResourcePolicyResolver: Send + Sync {
     fn file_url(
         &self,
@@ -287,6 +292,10 @@ pub trait ResourcePolicyResolver: Send + Sync {
 }
 
 /// Unified synchronous handle consumed by `HtmlRender::render_with_handle`.
+///
+/// Slice 1a invokes [`ModuleRenderer`] and honors the code-link allowlist;
+/// embed, gallery, and social [`ResourcePolicyResolver`] hooks are reserved
+/// for downstream renderer slices.
 pub trait RenderHandle:
     PageExistenceResolver
     + UserInfoResolver

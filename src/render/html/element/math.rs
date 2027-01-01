@@ -19,7 +19,10 @@
  */
 
 use super::prelude::*;
-use crate::tree::{AnchorTarget, AttributeMap, SyntaxTree};
+use crate::tree::{
+    AnchorTarget, AttributeMap, SyntaxTree, join_wikidot_math_source,
+    resolve_wikidot_math_environment,
+};
 use cfg_if::cfg_if;
 use ftml_render::math::DisplayStyle;
 use std::num::NonZeroUsize;
@@ -88,89 +91,6 @@ pub fn render_math_block(ctx: &mut HtmlContext, block: MathBlockRender<'_, '_>) 
         latex_source,
         DisplayStyle::Block,
     );
-}
-
-/// Math environments Wikidot accepts in `[[math type="..."]]` and in a
-/// whole-body `\begin{...}...\end{...}`. `equation` is valid in the body
-/// but an explicit `type="equation"` falls back to auto-detection.
-const WIKIDOT_MATH_ENVIRONMENTS: &[&str] = &[
-    "eqnarray",
-    "align",
-    "equation",
-    "gather",
-    "multline",
-    "matrix",
-    "pmatrix",
-    "bmatrix",
-    "Bmatrix",
-    "vmatrix",
-    "Vmatrix",
-    "smallmatrix",
-    "cases",
-    "split",
-    "gathered",
-    "aligned",
-    "alignedat",
-    "alignat",
-    "array",
-    "subarray",
-];
-
-/// The environment for one Wikidot math block: either the valid `Ok` name
-/// with its unwrapped body, or the rejected `Err` name shown in the error
-/// block.
-fn resolve_wikidot_math_environment(
-    explicit: Option<&str>,
-    source: &str,
-) -> Result<(String, String), String> {
-    if let Some((name, inner)) = whole_body_math_environment(source) {
-        let canonical = name.replace('*', "");
-        if WIKIDOT_MATH_ENVIRONMENTS.contains(&canonical.as_str()) {
-            return Ok((canonical, inner.trim().to_owned()));
-        }
-        return Err(canonical);
-    }
-    if let Some(explicit) = explicit {
-        let canonical = explicit.replace('*', "");
-        if canonical == "equation" {
-        } else if WIKIDOT_MATH_ENVIRONMENTS.contains(&canonical.as_str()) {
-            return Ok((canonical, source.to_owned()));
-        } else {
-            return Err(canonical);
-        }
-    }
-    if source.contains('&') || source.contains('\\') {
-        Ok((str!("align"), source.to_owned()))
-    } else {
-        Ok((str!("equation"), source.to_owned()))
-    }
-}
-
-fn whole_body_math_environment(source: &str) -> Option<(&str, &str)> {
-    let rest = source.strip_prefix(r"\begin{")?;
-    let brace = rest.find('}')?;
-    let name = &rest[..brace];
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'*')
-    {
-        return None;
-    }
-    rest[brace + 1..]
-        .strip_suffix(&format!("\\end{{{name}}}"))
-        .map(|inner| (name, inner))
-}
-
-/// Join math body lines the way Wikidot does: every run of spaces, tabs
-/// and newlines becomes one space. Other characters (including the
-/// non-breaking space) are kept verbatim.
-fn join_wikidot_math_source(source: &str) -> String {
-    source
-        .split([' ', '\t', '\n', '\r'])
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 pub(crate) fn wikidot_math_number_will_render(

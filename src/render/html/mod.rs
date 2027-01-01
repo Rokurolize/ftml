@@ -165,6 +165,10 @@ impl HtmlRender {
     }
 
     /// Renders HTML using a unified synchronous [`RenderHandle`].
+    ///
+    /// Invokes [`crate::render::ModuleRenderer`] with deterministic
+    /// [`crate::render::ModuleInvocationId`] values; embed, gallery, and
+    /// social policy hooks are reserved for downstream renderer slices.
     pub fn render_with_handle(
         &self,
         tree: &SyntaxTree,
@@ -275,6 +279,7 @@ impl HtmlRender {
             preregister_wikidot_tabview_navs(&mut ctx, tree);
         }
         render_contents(&mut ctx, tree);
+        ctx.assert_module_invocations_consumed();
         ctx.into()
     }
 }
@@ -833,12 +838,12 @@ mod targeted_tests {
             PageExistenceResolver, ResourcePolicyResolver, UserInfoResolver,
         };
         use crate::tree::{
-            AttributeMap, Bibliography, BibliographyList, Element, FootnoteRef, ListItem,
-            ListType, Module,
+            AttributeMap, Bibliography, BibliographyList, Container, ContainerType,
+            Element, FootnoteRef, ListItem, ListType, Module,
         };
         use std::sync::Mutex;
 
-        type Observed = (ModuleInvocationId, usize, &'static str, bool, bool);
+        type Observed = (ModuleInvocationId, &'static str, bool, bool);
 
         struct RecordingHandle {
             seen: Mutex<Vec<Observed>>,
@@ -866,7 +871,6 @@ mod targeted_tests {
             ) -> ModuleRenderOutcome {
                 self.seen.lock().unwrap().push((
                     ctx.invocation_id(),
-                    module as *const _ as usize,
                     module.name(),
                     ctx.inside_footnote(),
                     ctx.inside_bibliography(),
@@ -1091,6 +1095,489 @@ mod targeted_tests {
             },
         ));
 
+        let mut nested_bib = Bibliography::new();
+        nested_bib.add(
+            cow!("ref0"),
+            vec![Element::Module(Box::new(Module::rate()))],
+        );
+        let mut nested_bibs = BibliographyList::new();
+        nested_bibs.push(nested_bib);
+        let nested_footnote_bibliography = SyntaxTree {
+            elements: vec![footnote_block(false)],
+            footnotes: vec![vec![Element::BibliographyBlock {
+                index: 0,
+                title: None,
+                hide: false,
+            }]],
+            bibliographies: nested_bibs.clone(),
+            ..SyntaxTree::default()
+        };
+        cases.push((
+            "visible-footnote-nested-visible-bibliography-wikijump",
+            Layout::Wikijump,
+            nested_footnote_bibliography.clone(),
+        ));
+        cases.push((
+            "visible-footnote-nested-visible-bibliography-wikidot",
+            Layout::Wikidot,
+            nested_footnote_bibliography,
+        ));
+
+        cases.push((
+            "cyclic-footnote-tooltip-inside-active-footnote-entry",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![
+                    footnote_block(false),
+                    Element::Module(Box::new(Module::rate())),
+                ],
+                footnotes: vec![vec![
+                    Element::Container(Box::new(Container::new(
+                        ContainerType::Span,
+                        vec![Element::Module(Box::new(Module::Categories {
+                            include_hidden: false,
+                        }))],
+                        AttributeMap::new(),
+                    ))),
+                    Element::Footnote(FootnoteRef::new(1)),
+                ]],
+                ..SyntaxTree::default()
+            },
+        ));
+
+        let cyclic_footnote = SyntaxTree {
+            elements: vec![footnote_block(false)],
+            footnotes: vec![vec![
+                Element::Module(Box::new(Module::rate())),
+                footnote_block(false),
+            ]],
+            ..SyntaxTree::default()
+        };
+        cases.push((
+            "cyclic-footnote-block-wikijump",
+            Layout::Wikijump,
+            cyclic_footnote.clone(),
+        ));
+        cases.push((
+            "cyclic-footnote-block-wikidot",
+            Layout::Wikidot,
+            cyclic_footnote,
+        ));
+
+        let mut cyclic_bib = Bibliography::new();
+        cyclic_bib.add(
+            cow!("ref0"),
+            vec![
+                Element::Module(Box::new(Module::Backlinks { page: None })),
+                Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                },
+            ],
+        );
+        let mut cyclic_bibs = BibliographyList::new();
+        cyclic_bibs.push(cyclic_bib);
+        let cyclic_bibliography = SyntaxTree {
+            elements: vec![Element::BibliographyBlock {
+                index: 0,
+                title: None,
+                hide: false,
+            }],
+            bibliographies: cyclic_bibs,
+            ..SyntaxTree::default()
+        };
+        cases.push((
+            "cyclic-bibliography-block-wikijump",
+            Layout::Wikijump,
+            cyclic_bibliography.clone(),
+        ));
+        cases.push((
+            "cyclic-bibliography-block-wikidot",
+            Layout::Wikidot,
+            cyclic_bibliography,
+        ));
+
+        let mut wrapper_bib = Bibliography::new();
+        wrapper_bib.add(
+            cow!("ref0"),
+            vec![Element::Module(Box::new(Module::rate()))],
+        );
+        wrapper_bib.set_reopened_wrappers(vec![vec![
+            crate::tree::BibliographyScopeWrapper::Color {
+                color: cow!("red"),
+                background: false,
+            },
+        ]]);
+        let mut wrapper_bibs = BibliographyList::new();
+        wrapper_bibs.push(wrapper_bib);
+        cases.push((
+            "reopened-wrapper-legacy-bibliography",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![Element::BibliographyBlock {
+                    index: 0,
+                    title: None,
+                    hide: false,
+                }],
+                bibliographies: wrapper_bibs,
+                ..SyntaxTree::default()
+            },
+        ));
+
+        cases.push((
+            "scope-math-projection-in-list",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![Element::List {
+                    ltype: ListType::Bullet,
+                    items: Box::new(vec![ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: Box::new(vec![
+                            Element::Container(Box::new(Container::new(
+                                ContainerType::Span,
+                                vec![Element::Module(Box::new(Module::rate()))],
+                                AttributeMap::new(),
+                            ))),
+                            Element::Math(Box::new(crate::tree::MathElement {
+                                name: None,
+                                latex_source: cow!("x"),
+                                environment: None,
+                                wikidot_closer_line_br_prefix: false,
+                                wikidot_block_open_elements: Vec::new(),
+                                wikidot_label_spans: vec![AttributeMap::new()],
+                                wikidot_capture_eq: false,
+                            })),
+                        ]),
+                    }]),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                }],
+                ..SyntaxTree::default()
+            },
+        ));
+
+        let toc_element = Element::TableOfContents {
+            align: None,
+            attributes: AttributeMap::new(),
+            wikidot_label_spans: Box::new(Vec::new()),
+        };
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "toc-modules-wikidot"
+                } else {
+                    "toc-modules-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![toc_element.clone(), toc_element.clone()],
+                    table_of_contents: vec![Element::Module(Box::new(
+                        Module::Backlinks { page: None },
+                    ))],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "remote-tab-body-wikidot"
+                } else {
+                    "remote-tab-body-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![Element::TabView(vec![
+                        crate::tree::TabViewItem::Remote(crate::tree::Tab {
+                            label: cow!("remote"),
+                            elements: vec![Element::Module(Box::new(
+                                Module::Backlinks { page: None },
+                            ))],
+                            wikidot_label_spans: Vec::new(),
+                            wikidot_row_cut: None,
+                        }),
+                    ])],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "code-open-elements-wikidot"
+                } else {
+                    "code-open-elements-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![Element::Code(Box::new(crate::tree::CodeBlock {
+                        contents: cow!("x"),
+                        language: None,
+                        name: Some(cow!("public")),
+                        show_lines: None,
+                        show_link: None,
+                        wikidot_block_open_elements: vec![Element::Module(Box::new(
+                            Module::rate(),
+                        ))],
+                        wikidot_label_spans: Vec::new(),
+                        wikidot_code_format_wrappers: Vec::new(),
+                    }))],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "equation-number-open-elements-wikidot"
+                } else {
+                    "equation-number-open-elements-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![Element::Partial(
+                        crate::tree::PartialElement::WikidotEquationNumber(
+                            std::num::NonZeroUsize::new(1).unwrap(),
+                            Box::new(vec![Element::Module(Box::new(Module::rate()))]),
+                        ),
+                    )],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+        cases.push((
+            "nonlegacy-missing-footnote-index",
+            Layout::Wikijump,
+            SyntaxTree {
+                elements: vec![Element::Footnote(FootnoteRef::new(4))],
+                footnotes: vec![vec![Element::Module(Box::new(Module::rate()))]],
+                ..SyntaxTree::default()
+            },
+        ));
+
+        for (env_name, environment) in [
+            ("valid", Some(cow!("equation"))),
+            ("invalid", Some(cow!("not-an-environment"))),
+        ] {
+            for layout in [Layout::Wikidot, Layout::Wikijump] {
+                let name = match (env_name, layout) {
+                    ("valid", Layout::Wikidot) => "math-valid-open-elements-wikidot",
+                    ("valid", Layout::Wikijump) => "math-valid-open-elements-wikijump",
+                    (_, Layout::Wikidot) => "math-invalid-open-elements-wikidot",
+                    (_, Layout::Wikijump) => "math-invalid-open-elements-wikijump",
+                };
+                cases.push((
+                    name,
+                    layout,
+                    SyntaxTree {
+                        elements: vec![Element::Math(Box::new(
+                            crate::tree::MathElement {
+                                name: None,
+                                latex_source: cow!("x"),
+                                environment: environment.clone(),
+                                wikidot_closer_line_br_prefix: false,
+                                wikidot_block_open_elements: vec![Element::Module(
+                                    Box::new(Module::rate()),
+                                )],
+                                wikidot_label_spans: Vec::new(),
+                                wikidot_capture_eq: false,
+                            },
+                        ))],
+                        ..SyntaxTree::default()
+                    },
+                ));
+            }
+        }
+
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "collapsible-open-elements-wikidot"
+                } else {
+                    "collapsible-open-elements-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![Element::Collapsible(Box::new(
+                        crate::tree::CollapsibleElement {
+                            elements: Vec::new(),
+                            unfolded_tail_start: None,
+                            wikidot_label_spans: Vec::new(),
+                            wikidot_bottom_label_spans: None,
+                            wikidot_block_open_elements: vec![Element::Module(Box::new(
+                                Module::rate(),
+                            ))],
+                            attributes: AttributeMap::new(),
+                            start_open: false,
+                            show_text: None,
+                            hide_text: None,
+                            show_top: true,
+                            show_bottom: true,
+                        },
+                    ))],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
+        let anchor_with_module = Element::Anchor {
+            attributes: AttributeMap::new(),
+            target: None,
+            elements: Box::new(vec![Element::Module(Box::new(Module::rate()))]),
+        };
+        cases.push((
+            "math-open-elements-top-level-anchor",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![Element::Math(Box::new(crate::tree::MathElement {
+                    name: None,
+                    latex_source: cow!("x"),
+                    environment: Some(cow!("equation")),
+                    wikidot_closer_line_br_prefix: false,
+                    wikidot_block_open_elements: vec![
+                        anchor_with_module.clone(),
+                        Element::Module(Box::new(Module::Categories {
+                            include_hidden: false,
+                        })),
+                    ],
+                    wikidot_label_spans: Vec::new(),
+                    wikidot_capture_eq: false,
+                }))],
+                ..SyntaxTree::default()
+            },
+        ));
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            cases.push((
+                if layout.legacy() {
+                    "equation-number-open-elements-top-level-anchor-wikidot"
+                } else {
+                    "equation-number-open-elements-top-level-anchor-wikijump"
+                },
+                layout,
+                SyntaxTree {
+                    elements: vec![Element::Partial(
+                        crate::tree::PartialElement::WikidotEquationNumber(
+                            std::num::NonZeroUsize::new(1).unwrap(),
+                            Box::new(vec![
+                                anchor_with_module.clone(),
+                                Element::Module(Box::new(Module::Backlinks {
+                                    page: None,
+                                })),
+                            ]),
+                        ),
+                    )],
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
+        let mut list_bib = Bibliography::new();
+        list_bib.add(cow!("ref0"), vec![Element::Text(cow!("entry"))]);
+        list_bib.add_residual(Element::Table(Box::new(crate::tree::Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        })));
+        let mut list_bibs = BibliographyList::new();
+        list_bibs.push(list_bib);
+        cases.push((
+            "list-item-bibliography-dispatch-boundary",
+            Layout::Wikidot,
+            SyntaxTree {
+                elements: vec![Element::List {
+                    ltype: ListType::Bullet,
+                    items: Box::new(vec![ListItem::Elements {
+                        attributes: AttributeMap::new(),
+                        elements: Box::new(vec![
+                            Element::BibliographyBlock {
+                                index: 0,
+                                title: None,
+                                hide: false,
+                            },
+                            Element::Container(Box::new(Container::new(
+                                ContainerType::Paragraph,
+                                vec![Element::Module(Box::new(Module::Backlinks {
+                                    page: None,
+                                }))],
+                                AttributeMap::new(),
+                            ))),
+                        ]),
+                    }]),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                }],
+                bibliographies: list_bibs,
+                ..SyntaxTree::default()
+            },
+        ));
+
+        for (name, residual) in [
+            (
+                "residual-crossing-outer-table-reentrant-bibliography",
+                Element::Table(Box::new(crate::tree::Table {
+                    table_type: crate::tree::TableType::Simple,
+                    attributes: AttributeMap::new(),
+                    rows: Vec::new(),
+                })),
+            ),
+            (
+                "residual-crossing-outer-list-reentrant-bibliography",
+                Element::List {
+                    ltype: ListType::Bullet,
+                    items: Box::new(vec![]),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                },
+            ),
+        ] {
+            let mut bib = Bibliography::new();
+            bib.add(
+                cow!("ref0"),
+                vec![Element::Module(Box::new(Module::Backlinks { page: None }))],
+            );
+            bib.add_residual(residual);
+            let mut bibs = BibliographyList::new();
+            bibs.push(bib);
+            cases.push((
+                name,
+                Layout::Wikidot,
+                SyntaxTree {
+                    elements: vec![
+                        Element::BibliographyBlock {
+                            index: 0,
+                            title: None,
+                            hide: false,
+                        },
+                        Element::Container(Box::new(Container::new(
+                            ContainerType::Paragraph,
+                            vec![
+                                Element::BibliographyBlock {
+                                    index: 0,
+                                    title: None,
+                                    hide: false,
+                                },
+                                Element::Module(Box::new(Module::rate())),
+                            ],
+                            AttributeMap::new(),
+                        ))),
+                        Element::Module(Box::new(Module::Backlinks { page: None })),
+                    ],
+                    bibliographies: bibs,
+                    ..SyntaxTree::default()
+                },
+            ));
+        }
+
         for (name, layout, tree) in cases {
             let expected: Vec<Observed> = tree
                 .module_invocations(layout)
@@ -1098,13 +1585,61 @@ mod targeted_tests {
                 .map(|item| {
                     (
                         item.id,
-                        item.module as *const _ as usize,
                         item.module.name(),
                         item.inside_footnote,
                         item.inside_bibliography,
                     )
                 })
                 .collect();
+            if name.starts_with("residual-crossing-")
+                || name.starts_with("visible-footnote-nested-visible-bibliography")
+                || name.starts_with("cyclic-")
+                || name == "reopened-wrapper-legacy-bibliography"
+                || name == "scope-math-projection-in-list"
+            {
+                let expected_len = if name.starts_with("residual-crossing-") {
+                    3
+                } else if name == "cyclic-footnote-tooltip-inside-active-footnote-entry" {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(expected.len(), expected_len, "shape {name}");
+            }
+            if name.starts_with("residual-crossing-") {
+                assert!(
+                    expected[0].3 && expected[1].3 && !expected[2].3,
+                    "shape {name}"
+                );
+            }
+            if name.starts_with("visible-footnote-nested-visible-bibliography") {
+                assert!(expected[0].2 && expected[0].3, "shape {name}");
+            }
+            if name.starts_with("toc-modules-") {
+                assert_eq!(expected.len(), 1, "shape {name}");
+            }
+            if name == "remote-tab-body-wikidot"
+                || name == "code-open-elements-wikijump"
+                || name == "nonlegacy-missing-footnote-index"
+                || name.starts_with("math-invalid-open-elements-")
+                || name == "math-valid-open-elements-wikijump"
+                || name == "collapsible-open-elements-wikijump"
+            {
+                assert!(expected.is_empty(), "shape {name}");
+            }
+            if name == "remote-tab-body-wikijump"
+                || name == "code-open-elements-wikidot"
+                || name.starts_with("equation-number-open-elements-")
+                || name == "math-valid-open-elements-wikidot"
+                || name == "collapsible-open-elements-wikidot"
+                || name == "math-open-elements-top-level-anchor"
+            {
+                assert_eq!(expected.len(), 1, "shape {name}");
+            }
+            if name == "list-item-bibliography-dispatch-boundary" {
+                assert_eq!(expected.len(), 1, "shape {name}");
+                assert!(!expected[0].3, "shape {name}");
+            }
             let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
             let handle = RecordingHandle {
                 seen: Mutex::new(Vec::new()),

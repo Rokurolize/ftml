@@ -42,9 +42,11 @@ use crate::tree::{
 };
 use crate::url::{HrefKind, classify_href, normalize_href};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 const MIN_BODY_CAPACITY: usize = 4096;
 const MAX_BODY_CAPACITY: usize = 1024 * 1024;
@@ -126,7 +128,44 @@ where
     inside_direct_bibliography: bool,
     module_invocations: Vec<ModuleInvocationRef<'e>>,
     module_invocation_index: usize,
+    active_footnote_entries: Rc<RefCell<Vec<usize>>>,
+    active_bibliography_blocks: Rc<RefCell<Vec<usize>>>,
     wikidot_prev_sibling_is_table: bool,
+}
+
+pub(crate) struct ActivePathGuard {
+    stack: Rc<RefCell<Vec<usize>>>,
+    index: usize,
+    pushed: bool,
+}
+
+impl ActivePathGuard {
+    fn enter(stack: &Rc<RefCell<Vec<usize>>>, index: usize) -> Self {
+        let mut entries = stack.borrow_mut();
+        let pushed = !entries.contains(&index);
+        if pushed {
+            entries.push(index);
+        }
+        Self {
+            stack: Rc::clone(stack),
+            index,
+            pushed,
+        }
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.pushed
+    }
+}
+
+impl Drop for ActivePathGuard {
+    fn drop(&mut self) {
+        if self.pushed {
+            let mut entries = self.stack.borrow_mut();
+            let popped = entries.pop();
+            debug_assert_eq!(popped, Some(self.index));
+        }
+    }
 }
 
 impl fmt::Debug for HtmlContext<'_, '_, '_, '_> {
@@ -227,6 +266,8 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             inside_direct_bibliography: false,
             module_invocations: Vec::new(),
             module_invocation_index: 0,
+            active_footnote_entries: Rc::new(RefCell::new(Vec::new())),
+            active_bibliography_blocks: Rc::new(RefCell::new(Vec::new())),
             wikidot_prev_sibling_is_table: false,
         }
     }
@@ -336,6 +377,22 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
         self.module_invocation_index = 0;
     }
 
+    pub(crate) fn assert_module_invocations_consumed(&self) {
+        assert_eq!(
+            self.module_invocation_index,
+            self.module_invocations.len(),
+            "planned module invocations were not fully consumed",
+        );
+    }
+
+    pub(crate) fn footnote_entry_guard(&self, index: usize) -> ActivePathGuard {
+        ActivePathGuard::enter(&self.active_footnote_entries, index)
+    }
+
+    pub(crate) fn bibliography_block_guard(&self, index: usize) -> ActivePathGuard {
+        ActivePathGuard::enter(&self.active_bibliography_blocks, index)
+    }
+
     pub(crate) fn with_module_render_context<R>(
         &mut self,
         module: &crate::tree::Module<'_>,
@@ -343,12 +400,11 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
     ) -> R {
         let planned = &self.module_invocations[self.module_invocation_index];
         self.module_invocation_index += 1;
-        debug_assert!(std::ptr::eq(
-            module as *const _ as *const (),
-            planned.module as *const _ as *const (),
-        ));
-        debug_assert_eq!(planned.inside_footnote, self.inside_footnote());
-        debug_assert_eq!(planned.inside_bibliography, self.inside_bibliography());
+        assert_eq!(module, planned.module);
+        let inside_footnote = self.inside_footnote();
+        let inside_bibliography = self.inside_bibliography();
+        assert_eq!(planned.inside_footnote, inside_footnote);
+        assert_eq!(planned.inside_bibliography, inside_bibliography);
         let handle = self.render_handle.get();
         let mut module_ctx = ModuleRenderContext::new(
             planned.id,
@@ -358,8 +414,8 @@ impl<'i, 'h, 'e, 't> HtmlContext<'i, 'h, 'e, 't> {
             &mut self.meta,
             &mut self.backlinks,
             &mut self.resource_requirements,
-            planned.inside_footnote,
-            planned.inside_bibliography,
+            inside_footnote,
+            inside_bibliography,
         );
         f(handle, &mut module_ctx)
     }

@@ -616,10 +616,12 @@ impl<'t> SyntaxTree<'t> {
             layout,
             footnotes: &self.footnotes,
             bibliographies: &self.bibliographies,
+            table_of_contents: &self.table_of_contents,
             invocations: Vec::new(),
-            footnote_stack: Vec::new(),
             bibliography_stack: Vec::new(),
-            side_table_depth: 0,
+            active_footnote_entries: Vec::new(),
+            active_bibliography_blocks: Vec::new(),
+            toc_planned: false,
         };
         planner.walk_elements(&self.elements, false, false);
         if self.needs_footnote_block {
@@ -633,10 +635,42 @@ struct ModuleInvocationPlanner<'a, 't> {
     layout: crate::layout::Layout,
     footnotes: &'a [Vec<Element<'t>>],
     bibliographies: &'a BibliographyList<'t>,
+    table_of_contents: &'a [Element<'t>],
     invocations: Vec<ModuleInvocationRef<'a>>,
-    footnote_stack: Vec<usize>,
     bibliography_stack: Vec<&'a str>,
-    side_table_depth: usize,
+    active_footnote_entries: Vec<usize>,
+    active_bibliography_blocks: Vec<usize>,
+    toc_planned: bool,
+}
+
+impl ModuleInvocationPlanner<'_, '_> {
+    fn enter_footnote_entry(&mut self, index: usize) -> bool {
+        if self.active_footnote_entries.contains(&index) {
+            false
+        } else {
+            self.active_footnote_entries.push(index);
+            true
+        }
+    }
+
+    fn exit_footnote_entry(&mut self, index: usize) {
+        let popped = self.active_footnote_entries.pop();
+        debug_assert_eq!(popped, Some(index));
+    }
+
+    fn enter_bibliography_block(&mut self, index: usize) -> bool {
+        if self.active_bibliography_blocks.contains(&index) {
+            false
+        } else {
+            self.active_bibliography_blocks.push(index);
+            true
+        }
+    }
+
+    fn exit_bibliography_block(&mut self, index: usize) {
+        let popped = self.active_bibliography_blocks.pop();
+        debug_assert_eq!(popped, Some(index));
+    }
 }
 
 impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
@@ -663,7 +697,6 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
         let mut index = 0;
         while index < elements.len() {
             if self.layout.legacy()
-                && self.side_table_depth == 0
                 && let Element::BibliographyBlock {
                     index: bibliography_index,
                     ..
@@ -672,24 +705,31 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                     .bibliographies
                     .get_bibliography_opt(*bibliography_index)
             {
-                self.legacy_bibliography(bibliography, inside_footnote);
-                let trailing = wikidot_bibliography_residual_crossing(bibliography)
-                    .is_some_and(|crossing| {
-                        matches!(
-                            elements.get(index + 1),
-                            Some(Element::Container(container))
-                                if container.ctype() == ContainerType::Paragraph
-                                    && matches!(
-                                        crossing,
-                                        WikidotBibliographyResidualCrossing::OuterTable
-                                            | WikidotBibliographyResidualCrossing::OuterList
-                                    )
-                        )
-                    });
+                let active = self.enter_bibliography_block(*bibliography_index);
+                if active {
+                    self.legacy_bibliography(bibliography, inside_footnote);
+                }
+                let trailing = active
+                    && wikidot_bibliography_residual_crossing(bibliography)
+                        .is_some_and(|crossing| {
+                            matches!(
+                                elements.get(index + 1),
+                                Some(Element::Container(container))
+                                    if container.ctype() == ContainerType::Paragraph
+                                        && matches!(
+                                            crossing,
+                                            WikidotBibliographyResidualCrossing::OuterTable
+                                                | WikidotBibliographyResidualCrossing::OuterList
+                                        )
+                            )
+                        });
                 index += 1;
                 if trailing {
                     self.walk_element(&elements[index], inside_footnote, true);
                     index += 1;
+                }
+                if active {
+                    self.exit_bibliography_block(*bibliography_index);
                 }
                 continue;
             }
@@ -712,19 +752,22 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                 hide,
                 wikidot_wrappers,
                 ..
-            } if self.side_table_depth == 0
-                && (self.layout.legacy() || !hide)
-                && !self.footnotes.is_empty() =>
-            {
+            } if (self.layout.legacy() || !hide) && !self.footnotes.is_empty() => {
                 self.footnote_block(wikidot_wrappers, inside_bibliography);
             }
             Element::BibliographyBlock { index, hide, .. }
-                if self.side_table_depth == 0 && !self.layout.legacy() && !hide =>
+                if self.layout.legacy() || !hide =>
             {
                 if let Some(bibliography) =
                     self.bibliographies.get_bibliography_opt(*index)
+                    && self.enter_bibliography_block(*index)
                 {
-                    self.direct_bibliography(bibliography.slice(), inside_footnote);
+                    if self.layout.legacy() {
+                        self.legacy_bibliography(bibliography, inside_footnote);
+                    } else {
+                        self.direct_bibliography(bibliography.slice(), inside_footnote);
+                    }
+                    self.exit_bibliography_block(*index);
                 }
             }
             Element::Footnote(reference) if !self.layout.legacy() => {
@@ -737,12 +780,11 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                 let tooltip_text = !contents.iter().all(|element| {
                     !matches!(element, Element::Partial(_)) && element.paragraph_safe()
                 });
-                if tooltip_text || self.footnote_stack.contains(&index.get()) {
+                if tooltip_text || !self.enter_footnote_entry(index.get()) {
                     return;
                 }
-                self.footnote_stack.push(index.get());
                 self.walk_elements(contents, true, inside_bibliography);
-                self.footnote_stack.pop();
+                self.exit_footnote_entry(index.get());
             }
             Element::BibliographyCite { label, .. } if !self.layout.legacy() => {
                 let label_str: &'a str = label;
@@ -756,9 +798,121 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                 self.walk_elements(contents, inside_footnote, true);
                 self.bibliography_stack.pop();
             }
+            Element::TableOfContents { .. } if !self.toc_planned => {
+                self.toc_planned = true;
+                self.walk_elements(
+                    self.table_of_contents,
+                    inside_footnote,
+                    inside_bibliography,
+                );
+            }
+            Element::TableOfContents { .. } => {}
+            Element::TabView(items) => {
+                for item in items {
+                    match item {
+                        TabViewItem::Tab(tab) => {
+                            self.walk_elements(
+                                &tab.elements,
+                                inside_footnote,
+                                inside_bibliography,
+                            );
+                        }
+                        TabViewItem::Remote(tab) if !self.layout.legacy() => {
+                            self.walk_elements(
+                                &tab.elements,
+                                inside_footnote,
+                                inside_bibliography,
+                            );
+                        }
+                        TabViewItem::Remote(_) => {}
+                        TabViewItem::Content(elements) => {
+                            self.walk_elements(
+                                elements,
+                                inside_footnote,
+                                inside_bibliography,
+                            );
+                        }
+                    }
+                }
+            }
+            Element::List { items, .. } => {
+                for item in items.iter() {
+                    match item {
+                        ListItem::Elements { elements, .. } => {
+                            for child in elements.iter() {
+                                self.walk_element(
+                                    child,
+                                    inside_footnote,
+                                    inside_bibliography,
+                                );
+                            }
+                        }
+                        ListItem::SubList { element } => {
+                            self.walk_element(
+                                element,
+                                inside_footnote,
+                                inside_bibliography,
+                            );
+                        }
+                    }
+                }
+            }
+            Element::Code(code) if self.layout.legacy() => {
+                self.walk_elements(
+                    &code.wikidot_block_open_elements,
+                    inside_footnote,
+                    inside_bibliography,
+                );
+            }
+            Element::Collapsible(collapsible) => {
+                if self.layout.legacy() {
+                    self.walk_elements(
+                        &collapsible.wikidot_block_open_elements,
+                        inside_footnote,
+                        inside_bibliography,
+                    );
+                }
+                self.walk_elements(
+                    &collapsible.elements,
+                    inside_footnote,
+                    inside_bibliography,
+                );
+            }
+            Element::Math(math) if self.layout.legacy() => {
+                let source = join_wikidot_math_source(&math.latex_source);
+                if resolve_wikidot_math_environment(math.environment.as_deref(), &source)
+                    .is_ok()
+                {
+                    self.walk_equation_open_elements(
+                        &math.wikidot_block_open_elements,
+                        inside_footnote,
+                        inside_bibliography,
+                    );
+                }
+            }
+            Element::Partial(PartialElement::WikidotEquationNumber(_, open)) => {
+                self.walk_equation_open_elements(
+                    open,
+                    inside_footnote,
+                    inside_bibliography,
+                );
+            }
             _ => element.visit_child_slices(|children| {
                 self.walk_elements(children, inside_footnote, inside_bibliography);
             }),
+        }
+    }
+
+    fn walk_equation_open_elements(
+        &mut self,
+        open: &'a [Element<'t>],
+        inside_footnote: bool,
+        inside_bibliography: bool,
+    ) {
+        for element in open {
+            if !matches!(element, Element::Anchor { .. }) {
+                self.walk_element(element, inside_footnote, inside_bibliography);
+            }
         }
     }
 
@@ -767,12 +921,13 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
         wrappers: &[BibliographyScopeWrapper<'t>],
         inside_bibliography: bool,
     ) {
-        self.side_table_depth += 1;
         if !self.layout.legacy() {
-            for contents in self.footnotes {
-                self.walk_elements(contents, true, inside_bibliography);
+            for (index, contents) in self.footnotes.iter().enumerate() {
+                if self.enter_footnote_entry(index + 1) {
+                    self.walk_elements(contents, true, inside_bibliography);
+                    self.exit_footnote_entry(index + 1);
+                }
             }
-            self.side_table_depth -= 1;
             return;
         }
         let tiers: Vec<Vec<FootnoteRenderTier>> = self
@@ -786,23 +941,29 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                 }
             })
             .collect();
-        for (contents, tiers) in self.footnotes.iter().zip(&tiers) {
+        for (index, (contents, tiers)) in self.footnotes.iter().zip(&tiers).enumerate() {
+            if !self.enter_footnote_entry(index + 1) {
+                continue;
+            }
             for tier in [
                 FootnoteRenderTier::InsideFooter,
                 FootnoteRenderTier::AfterFooter,
             ] {
                 self.walk_footnote_tier(contents, tiers, tier, inside_bibliography);
             }
+            self.exit_footnote_entry(index + 1);
         }
-        for (contents, tiers) in self.footnotes.iter().zip(&tiers) {
-            self.walk_footnote_tier(
-                contents,
-                tiers,
-                FootnoteRenderTier::AfterFootnotesBox,
-                inside_bibliography,
-            );
+        for (index, (contents, tiers)) in self.footnotes.iter().zip(&tiers).enumerate() {
+            if self.enter_footnote_entry(index + 1) {
+                self.walk_footnote_tier(
+                    contents,
+                    tiers,
+                    FootnoteRenderTier::AfterFootnotesBox,
+                    inside_bibliography,
+                );
+                self.exit_footnote_entry(index + 1);
+            }
         }
-        self.side_table_depth -= 1;
     }
 
     fn walk_footnote_tier(
@@ -826,7 +987,6 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
         bibliography: &'a Bibliography<'t>,
         inside_footnote: bool,
     ) {
-        self.side_table_depth += 1;
         self.walk_elements(
             bibliography.wikidot_block_open_elements(),
             inside_footnote,
@@ -837,7 +997,6 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
                 self.walk_elements(elements, inside_footnote, true);
             }
         }
-        self.side_table_depth -= 1;
     }
 
     fn direct_bibliography(
@@ -845,12 +1004,93 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
         entries: &'a [(Cow<'t, str>, Vec<Element<'t>>)],
         inside_footnote: bool,
     ) {
-        self.side_table_depth += 1;
         for (_, elements) in entries {
             self.walk_elements(elements, inside_footnote, true);
         }
-        self.side_table_depth -= 1;
     }
+}
+
+/// Math environments Wikidot accepts in `[[math type="..."]]` and in a
+/// whole-body `\begin{...}...\end{...}`. `equation` is valid in the body
+/// but an explicit `type="equation"` falls back to auto-detection.
+pub(crate) const WIKIDOT_MATH_ENVIRONMENTS: &[&str] = &[
+    "eqnarray",
+    "align",
+    "equation",
+    "gather",
+    "multline",
+    "matrix",
+    "pmatrix",
+    "bmatrix",
+    "Bmatrix",
+    "vmatrix",
+    "Vmatrix",
+    "smallmatrix",
+    "cases",
+    "split",
+    "gathered",
+    "aligned",
+    "alignedat",
+    "alignat",
+    "array",
+    "subarray",
+];
+
+/// The environment for one Wikidot math block: either the valid `Ok` name
+/// with its unwrapped body, or the rejected `Err` name shown in the error
+/// block.
+pub(crate) fn resolve_wikidot_math_environment(
+    explicit: Option<&str>,
+    source: &str,
+) -> Result<(String, String), String> {
+    if let Some((name, inner)) = whole_body_math_environment(source) {
+        let canonical = name.replace('*', "");
+        if WIKIDOT_MATH_ENVIRONMENTS.contains(&canonical.as_str()) {
+            return Ok((canonical, inner.trim().to_owned()));
+        }
+        return Err(canonical);
+    }
+    if let Some(explicit) = explicit {
+        let canonical = explicit.replace('*', "");
+        if canonical == "equation" {
+        } else if WIKIDOT_MATH_ENVIRONMENTS.contains(&canonical.as_str()) {
+            return Ok((canonical, source.to_owned()));
+        } else {
+            return Err(canonical);
+        }
+    }
+    if source.contains('&') || source.contains('\\') {
+        Ok((str!("align"), source.to_owned()))
+    } else {
+        Ok((str!("equation"), source.to_owned()))
+    }
+}
+
+pub(crate) fn whole_body_math_environment(source: &str) -> Option<(&str, &str)> {
+    let rest = source.strip_prefix(r"\begin{")?;
+    let brace = rest.find('}')?;
+    let name = &rest[..brace];
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'*')
+    {
+        return None;
+    }
+    rest[brace + 1..]
+        .strip_suffix(&format!("\\end{{{name}}}"))
+        .map(|inner| (name, inner))
+}
+
+/// Join math body lines the way Wikidot does: every run of spaces, tabs
+/// and newlines becomes one space. Other characters (including the
+/// non-breaking space) are kept verbatim.
+pub(crate) fn join_wikidot_math_source(source: &str) -> String {
+    source
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn collect_page_references(

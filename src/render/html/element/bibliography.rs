@@ -496,6 +496,11 @@ pub fn render_bibliography(
         bibliography.slice().len(),
     );
 
+    let guard = ctx.bibliography_block_guard(bibliography_index);
+    if !guard.is_active() {
+        return;
+    }
+
     let previous_direct = ctx.inside_direct_bibliography();
     ctx.set_inside_direct_bibliography(true);
 

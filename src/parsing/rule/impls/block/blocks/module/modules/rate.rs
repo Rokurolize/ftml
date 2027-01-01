@@ -19,6 +19,9 @@
  */
 
 use super::prelude::*;
+use crate::parsing::rule::impls::block::blocks::{
+    consume_wikidot_module_boundary_body, wikidot_module_body_blank,
+};
 
 pub const MODULE_RATE: ModuleRule = ModuleRule {
     name: "module-rate",
@@ -38,15 +41,19 @@ fn parse_fn<'r, 't>(
     assert_module_name(&MODULE_RATE, name);
 
     let body = if parser.settings().layout.legacy() {
-        let mut probe = parser.clone();
-        probe.module_line_start_closer = true;
-        let body = probe.get_wikidot_module_optional_body(&BLOCK_MODULE)?;
-        if body.is_empty() {
-            let _ = parser.take_wikidot_module_empty_body();
-            None
-        } else {
+        let body = consume_wikidot_module_boundary_body(parser).or_else(|| {
+            let mut probe = parser.clone();
+            probe.module_line_start_closer = true;
+            let body = probe.get_wikidot_module_optional_body(&BLOCK_MODULE).ok()?;
             parser.update(&probe);
             Some(body)
+        });
+        match body {
+            Some(body) if !wikidot_module_body_blank(&body) => Some(body),
+            _ => {
+                let _ = parser.take_wikidot_module_empty_body();
+                None
+            }
         }
     } else {
         None
@@ -62,6 +69,7 @@ fn parse_fn<'r, 't>(
 mod tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
+    use crate::render::Render;
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{Element, Module, RawModuleArgument};
     use std::borrow::Cow;
@@ -129,5 +137,31 @@ mod tests {
         let debug = format!("{tree:?}");
         assert!(!debug.contains("[[/module]]"), "{debug}");
         assert!(debug.contains("after"), "{debug}");
+
+        let src_form = concat!(
+            "[[module Rate]]\n",
+            "[[form]]\n",
+            "[[/module]]\n",
+            "[[/form]]\n",
+            "[[/module]]\n",
+            "after form",
+        );
+        let tokens = crate::tokenize(src_form);
+        let (tree, errors) = crate::parse(&tokens, &page_info, &wikidot).into();
+        assert!(errors.is_empty(), "{errors:#?}");
+        assert!(
+            matches!(
+                tree.elements.first(),
+                Some(Element::Module(module))
+                    if matches!(
+                        module.as_ref(),
+                        Module::Rate { body: Some(body), .. }
+                            if body.contains("[[form]]") && body.contains("[[/form]]")
+                    )
+            ),
+            "{tree:?}"
+        );
+        let output = crate::render::html::HtmlRender.render(&tree, &page_info, &wikidot);
+        assert!(output.body.contains("after form"), "{}", output.body);
     }
 }

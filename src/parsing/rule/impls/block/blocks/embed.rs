@@ -20,7 +20,9 @@
 
 use super::prelude::*;
 use crate::parsing::collect::{consume_valid_comment, is_table_column_token};
-use crate::tree::{AttributeMap, Embed};
+use crate::tree::{
+    AttributeMap, Embed, EmbedCandidate, EmbedErrorSpacing, EmbedFallback, EmbedKind,
+};
 use std::borrow::Cow;
 
 type EmbedBuilderFn = for<'p, 't> fn(
@@ -91,13 +93,14 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    parser.get_head_map_with_body_start_wikidot(rule, in_head)?;
+    let (arguments, _) = parser.get_head_map_with_body_start_wikidot(rule, in_head)?;
 
     let body_start = parser.current().span_start();
     let body = parser.get_body_text(rule)?;
-    let suppressed_keeps_paragraph = source
-        .get(opener_start..parser.current().span_start())
-        .is_some_and(|span| !span.contains(['\n', '\r']));
+    let opener_prefix = &source[..opener_start];
+    let closer_end = parser.current().span_start();
+    let closer_suffix = &source[closer_end..];
+    let source = &source[opener_start..closer_end];
     let body = if parser
         .fused_name_residual()
         .is_some_and(|position| position <= body_start)
@@ -107,32 +110,56 @@ pub(crate) fn parse_wikidot_embed_body<'r, 't>(
     } else {
         body
     };
-    match wikidot_embed_body(&body) {
-        WikidotEmbedBody::Iframe(embed) => ok!(true; Element::Embed(Box::new(embed))),
-        WikidotEmbedBody::Suppressed => {
-            if suppressed_keeps_paragraph {
-                ok!(
-                    true;
-                    Element::Embed(Box::new(Embed::Iframe {
-                        url: Cow::Borrowed(""),
-                        html: Cow::Borrowed(""),
-                    }))
-                )
-            } else {
-                ok!(false; Elements::None)
-            }
+    let kind = match rule.kind {
+        BlockKind::EmbedAudio => EmbedKind::Audio,
+        BlockKind::EmbedVideo => EmbedKind::Video,
+        _ => EmbedKind::Embed,
+    };
+    let fallback = match wikidot_embed_body(&body) {
+        WikidotEmbedBody::Iframe { .. } => EmbedFallback::Iframe,
+        WikidotEmbedBody::Suppressed if !source.contains(['\n', '\r']) => {
+            EmbedFallback::SuppressedInline
         }
-        WikidotEmbedBody::NoMatch => {
-            let mut attributes = AttributeMap::new();
-            attributes.insert("class", cow!("error-block"));
-            let element = Element::Container(Box::new(Container::new(
-                ContainerType::Div,
-                vec![text!("Sorry, no match for the embedded content.")],
-                attributes,
-            )));
+        WikidotEmbedBody::Suppressed => EmbedFallback::SuppressedBlock,
+        WikidotEmbedBody::NoMatch => EmbedFallback::ErrorBlock,
+    };
+    let candidate = EmbedCandidate {
+        kind,
+        attributes: arguments.to_wikidot_iframe_attribute_map(parser.settings()),
+        source: Cow::Borrowed(source),
+        body,
+        fallback,
+        error_spacing: if fallback == EmbedFallback::ErrorBlock {
+            embed_error_spacing(opener_prefix, closer_suffix)
+        } else {
+            EmbedErrorSpacing::default()
+        },
+    };
+    let element = Element::Embed(Box::new(Embed::Candidate(candidate)));
+    if fallback == EmbedFallback::ErrorBlock {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("class", cow!("error-block"));
+        ok!(false; Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![element],
+            attributes,
+        ))))
+    } else {
+        ok!(matches!(fallback, EmbedFallback::Iframe | EmbedFallback::SuppressedInline); element)
+    }
+}
 
-            ok!(false; element)
-        }
+fn embed_error_spacing(before: &str, after: &str) -> EmbedErrorSpacing {
+    let before_line = before.trim_end_matches([' ', '\t']);
+    let previous_line = before_line
+        .strip_suffix("\r\n")
+        .or_else(|| before_line.strip_suffix(['\n', '\r']));
+    EmbedErrorSpacing {
+        space_before: before.ends_with([' ', '\t']),
+        space_after: after.starts_with([' ', '\t']),
+        paragraph_break_before: previous_line.is_some_and(|line| {
+            line.trim_end_matches([' ', '\t']).ends_with(['\n', '\r'])
+        }),
     }
 }
 
@@ -238,12 +265,19 @@ fn wikidot_embed_in_discarded_simple_table_suffix<'r, 't>(
     }
 }
 
-enum WikidotEmbedBody {
-    Iframe(Embed<'static>),
+pub(crate) enum WikidotEmbedBody {
+    Iframe {
+        url: String,
+        #[cfg(feature = "html")]
+        html: String,
+        #[cfg(feature = "html")]
+        has_srcdoc: bool,
+    },
     Suppressed,
     NoMatch,
 }
 
+#[cfg(feature = "html")]
 const WIKIDOT_EMBED_BOOLEAN_ATTRIBUTES: &[&str] =
     &["allowfullscreen", "async", "disabled", "itemscope"];
 
@@ -251,6 +285,7 @@ const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 const WIKIDOT_EMBED_EDGE_SPACE_ATTRIBUTES: &[&str] = &["alt", "title", "value"];
 
+#[cfg(feature = "html")]
 fn wikidot_embed_attribute_kept(name: &str, value: &Option<(char, String)>) -> bool {
     if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
         return false;
@@ -298,6 +333,7 @@ fn normalize_wikidot_embed_attribute_value(value: &str, name: &str) -> String {
     normalized
 }
 
+#[cfg(feature = "html")]
 fn push_wikidot_embed_attribute_value(html: &mut String, value: &str) {
     for ch in value.chars() {
         if ch == '\u{a0}' {
@@ -308,7 +344,7 @@ fn push_wikidot_embed_attribute_value(html: &mut String, value: &str) {
     }
 }
 
-fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
+pub(crate) fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     let text = body.trim_matches([' ', '\t', '\n', '\r', '\0', '\x0B']);
     let bytes = text.as_bytes();
 
@@ -433,13 +469,26 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
         .and_then(|(_, value)| value.as_ref())
         .map_or("", |(_, value)| value.as_str());
     let source = wikidot_embed_source(source);
-    let decoded_source = crate::parsing::decode_semicolon_entities(&source);
-    if is_wikidot_embed_suppressed(&decoded_source) {
+    if crate::url::is_script_url(&source) {
         return WikidotEmbedBody::Suppressed;
     }
 
+    WikidotEmbedBody::Iframe {
+        #[cfg(feature = "html")]
+        html: wikidot_embed_iframe_html(&source, &attributes),
+        #[cfg(feature = "html")]
+        has_srcdoc: attributes.iter().any(|(name, _)| name == "srcdoc"),
+        url: source,
+    }
+}
+
+#[cfg(feature = "html")]
+fn wikidot_embed_iframe_html(
+    source: &str,
+    attributes: &[(String, Option<(char, String)>)],
+) -> String {
     let mut html = String::from("<iframe");
-    for (name, value) in &attributes {
+    for (name, value) in attributes {
         if !wikidot_embed_attribute_kept(name, value) {
             continue;
         }
@@ -450,7 +499,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
                 html.push('=');
                 html.push(*quote);
                 if name == "src" {
-                    html.push_str(&source);
+                    html.push_str(source);
                 } else {
                     push_wikidot_embed_attribute_value(&mut html, value);
                 }
@@ -466,10 +515,7 @@ fn wikidot_embed_body(body: &str) -> WikidotEmbedBody {
     }
     html.push_str("></iframe>");
 
-    WikidotEmbedBody::Iframe(Embed::Iframe {
-        url: Cow::Owned(source),
-        html: Cow::Owned(html),
-    })
+    html
 }
 
 fn wikidot_embed_source(source: &str) -> String {
@@ -491,15 +537,6 @@ fn wikidot_embed_source(source: &str) -> String {
     }
     encoded
 }
-
-fn is_wikidot_embed_suppressed(source: &str) -> bool {
-    ["javascript:", "vbscript:"].iter().any(|scheme| {
-        source
-            .get(..scheme.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
-    })
-}
-
 fn build_embed<'r, 't>(
     parser: &Parser<'r, 't>,
     name: &str,
@@ -1073,18 +1110,14 @@ fn wikidot_embed_opener_and_body_helpers_cover_rejections() {
     let parsed = wikidot_embed_body("<iframe src=\"a\" src=\"b\"></iframe>");
     assert!(matches!(
         parsed,
-        WikidotEmbedBody::Iframe(embed)
-            if embed.to_owned()
-                == Embed::Iframe {
-                    url: Cow::Owned("b".to_owned()),
-                    html: Cow::Owned("<iframe src=\"b\"></iframe>".to_owned()),
-                }
+        WikidotEmbedBody::Iframe { url, html, .. }
+            if url == "b" && html == r#"<iframe src="b"></iframe>"#
     ));
 
     let parsed = wikidot_embed_body("<iframe src=\"x\" foo></iframe>");
     assert!(matches!(
         parsed,
-        WikidotEmbedBody::Iframe(Embed::Iframe { ref html, .. })
+        WikidotEmbedBody::Iframe { ref html, .. }
             if html.contains(" foo=\"\"")
     ));
 }

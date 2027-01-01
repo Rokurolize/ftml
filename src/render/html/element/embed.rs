@@ -18,18 +18,152 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+pub(super) mod layout;
+
 use super::prelude::*;
-use crate::tree::Embed;
+use crate::parsing::{WikidotEmbedBody, wikidot_embed_body};
+use crate::render::{EmbedPolicyOutcome, IframeResource};
+use crate::tree::{EMBED_NO_MATCH_MESSAGE, Embed, EmbedCandidate, EmbedFallback};
+use std::borrow::Cow;
+
+pub(super) enum EmbedOutput<'a> {
+    Html(String),
+    Iframe(IframeResource<'a>),
+    Empty,
+    Error,
+}
+
+impl EmbedOutput<'_> {
+    pub(super) fn from_override(outcome: EmbedPolicyOutcome) -> Option<Self> {
+        match outcome {
+            EmbedPolicyOutcome::Default => None,
+            EmbedPolicyOutcome::AllowHtml(html) => Some(Self::Html(html)),
+            EmbedPolicyOutcome::NoMatch => Some(Self::Error),
+            EmbedPolicyOutcome::Suppress => Some(Self::Empty),
+        }
+    }
+
+    pub(super) fn render(&self, ctx: &mut HtmlContext, inline: bool) {
+        match self {
+            Self::Html(html) => ctx.push_raw_str(html),
+            Self::Iframe(frame) => super::iframe::write_iframe(ctx, *frame),
+            Self::Empty => {}
+            Self::Error if inline => {
+                ctx.html()
+                    .span()
+                    .attr(attr!("class" => "error-inline"))
+                    .contents(EMBED_NO_MATCH_MESSAGE);
+            }
+            Self::Error => {
+                ctx.html()
+                    .div()
+                    .attr(attr!("class" => "error-block"))
+                    .contents(EMBED_NO_MATCH_MESSAGE);
+            }
+        }
+    }
+}
+
+fn resolve_iframe_embed(
+    ctx: &HtmlContext,
+    url: &str,
+    html: String,
+    has_srcdoc: bool,
+) -> EmbedOutput<'static> {
+    let embed = Embed::Iframe {
+        url: Cow::Borrowed(url),
+        html: Cow::Borrowed(&html),
+    };
+    let policy = ctx.resource_policy();
+    let outcome = policy.resolve_embed(&embed, ctx.info(), ctx.settings());
+    match EmbedOutput::from_override(outcome) {
+        Some(output) => output,
+        None if has_srcdoc && !policy.allow_standalone_embed_srcdoc() => {
+            EmbedOutput::Empty
+        }
+        None => EmbedOutput::Html(html),
+    }
+}
+
+pub(super) fn resolve_embed_candidate(
+    ctx: &HtmlContext,
+    candidate: &EmbedCandidate<'_>,
+) -> EmbedOutput<'static> {
+    let policy = ctx.resource_policy();
+    let outcome = policy.resolve_embed_candidate(candidate, ctx.info(), ctx.settings());
+    if let Some(output) = EmbedOutput::from_override(outcome) {
+        return output;
+    }
+    match wikidot_embed_body(&candidate.body) {
+        WikidotEmbedBody::Iframe {
+            url,
+            html,
+            has_srcdoc,
+        } => resolve_iframe_embed(ctx, &url, html, has_srcdoc),
+        WikidotEmbedBody::Suppressed => EmbedOutput::Empty,
+        WikidotEmbedBody::NoMatch => EmbedOutput::Error,
+    }
+}
+
+pub(super) fn resolve_serialized_iframe(
+    ctx: &HtmlContext,
+    url: &str,
+    html: &str,
+) -> EmbedOutput<'static> {
+    let WikidotEmbedBody::Iframe {
+        url: parsed_url,
+        html,
+        has_srcdoc,
+    } = wikidot_embed_body(html)
+    else {
+        return EmbedOutput::Empty;
+    };
+    if parsed_url != url {
+        return EmbedOutput::Empty;
+    }
+    resolve_iframe_embed(ctx, &parsed_url, html, has_srcdoc)
+}
+
+pub(super) fn render_embed_override(
+    ctx: &mut HtmlContext,
+    outcome: EmbedPolicyOutcome,
+) -> bool {
+    let Some(output) = EmbedOutput::from_override(outcome) else {
+        return false;
+    };
+    output.render(ctx, false);
+    true
+}
 
 pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
-    debug!(
-        "Rendering embed (variant '{}', url '{}')",
-        embed.name(),
-        embed.direct_url(),
-    );
+    match embed {
+        Embed::Candidate(candidate) => {
+            let output = resolve_embed_candidate(ctx, candidate);
+            match candidate.fallback {
+                EmbedFallback::ErrorBlock if matches!(output, EmbedOutput::Error) => {
+                    ctx.push_escaped_text(EMBED_NO_MATCH_MESSAGE);
+                }
+                fallback => output.render(
+                    ctx,
+                    matches!(
+                        fallback,
+                        EmbedFallback::Iframe | EmbedFallback::SuppressedInline
+                    ),
+                ),
+            }
+            return;
+        }
+        Embed::Iframe { url, html } => {
+            resolve_serialized_iframe(ctx, url, html).render(ctx, false);
+            return;
+        }
+        _ => {}
+    }
 
-    if let Embed::Iframe { html, .. } = embed {
-        ctx.push_raw_str(html);
+    let outcome = ctx
+        .resource_policy()
+        .resolve_embed(embed, ctx.info(), ctx.settings());
+    if render_embed_override(ctx, outcome) {
         return;
     }
 
@@ -69,13 +203,12 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
                 ctx.html().script().attr(attr!("src" => &url));
             }
 
-            Embed::Iframe { .. } => unreachable!(),
-
             Embed::GitlabSnippet { snippet_id } => {
                 let url = format!("https://gitlab.com/-/snippets/{snippet_id}.js");
 
                 ctx.html().script().attr(attr!("src" => &url));
             }
+            _ => unreachable!(),
         });
 }
 

@@ -14,7 +14,8 @@
                                 "element": "iframe",
                                 "data": {
                                     "url": "http://example.org/embed",
-                                    "attributes": {}
+                                    "attributes": {},
+                                    "source": "[[iframe http://example.org/embed]]"
                                 }
                             }
                         ]

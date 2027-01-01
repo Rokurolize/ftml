@@ -25,7 +25,8 @@
             "element": "html",
             "data": {
                 "contents": "[[/span]]",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         }
     ],

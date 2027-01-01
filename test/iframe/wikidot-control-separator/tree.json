@@ -4,21 +4,24 @@
             "element": "iframe",
             "data": {
                 "url": "https://e.com/a\u000bb",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://e.com/a\u000bb]]"
             }
         },
         {
             "element": "iframe",
             "data": {
                 "url": "https://e.com/a\fb",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://e.com/a\fb]]"
             }
         },
         {
             "element": "iframe",
             "data": {
                 "url": "https://e.com/a\u000bwidth=\"x\"",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://e.com/a\u000bwidth=\"x\"]]"
             }
         }
     ]

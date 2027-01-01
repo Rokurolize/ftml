@@ -4,7 +4,8 @@
             "element": "iframe",
             "data": {
                 "url": "https://example.com/a",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://example.com/a]]"
             }
         },
         {
@@ -37,7 +38,8 @@
             "element": "iframe",
             "data": {
                 "url": "https://example.com/c",
-                "attributes": {}
+                "attributes": {},
+                "source": "[[iframe https://example.com/c]]"
             }
         },
         {

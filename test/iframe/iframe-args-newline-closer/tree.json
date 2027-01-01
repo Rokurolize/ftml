@@ -6,7 +6,8 @@
                 "url": "http://e.com",
                 "attributes": {
                     "width": "1"
-                }
+                },
+                "source": "[[iframe http://e.com width=\"1\"]]"
             }
         },
         {

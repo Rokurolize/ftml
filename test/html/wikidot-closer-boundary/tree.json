@@ -4,7 +4,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         },
         {
@@ -32,7 +33,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 2
             }
         },
         {
@@ -64,7 +66,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 3
             }
         },
         {
@@ -100,7 +103,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 4
             }
         },
         {
@@ -140,7 +144,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 5
             }
         },
         {
@@ -160,7 +165,8 @@
             "element": "html",
             "data": {
                 "contents": "x",
-                "attributes": {}
+                "attributes": {},
+                "index": 6
             }
         },
         {
@@ -192,7 +198,8 @@
             "element": "html",
             "data": {
                 "contents": "x[[/html]]]\n\n[[html]]a[[html]]b",
-                "attributes": {}
+                "attributes": {},
+                "index": 7
             }
         },
         {

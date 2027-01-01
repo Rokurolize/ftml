@@ -23,7 +23,14 @@ use crate::layout::Layout;
 #[cfg(feature = "html")]
 use crate::render::html::{HtmlMeta, HtmlResourceRequirement};
 use crate::render::messages;
+#[cfg(feature = "html")]
+use crate::render::resource::{
+    AttachmentPolicyOutcome, HtmlBlockOutput, HtmlBlockResource, IframeResource,
+    ResolvedGalleryItem, ResourceUrl, SocialRenderContext, UrlPolicyOutcome,
+};
 use crate::settings::WikitextSettings;
+#[cfg(feature = "html")]
+use crate::tree::EmbedCandidate;
 use crate::tree::{
     CodeBlock, Embed, EmbedVideo, FileSource, Gallery, ImageSize, LinkLabel,
     LinkLocation, Module, SocialButtons,
@@ -213,12 +220,111 @@ pub enum EmbedPolicyOutcome {
 }
 
 /// Synchronous host policy and snapshot resolver for files, hosted code links, embeds, galleries, social buttons, mailto policy, and tabview scripts.
-///
-/// Slice 1a declares these hooks for downstream renderers; HTML rendering
-/// currently invokes [`ModuleRenderer`] and the code-link allowlist, while
-/// embed, gallery, and social policy enforcement is reserved for downstream
-/// renderer slices.
 pub trait ResourcePolicyResolver: Send + Sync {
+    #[cfg(feature = "html")]
+    fn resolve_url(
+        &self,
+        request: ResourceUrl<'_>,
+        info: &PageInfo<'_>,
+        settings: &WikitextSettings,
+    ) -> UrlPolicyOutcome {
+        let source = match request {
+            ResourceUrl::FileLink(file) => FileSource::parse(file),
+            ResourceUrl::Image(source) => Some(source.clone()),
+            ResourceUrl::Link {
+                location: LinkLocation::Url(url),
+                ..
+            } if url.starts_with("/local--files/") => {
+                Some(FileSource::Url(Cow::Borrowed(url)))
+            }
+            _ => None,
+        };
+        source
+            .and_then(|source| self.file_url(&source, info, settings))
+            .into()
+    }
+
+    #[cfg(feature = "html")]
+    fn resolve_attachment_image(
+        &self,
+        _request: ResourceUrl<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> AttachmentPolicyOutcome {
+        AttachmentPolicyOutcome::Default
+    }
+
+    #[cfg(feature = "html")]
+    fn resolve_code_block_link(
+        &self,
+        block: &CodeBlock<'_>,
+        index: NonZeroUsize,
+        info: &PageInfo<'_>,
+    ) -> UrlPolicyOutcome {
+        self.code_block_link_url(block, index, info).into()
+    }
+
+    #[cfg(feature = "html")]
+    fn resolve_html_block(
+        &self,
+        block: HtmlBlockResource<'_>,
+        info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> HtmlBlockOutput {
+        block
+            .index
+            .and_then(|index| self.html_block_url(index.get(), block.contents, info))
+            .map_or(HtmlBlockOutput::Default, HtmlBlockOutput::Hosted)
+    }
+
+    #[cfg(feature = "html")]
+    fn resolve_iframe(
+        &self,
+        _iframe: IframeResource<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        EmbedPolicyOutcome::Default
+    }
+
+    #[cfg(feature = "html")]
+    fn resolve_embed_candidate(
+        &self,
+        _candidate: &EmbedCandidate<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> EmbedPolicyOutcome {
+        EmbedPolicyOutcome::Default
+    }
+
+    /// Explicitly opts into Wikidot's standalone handling of authored embed `srcdoc` on `Default`.
+    #[cfg(feature = "html")]
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        false
+    }
+
+    /// Returns authorized gallery items in display order. An empty vector is an explicit empty result.
+    #[cfg(feature = "html")]
+    fn resolve_gallery(
+        &self,
+        _gallery: &Gallery<'_>,
+        _info: &PageInfo<'_>,
+        _settings: &WikitextSettings,
+    ) -> Option<Vec<ResolvedGalleryItem>> {
+        None
+    }
+
+    #[cfg(feature = "html")]
+    fn render_social_with_context(
+        &self,
+        social: &SocialButtons,
+        _context: SocialRenderContext<'_>,
+        info: &PageInfo<'_>,
+        settings: &WikitextSettings,
+    ) -> Option<String> {
+        self.render_social(social, info, settings)
+    }
+
     fn file_url(
         &self,
         _source: &FileSource<'_>,
@@ -292,10 +398,6 @@ pub trait ResourcePolicyResolver: Send + Sync {
 }
 
 /// Unified synchronous handle consumed by `HtmlRender::render_with_handle`.
-///
-/// Slice 1a invokes [`ModuleRenderer`] and honors the code-link allowlist;
-/// embed, gallery, and social [`ResourcePolicyResolver`] hooks are reserved
-/// for downstream renderer slices.
 pub trait RenderHandle:
     PageExistenceResolver
     + UserInfoResolver
@@ -394,7 +496,11 @@ impl UserInfoResolver for LegacyResolverHandle<'_> {
 impl ModuleRenderer for LegacyResolverHandle<'_> {}
 
 #[cfg(feature = "html")]
-impl ResourcePolicyResolver for LegacyResolverHandle<'_> {}
+impl ResourcePolicyResolver for LegacyResolverHandle<'_> {
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        true
+    }
+}
 
 /// Resolves whether an internal page reference names an existing page.
 ///
@@ -438,7 +544,12 @@ impl UserInfoResolver for Handle {
 
 impl ModuleRenderer for Handle {}
 
-impl ResourcePolicyResolver for Handle {}
+impl ResourcePolicyResolver for Handle {
+    #[cfg(feature = "html")]
+    fn allow_standalone_embed_srcdoc(&self) -> bool {
+        true
+    }
+}
 
 pub fn wikidot_user_slug(name: &str) -> String {
     let mut slug = String::with_capacity(name.len());

@@ -7,7 +7,8 @@
                 "attributes": {
                     "align": "left",
                     "frameborder": "0"
-                }
+                },
+                "source": "[[iframe http://example.com align=\"left\" frameborder=\"0\" scrolling=\"no\"]]"
             }
         }
     ]

@@ -444,6 +444,9 @@ fn isolate_user_ids() {
     test!(
         r#"[[iframe https://example.com/ id="apple"]]"#,
         vec![Element::Iframe {
+            source: Some(Box::new(cow!(
+                r#"[[iframe https://example.com/ id="apple"]]"#
+            ))),
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),
@@ -453,6 +456,9 @@ fn isolate_user_ids() {
     test!(
         r#"[[iframe https://example.com/ id="u-apple"]]"#,
         vec![Element::Iframe {
+            source: Some(Box::new(cow!(
+                r#"[[iframe https://example.com/ id="u-apple"]]"#
+            ))),
             attributes: AttributeMap::from(btreemap! {
                 cow!("id") => cow!("u-apple"),
             }),

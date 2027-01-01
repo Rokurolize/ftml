@@ -37,7 +37,8 @@
             "element": "html",
             "data": {
                 "contents": "<b>guarded</b>",
-                "attributes": {}
+                "attributes": {},
+                "index": 1
             }
         },
         {

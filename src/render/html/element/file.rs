@@ -11,20 +11,28 @@
  */
 
 use super::prelude::*;
+use crate::render::{ResourceUrl, UrlPolicyOutcome};
 use crate::tree::FileSource;
 use std::borrow::Cow;
 
 pub fn render_file_link(ctx: &mut HtmlContext, file: &str, label: &str) {
-    let url = if ctx.layout().legacy() {
-        get_wikidot_file_link_url(ctx, file)
-    } else {
-        ctx.handle().get_file_link(
+    let url = match ctx.resource_policy().resolve_url(
+        ResourceUrl::FileLink(file),
+        ctx.info(),
+        ctx.settings(),
+    ) {
+        UrlPolicyOutcome::Deny => None,
+        UrlPolicyOutcome::Replace(url) => Some(Cow::Owned(url)),
+        UrlPolicyOutcome::Default if ctx.layout().legacy() => {
+            get_wikidot_file_link_url(ctx, file)
+        }
+        UrlPolicyOutcome::Default => ctx.handle().get_file_link(
             &FileSource::File1 {
                 file: Cow::Borrowed(file),
             },
             ctx.info(),
             ctx.settings(),
-        )
+        ),
     };
     let Some(url) = url else {
         ctx.push_escaped_text(label);

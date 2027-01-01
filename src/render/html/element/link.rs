@@ -18,12 +18,16 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+use super::container::resource::InlineResources;
 use super::prelude::*;
+use crate::render::{ResourceUrl, UrlPolicyOutcome};
 use crate::tree::{
     AnchorTarget, AttributeMap, Container, ContainerType, Element, LinkLabel,
     LinkLocation, LinkType,
 };
-use crate::url::{HrefKind, classify_href, normalize_link, percent_encode_non_ascii};
+use crate::url::{
+    HrefKind, classify_href, is_mailto_url, normalize_link, percent_encode_non_ascii,
+};
 use std::borrow::Cow;
 
 pub fn render_anchor(
@@ -32,13 +36,43 @@ pub fn render_anchor(
     attributes: &AttributeMap,
     target: Option<AnchorTarget>,
 ) {
+    let resources = InlineResources::plan(ctx, elements);
+    if !resources.suppressed() {
+        render_anchor_with(ctx, &resources, attributes, target);
+    }
+}
+
+pub(super) fn render_anchor_with(
+    ctx: &mut HtmlContext,
+    resources: &InlineResources<'_>,
+    attributes: &AttributeMap,
+    target: Option<AnchorTarget>,
+) {
     debug!("Rendering anchor");
 
     let layout = ctx.layout();
     if layout == Layout::Wikidot {
-        render_wikidot_anchor(ctx, elements, attributes, target);
+        render_wikidot_anchor(ctx, resources, attributes, target);
         return;
     }
+
+    let mut updated = None;
+    if let Some(href) = attributes.get().get("href") {
+        let resolved = resolve_authored_url(ctx, href);
+        if resolved.as_deref() != Some(href.as_ref()) {
+            let mut map = attributes.clone();
+            match resolved {
+                Some(url) => {
+                    map.insert("href", url);
+                }
+                None => {
+                    map.remove("href");
+                }
+            }
+            updated = Some(map);
+        }
+    }
+    let attributes = updated.as_ref().unwrap_or(attributes);
 
     let target_value = match target {
         Some(target) => target.html_attr(),
@@ -54,7 +88,7 @@ pub fn render_anchor(
             "rel" => "noopener noreferrer"; if opens_new_tab;;
             attributes,
         ))
-        .contents(elements);
+        .inner(|ctx| resources.render_all(ctx, false));
 }
 
 pub(super) fn render_wikidot_paragraph_anchor_iframe(
@@ -74,27 +108,32 @@ pub(super) fn render_wikidot_paragraph_anchor_iframe(
     else {
         return false;
     };
-    let [
-        Element::Iframe {
-            url,
-            attributes: iframe_attributes,
-        },
-    ] = elements.as_slice()
-    else {
+    let [frame @ Element::Iframe { .. }] = elements.as_slice() else {
         return false;
     };
-    // PagePreview fosters an empty copy of the anchor inside the iframe and
-    // then stops. The iframe, the outer anchor, and the paragraph stay open.
+    let iframe = super::iframe::iframe_resource(frame);
+    let outcome = super::iframe::iframe_disposition(ctx, iframe);
+    if outcome != crate::render::EmbedPolicyOutcome::Default {
+        super::embed::render_embed_override(ctx, outcome);
+        return true;
+    }
     let target = *target;
+    let href = wikidot_anchor_href(ctx, attributes);
     let mut paragraph = ctx.html().tag("p");
     paragraph.omit_close();
     paragraph.inner(|ctx| {
         let mut anchor = ctx.html().a();
-        write_wikidot_anchor_attributes(&mut anchor, attributes, target);
+        write_wikidot_anchor_attributes(&mut anchor, attributes, target, href.as_deref());
         anchor.omit_close();
         anchor.inner(|ctx| {
-            super::iframe::render_legacy_iframe(ctx, url, iframe_attributes, true, &[]);
-            render_wikidot_anchor(ctx, &[], attributes, target);
+            super::iframe::write_legacy_iframe(ctx, iframe, true, &[]);
+            let mut reopened = ctx.html().a();
+            write_wikidot_anchor_attributes(
+                &mut reopened,
+                attributes,
+                target,
+                href.as_deref(),
+            );
         });
     });
     true
@@ -132,13 +171,26 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
         return false;
     };
     let (pre, from_html) = elements.split_at(html_index);
-    let Element::Html {
-        contents,
-        attributes: html_attributes,
-    } = &from_html[0]
-    else {
-        unreachable!("position() found an html element");
-    };
+    let (output, html_attributes) = super::iframe::html_frame(ctx, &from_html[0]);
+    let href = wikidot_anchor_href(ctx, attributes);
+    if output == crate::render::HtmlBlockOutput::Suppress {
+        ctx.html().tag("p").inner(|ctx| {
+            let mut anchor = ctx.html().a();
+            write_wikidot_anchor_attributes(
+                &mut anchor,
+                attributes,
+                *target,
+                href.as_deref(),
+            );
+            anchor.inner(|ctx| {
+                super::render_elements(ctx, pre);
+                super::iframe::render_wikidot_iframe_tail(ctx, &from_html[1..]);
+            });
+            drop(anchor);
+            super::render_elements(ctx, rest);
+        });
+        return true;
+    }
     let tail = &from_html[1..];
     let target = *target;
 
@@ -166,12 +218,22 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
     paragraph.inner(|ctx| {
         {
             let mut anchor = ctx.html().a();
-            write_wikidot_anchor_attributes(&mut anchor, attributes, target);
+            write_wikidot_anchor_attributes(
+                &mut anchor,
+                attributes,
+                target,
+                href.as_deref(),
+            );
             anchor.omit_close();
             anchor.inner(|ctx| {
-                super::iframe::render_html_iframe_open(ctx, contents, html_attributes);
+                super::iframe::render_html_iframe_open(ctx, &output, html_attributes);
                 let mut inner = ctx.html().a();
-                write_wikidot_anchor_attributes(&mut inner, attributes, target);
+                write_wikidot_anchor_attributes(
+                    &mut inner,
+                    attributes,
+                    target,
+                    href.as_deref(),
+                );
                 inner.inner(|ctx| {
                     super::iframe::render_wikidot_iframe_tail(ctx, tail);
                 });
@@ -184,32 +246,36 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
 
 fn render_wikidot_anchor(
     ctx: &mut HtmlContext,
-    elements: &[Element],
+    resources: &InlineResources<'_>,
     attributes: &AttributeMap,
     target: Option<AnchorTarget>,
 ) {
+    let elements = resources.elements;
+    let href = wikidot_anchor_href(ctx, attributes);
     if let Some((index, (user, show_avatar))) =
         elements.iter().enumerate().find_map(|(index, element)| {
             super::user::wikidot_anchor_user(ctx, element).map(|user| (index, user))
         })
     {
-        let (before, rest) = elements.split_at(index);
         {
             let mut tag = ctx.html().a();
-            write_wikidot_anchor_attributes(&mut tag, attributes, target);
+            write_wikidot_anchor_attributes(
+                &mut tag,
+                attributes,
+                target,
+                href.as_deref(),
+            );
             tag.inner(|ctx| {
-                super::container::render_contents_dropping_final_break_newline(
-                    ctx, before,
-                );
+                resources.render(ctx, 0..index, true);
             });
         }
         super::user::render_wikidot_user_anchors(ctx, &user, show_avatar);
-        super::render_elements(ctx, &rest[1..]);
+        resources.render(ctx, index + 1..elements.len(), false);
         return;
     }
 
     let mut tag = ctx.html().a();
-    write_wikidot_anchor_attributes(&mut tag, attributes, target);
+    write_wikidot_anchor_attributes(&mut tag, attributes, target, href.as_deref());
     tag.inner(|ctx| {
         if attributes
             .get()
@@ -217,7 +283,7 @@ fn render_wikidot_anchor(
         {
             ctx.push_raw_str("</div></div><br />\n");
         }
-        super::container::render_contents_dropping_final_break_newline(ctx, elements);
+        resources.render_all(ctx, true);
     });
 }
 
@@ -237,6 +303,7 @@ fn write_wikidot_anchor_attributes(
     tag: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
     attributes: &AttributeMap<'_>,
     target: Option<AnchorTarget>,
+    href: Option<&str>,
 ) {
     let map = attributes.get();
 
@@ -272,8 +339,9 @@ fn write_wikidot_anchor_attributes(
         }
     }
 
-    let href = map.get("href").map(Cow::as_ref).unwrap_or("");
-    tag.attr_quoted("href", href);
+    if let Some(href) = href {
+        tag.attr_quoted("href", href);
+    }
 
     let target = map
         .get("target")
@@ -338,6 +406,72 @@ fn push_wikidot_interwiki_href(ctx: &mut HtmlContext, url: &str) {
     }
 }
 
+pub(super) fn link_url_policy(
+    ctx: &HtmlContext,
+    link: &LinkLocation<'_>,
+    kind: LinkType,
+) -> UrlPolicyOutcome {
+    ctx.resource_policy().resolve_url(
+        ResourceUrl::Link {
+            location: link,
+            kind,
+        },
+        ctx.info(),
+        ctx.settings(),
+    )
+}
+
+fn mailto_disabled(ctx: &HtmlContext, url: &str) -> bool {
+    is_mailto_url(url) && !ctx.resource_policy().mailto_enabled()
+}
+
+fn wikidot_anchor_href<'a>(
+    ctx: &HtmlContext,
+    attributes: &'a AttributeMap,
+) -> Option<Cow<'a, str>> {
+    match attributes.get().get("href") {
+        Some(href) => resolve_authored_url(ctx, href),
+        None => Some(Cow::Borrowed("")),
+    }
+}
+
+pub(super) fn resolve_authored_url<'a>(
+    ctx: &HtmlContext,
+    href: &'a str,
+) -> Option<Cow<'a, str>> {
+    let link = LinkLocation::Url(Cow::Borrowed(href));
+    resolve_authored_link(ctx, &link, || Cow::Borrowed(href))
+}
+
+fn resolve_authored_link<'a>(
+    ctx: &HtmlContext,
+    link: &LinkLocation,
+    default: impl FnOnce() -> Cow<'a, str>,
+) -> Option<Cow<'a, str>> {
+    let outcome = link_url_policy(ctx, link, link.link_type());
+    if matches!(link, LinkLocation::Url(url) if mailto_disabled(ctx, url)) {
+        return None;
+    }
+    match outcome {
+        UrlPolicyOutcome::Default => Some(default()),
+        UrlPolicyOutcome::Deny => None,
+        UrlPolicyOutcome::Replace(url) if mailto_disabled(ctx, &url) => None,
+        UrlPolicyOutcome::Replace(url) => Some(Cow::Owned(url)),
+    }
+}
+
+pub(super) fn image_link_url<'a>(
+    ctx: &HtmlContext,
+    link: &'a LinkLocation<'a>,
+) -> Option<Cow<'a, str>> {
+    resolve_authored_link(ctx, link, || match link {
+        LinkLocation::Url(url) if ctx.layout().legacy() && is_mailto_url(url) => {
+            Cow::Owned(format!("/{url}"))
+        }
+        _ => normalize_link(link, ctx.handle()),
+    })
+}
+
 pub fn render_link(
     ctx: &mut HtmlContext,
     link: &LinkLocation,
@@ -349,15 +483,31 @@ pub fn render_link(
     let layout = ctx.layout();
     let handle = ctx.handle();
 
+    let policy = link_url_policy(ctx, link, ltype);
+    let site = ctx.info().site.as_ref().to_string();
+    if policy == UrlPolicyOutcome::Deny
+        || matches!(link, LinkLocation::Url(url) if mailto_disabled(ctx, url))
+        || matches!(&policy, UrlPolicyOutcome::Replace(url) if mailto_disabled(ctx, url))
+        || (policy == UrlPolicyOutcome::Default && ltype == LinkType::Inert)
+    {
+        handle.get_link_label(&site, link, label, |text| ctx.push_escaped_text(text));
+        return;
+    }
+
     if ltype == LinkType::Freelink {
         ctx.add_freelink(link);
-    } else {
+    } else if ltype != LinkType::Inert {
         ctx.add_link(link);
     }
 
-    let site = ctx.info().site.as_ref().to_string();
-    let normalized_url = match (layout, ltype, link) {
-        (Layout::Wikidot, LinkType::Freelink, LinkLocation::Url(url)) => {
+    let normalized_url = match (policy, layout, ltype, link) {
+        (UrlPolicyOutcome::Replace(url), _, _, _) => Cow::Owned(url),
+        (_, _, _, LinkLocation::Url(url))
+            if url != "javascript:;" && crate::url::is_script_url(url) =>
+        {
+            Cow::Borrowed("#invalid-url")
+        }
+        (_, Layout::Wikidot, LinkType::Freelink, LinkLocation::Url(url)) => {
             match wikidot_freelink_escape_suffix(url) {
                 Cow::Borrowed(escaped) => percent_encode_non_ascii(escaped),
                 Cow::Owned(escaped) => {
@@ -365,7 +515,9 @@ pub fn render_link(
                 }
             }
         }
-        (_, LinkType::Freelink, LinkLocation::Url(url)) => percent_encode_non_ascii(url),
+        (_, _, LinkType::Freelink, LinkLocation::Url(url)) => {
+            percent_encode_non_ascii(url)
+        }
         _ => normalize_link(link, ctx.handle()),
     };
     let url = if (layout == Layout::Wikidot

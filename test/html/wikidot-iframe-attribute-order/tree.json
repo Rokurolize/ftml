@@ -7,7 +7,8 @@
                 "attributes": {
                     "class": "c",
                     "style": "color:red"
-                }
+                },
+                "index": 1
             }
         },
         {
@@ -17,7 +18,8 @@
                 "attributes": {
                     "class": "c",
                     "style": "color:red"
-                }
+                },
+                "index": 2
             }
         },
         {
@@ -27,7 +29,8 @@
                 "attributes": {
                     "class": "b",
                     "style": "color:blue"
-                }
+                },
+                "index": 3
             }
         },
         {
@@ -37,7 +40,8 @@
                 "attributes": {
                     "class": "",
                     "style": "color:red"
-                }
+                },
+                "index": 4
             }
         },
         {
@@ -47,7 +51,8 @@
                 "attributes": {
                     "class": "c",
                     "style": ""
-                }
+                },
+                "index": 5
             }
         },
         {
@@ -57,7 +62,8 @@
                 "attributes": {
                     "class": "a b",
                     "style": "color:red;background:blue"
-                }
+                },
+                "index": 6
             }
         }
     ],

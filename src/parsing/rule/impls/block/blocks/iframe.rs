@@ -41,7 +41,7 @@ pub const BLOCK_IFRAME: BlockRule = BlockRule {
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
-    _opener_start: usize,
+    opener_start: usize,
     flag_star: bool,
     flag_score: bool,
     in_head: bool,
@@ -61,11 +61,13 @@ fn parse_fn<'r, 't>(
     } else {
         url
     };
-    if !(if parser.settings().layout.legacy() {
-        wikidot_iframe_url(&url)
-    } else {
-        crate::url::is_url(&url)
-    }) {
+    if !crate::url::is_script_url(&url)
+        && !(if parser.settings().layout.legacy() {
+            wikidot_iframe_url(&url)
+        } else {
+            crate::url::is_url(&url)
+        })
+    {
         warn!("Iframe block references non-URL ({} bytes)", url.len());
         return Err(parser.make_err(ParseErrorKind::BlockMalformedArguments));
     }
@@ -75,9 +77,15 @@ fn parse_fn<'r, 't>(
     } else {
         arguments.to_attribute_map(parser.settings())
     };
+    let source = parser
+        .full_text()
+        .inner()
+        .get(opener_start..parser.current().span_start())
+        .map(|source| Box::new(Cow::Borrowed(source)));
     let element = Element::Iframe {
         url: Box::new(url),
         attributes,
+        source,
     };
 
     ok!(parser.settings().layout.legacy(); element)

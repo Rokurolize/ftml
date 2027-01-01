@@ -19,10 +19,11 @@
  */
 
 use super::prelude::*;
+use crate::render::{AttachmentPolicyOutcome, ResourceUrl, UrlPolicyOutcome};
 use crate::tree::{
     AnchorTarget, AttributeMap, FloatAlignment, ImageSize, ImageSource, LinkLocation,
 };
-use crate::url::{dangerous_scheme, normalize_link};
+use crate::url::dangerous_scheme;
 use std::borrow::Cow;
 
 pub fn render_image(
@@ -49,10 +50,20 @@ pub fn render_image(
 
     match source {
         ImageSource::Direct(source) => {
-            match ctx
-                .handle()
-                .get_file_link(source, ctx.info(), ctx.settings())
-            {
+            let request = ResourceUrl::Image(source);
+            let url = match ctx.resource_policy().resolve_url(
+                request,
+                ctx.info(),
+                ctx.settings(),
+            ) {
+                UrlPolicyOutcome::Default => {
+                    ctx.handle()
+                        .get_file_link(source, ctx.info(), ctx.settings())
+                }
+                UrlPolicyOutcome::Replace(url) => Some(Cow::Owned(url)),
+                UrlPolicyOutcome::Deny => None,
+            };
+            match url {
                 Some(url) => render_image_element(
                     ctx,
                     ImageRenderArgs {
@@ -73,29 +84,21 @@ pub fn render_image(
             page,
             alt,
             size,
-        } => {
-            match ctx.handle().get_implicit_attachment_image_links(
-                file,
-                page.as_deref(),
-                *size,
-                ctx.info(),
-                ctx.settings(),
-            ) {
-                Some((display_url, original_url)) => render_image_element(
-                    ctx,
-                    ImageRenderArgs {
-                        image_url: &display_url,
-                        link,
-                        attachment_link: Some(&original_url),
-                        attachment_alt: Some(alt),
-                        alignment,
-                        attributes,
-                        target,
-                    },
-                ),
-                None => render_image_missing(ctx),
-            }
-        }
+        } => match attachment_urls(ctx, file, page.as_deref(), Some(*size)) {
+            Some((display_url, original_url)) => render_image_element(
+                ctx,
+                ImageRenderArgs {
+                    image_url: &display_url,
+                    link,
+                    attachment_link: Some(&original_url),
+                    attachment_alt: Some(alt),
+                    alignment,
+                    attributes,
+                    target,
+                },
+            ),
+            None => render_image_missing(ctx),
+        },
         ImageSource::FirstAttachment {
             size: explicit_size,
         } => {
@@ -107,13 +110,7 @@ pub fn render_image(
                 let size = (*explicit_size)
                     .or_else(|| ImageSize::wikidot_attachment_default(&file));
                 if let Some((display_url, original_url)) =
-                    ctx.handle().get_implicit_attachment_image_links(
-                        &file,
-                        None,
-                        size.unwrap_or(ImageSize::Medium),
-                        ctx.info(),
-                        ctx.settings(),
-                    )
+                    attachment_urls(ctx, &file, None, size)
                 {
                     let (image_url, attachment_link) = match size {
                         Some(_) => (display_url.as_str(), Some(original_url.as_str())),
@@ -146,6 +143,34 @@ pub fn render_image(
                     );
                 });
         }
+    }
+}
+
+pub(super) fn attachment_urls(
+    ctx: &HtmlContext,
+    file: &str,
+    page: Option<&str>,
+    size: Option<ImageSize>,
+) -> Option<(String, String)> {
+    let request = ResourceUrl::AttachmentImage { file, page, size };
+    match ctx.resource_policy().resolve_attachment_image(
+        request,
+        ctx.info(),
+        ctx.settings(),
+    ) {
+        AttachmentPolicyOutcome::Default => {
+            ctx.handle().get_implicit_attachment_image_links(
+                file,
+                page,
+                size.unwrap_or(ImageSize::Medium),
+                ctx.info(),
+                ctx.settings(),
+            )
+        }
+        AttachmentPolicyOutcome::Replace { display, original } => {
+            Some((display, original))
+        }
+        AttachmentPolicyOutcome::Deny => None,
     }
 }
 
@@ -275,7 +300,10 @@ fn render_image_element_wikidot(ctx: &mut HtmlContext, args: ImageRenderArgs<'_,
 
     let build_link = |ctx: &mut HtmlContext| match link {
         Some(link) => {
-            let url = normalize_link(link, ctx.handle());
+            let Some(url) = super::link::image_link_url(ctx, link) else {
+                build_image(ctx);
+                return;
+            };
             let url = normalize_wikidot_image_uri(&url, false);
             ctx.html()
                 .a()
@@ -350,7 +378,10 @@ fn render_image_element_wikijump(
 
             match link {
                 Some(link) => {
-                    let url = normalize_link(link, ctx.handle());
+                    let Some(url) = super::link::image_link_url(ctx, link) else {
+                        build_image(ctx);
+                        return;
+                    };
                     ctx.html()
                         .a()
                         .attr(attr!(

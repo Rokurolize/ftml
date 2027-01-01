@@ -3081,15 +3081,15 @@
       "find matched ASCII \"[[\" at head_start, so head_start + 2 is a valid boundary."
     ],
     [
-      10304,
+      10313,
       "wikidot_link_from_target",
-      "582df35ddffc7cbf",
+      "c5e2b9ece7f947d6",
       "disposition == LabelOnly and !wikidot_interwiki_path_starts_with_colon(&url) make wikidot_interwiki_url identically equal to interwiki.build_ignore_ascii_case(&url)."
     ],
     [
-      10409,
+      10421,
       "wikidot_link_from_target",
-      "567644199558e27e",
+      "a2ce6f5503a29f00",
       "Literal disposition already returned InvalidUrl before the later disposition match."
     ],
     [
@@ -3545,10 +3545,10 @@
   ],
   "src/render/html/element/embed.rs": [
     [
-      72,
+      209,
       "render_embed",
-      "5898fb791d4ade58",
-      "The Iframe branch emits and returns before the inner match."
+      "c1adc90477f3544f",
+      "The Candidate and Iframe branches emit and return before the inner match."
     ]
   ],
   "src/render/html/element/footnotes.rs": [
@@ -3557,6 +3557,26 @@
       "render_wikidot_footnote_tier",
       "a0ec566f79284cb3",
       "Inside while loop guarding matches!(contents[index], Element::Text(_))."
+    ]
+  ],
+  "src/render/html/element/iframe.rs": [
+    [
+      37,
+      "iframe_resource",
+      "65fad31a929e7f2a",
+      "Every caller matches Element::Iframe before extracting the authored iframe."
+    ],
+    [
+      216,
+      "html_frame",
+      "aacffaec73deb43b",
+      "The render dispatch and anchor and inline-run searches match Element::Html before resolving the stored block."
+    ],
+    [
+      348,
+      "write_html_frame",
+      "e786cdb4e2b0c8be",
+      "html_frame resolves Default to Hosted, and both frame rendering paths handle Suppress before writing the tag."
     ]
   ],
   "src/render/html/element/tabs.rs": [

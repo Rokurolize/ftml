@@ -7117,8 +7117,10 @@ impl<'r, 't> Parser<'r, 't> {
         mem::take(&mut self.shared.footnotes.borrow_mut())
     }
 
-    pub fn push_html_block(&mut self, new_block: Cow<'t, str>) {
-        self.shared.html_blocks.borrow_mut().push(new_block);
+    pub fn push_html_block(&mut self, new_block: Cow<'t, str>) -> std::num::NonZeroUsize {
+        let mut html_blocks = self.shared.html_blocks.borrow_mut();
+        html_blocks.push(new_block);
+        std::num::NonZeroUsize::new(html_blocks.len()).expect("just pushed an HTML block")
     }
 
     pub fn push_code_block(&mut self, new_block: CodeBlock<'t>) {

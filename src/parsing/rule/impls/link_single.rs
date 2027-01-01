@@ -10295,11 +10295,14 @@ fn wikidot_link_from_target<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
 
+    let script_scheme = crate::url::is_script_url(&url);
     let interwiki_url = match disposition {
+        _ if script_scheme => None,
         WikidotLinkDisposition::LabelOnly => wikidot_interwiki_url(parser, &url),
         WikidotLinkDisposition::Link | WikidotLinkDisposition::Literal => None,
     };
     if disposition == WikidotLinkDisposition::LabelOnly
+        && !script_scheme
         && interwiki_url.is_none()
         && parser
             .settings()
@@ -10393,7 +10396,16 @@ fn wikidot_link_from_target<'r, 't>(
             if label.is_empty() && !allow_empty_label {
                 return Err(parser.make_err(ParseErrorKind::RuleFailed));
             }
-            Element::Text(label)
+            if script_scheme {
+                Element::Link {
+                    ltype: LinkType::Inert,
+                    link: Box::new(LinkLocation::Url(url)),
+                    label: Box::new(LinkLabel::Text(label)),
+                    target,
+                }
+            } else {
+                Element::Text(label)
+            }
         }
         (WikidotLinkDisposition::Link, _) => {
             if label.is_empty() && !allow_empty_label {

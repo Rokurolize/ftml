@@ -152,14 +152,14 @@ impl<'de, 't> serde::Deserialize<'de> for Gallery<'t> {
                 let mut output = Vec::with_capacity(entries.len());
                 for (expected, actual) in expected.into_iter().zip(entries) {
                     if expected.source() != actual.source
-                        || !argument_data_matches(expected.arguments(), &actual.arguments)
                         || !entry_source_data_matches(expected.image(), &actual.image)
+                        || !entry_arguments_match(&expected, &actual.arguments)
                     {
                         return Err(D::Error::custom(
                             "gallery entry does not match its authored source",
                         ));
                     }
-                    output.push(actual.into_gallery_entry());
+                    output.push(expected.to_owned());
                 }
                 GallerySelection::Explicit(output)
             }
@@ -188,30 +188,6 @@ impl GalleryArgumentData {
     }
 }
 
-impl GalleryEntryData {
-    fn into_gallery_entry(self) -> GalleryEntry<'static> {
-        GalleryEntry {
-            source: Cow::Owned(self.source),
-            image: self.image.into_gallery_entry_source(),
-            arguments: self
-                .arguments
-                .into_iter()
-                .map(GalleryArgumentData::into_gallery_argument)
-                .collect(),
-        }
-    }
-}
-
-impl GalleryEntrySourceData {
-    fn into_gallery_entry_source(self) -> GalleryEntrySource<'static> {
-        match self {
-            Self::HttpUrl(source) => GalleryEntrySource::HttpUrl(Cow::Owned(source)),
-            Self::File(source) => GalleryEntrySource::File(Cow::Owned(source)),
-            Self::Inert(source) => GalleryEntrySource::Inert(Cow::Owned(source)),
-        }
-    }
-}
-
 impl<'t> Gallery<'t> {
     pub(crate) fn new_cow(
         source: Cow<'t, str>,
@@ -229,6 +205,15 @@ impl<'t> Gallery<'t> {
 
     pub fn source(&self) -> &str {
         &self.source
+    }
+
+    /// Returns the last authored value for this argument.
+    pub fn argument(&self, name: &str) -> Option<&str> {
+        self.arguments
+            .iter()
+            .rev()
+            .find(|argument| argument.name() == name)
+            .map(GalleryArgument::value)
     }
 
     pub fn arguments(&self) -> &[GalleryArgument<'t>] {
@@ -297,6 +282,15 @@ impl<'t> GalleryEntry<'t> {
 
     pub fn image(&self) -> &GalleryEntrySource<'t> {
         &self.image
+    }
+
+    /// Returns the last authored value for this argument.
+    pub fn argument(&self, name: &str) -> Option<&str> {
+        self.arguments
+            .iter()
+            .rev()
+            .find(|argument| argument.name() == name)
+            .map(GalleryArgument::value)
     }
 
     pub fn arguments(&self) -> &[GalleryArgument<'t>] {
@@ -651,16 +645,68 @@ fn classify_gallery_entry_source(source: &str) -> GalleryEntrySource<'_> {
     }
 }
 
+fn has_gallery_argument_head(tail: &str) -> bool {
+    let tail = tail.trim_start_matches([' ', '\t']);
+    let rest = tail.trim_start_matches(|ch: char| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')
+    });
+    rest.len() < tail.len() && rest.trim_start_matches([' ', '\t']).starts_with('=')
+}
+
+fn gallery_quoted_value(value: &str, quote: u8) -> Option<(Cow<'_, str>, usize)> {
+    let mut fallback = None;
+    let mut escaped = false;
+    let mut has_escape = false;
+    for (index, byte) in value.bytes().enumerate() {
+        if escaped {
+            escaped = false;
+            if byte == quote {
+                has_escape = true;
+                continue;
+            }
+        }
+        if byte == b'\\' {
+            escaped = true;
+        } else if byte == quote {
+            let tail = &value[index + 1..];
+            if tail.is_empty() || tail.starts_with([' ', '\t']) {
+                fallback.get_or_insert((index, has_escape));
+                if tail.trim().is_empty() || has_gallery_argument_head(tail) {
+                    fallback = Some((index, has_escape));
+                    break;
+                }
+            }
+        }
+    }
+    let (end, has_escape) = fallback?;
+    let raw = &value[..end];
+    let raw = if has_escape {
+        let (escaped, quote) = if quote == b'"' {
+            ("\\\"", "\"")
+        } else {
+            ("\\'", "'")
+        };
+        Cow::Owned(raw.replace(escaped, quote))
+    } else {
+        Cow::Borrowed(raw)
+    };
+    Some((raw, end + 1))
+}
+
 fn parse_gallery_arguments(
     value: &str,
     entry_tail: bool,
 ) -> Option<Vec<GalleryArgument<'_>>> {
-    // Gallery heads require every token to be a well-formed name=value
-    // argument. Gallery entries instead accept a trailing caption zone:
-    // live creates the item and renders no visible caption, so parsing
-    // stops at the first token that is not a well-formed argument and
-    // keeps the arguments parsed so far. The full line stays preserved
-    // in the entry source slice either way.
+    parse_gallery_arguments_with(value, entry_tail, gallery_quoted_value)
+}
+
+type GalleryQuotedValue = fn(&str, u8) -> Option<(Cow<'_, str>, usize)>;
+
+fn parse_gallery_arguments_with(
+    value: &str,
+    entry_tail: bool,
+    quoted_value: GalleryQuotedValue,
+) -> Option<Vec<GalleryArgument<'_>>> {
     let bytes = value.as_bytes();
     let mut cursor = 0;
     let mut output = Vec::new();
@@ -706,19 +752,15 @@ fn parse_gallery_arguments(
         {
             cursor += 1;
         }
-        let (content_start, content_end) = match bytes.get(cursor).copied() {
+        let argument_value = match bytes.get(cursor).copied() {
             Some(quote @ (b'\'' | b'"')) => {
                 cursor += 1;
-                let content_start = cursor;
-                while bytes.get(cursor).is_some_and(|byte| *byte != quote) {
-                    cursor += 1;
-                }
-                if bytes.get(cursor) != Some(&quote) {
+                let Some((quoted, consumed)) = quoted_value(&value[cursor..], quote)
+                else {
                     malformed!();
-                }
-                let content_end = cursor;
-                cursor += 1;
-                (content_start, content_end)
+                };
+                cursor += consumed;
+                quoted
             }
             Some(_) => {
                 let content_start = cursor;
@@ -728,14 +770,14 @@ fn parse_gallery_arguments(
                 {
                     cursor += 1;
                 }
-                (content_start, cursor)
+                Cow::Borrowed(&value[content_start..cursor])
             }
             None => malformed!(),
         };
         output.push(GalleryArgument {
             source: Cow::Borrowed(&value[start..cursor]),
             name: Cow::Borrowed(name),
-            value: Cow::Borrowed(&value[content_start..content_end]),
+            value: argument_value,
         });
     }
     Some(output)
@@ -751,6 +793,26 @@ fn argument_data_matches(
                 && expected.name() == actual.name
                 && expected.value() == actual.value
         })
+}
+
+fn entry_arguments_match(
+    expected: &GalleryEntry<'_>,
+    actual: &[GalleryArgumentData],
+) -> bool {
+    if argument_data_matches(expected.arguments(), actual) {
+        return true;
+    }
+    let tail = expected
+        .source()
+        .strip_prefix(": ")
+        .unwrap()
+        .trim_start_matches([' ', '\t']);
+    let (_, arguments) = split_gallery_entry_source(tail).unwrap();
+    parse_gallery_arguments_with(arguments, true, |value, quote| {
+        let end = value.bytes().position(|byte| byte == quote)?;
+        Some((Cow::Borrowed(&value[..end]), end + 1))
+    })
+    .is_some_and(|legacy| argument_data_matches(&legacy, actual))
 }
 
 fn entry_source_data_matches(
@@ -773,6 +835,27 @@ fn entry_source_data_matches(
 #[cfg(test)]
 mod targeted_tests {
     use super::*;
+
+    #[test]
+    fn gallery_deserializes_legacy_entries_with_inner_quotes() {
+        let source = "[[gallery]]\n: photo.png alt=\"An \"inner\" title\" link=\"/photo\"\n[[/gallery]]";
+        let head_end = gallery_head_end(source).unwrap();
+        let parsed = parse_explicit_gallery_entries(source, head_end).unwrap();
+        let gallery = Gallery::new_cow(
+            Cow::Borrowed(source),
+            Vec::new(),
+            GallerySelection::Explicit(parsed.entries),
+        );
+        let mut serialized = serde_json::to_value(&gallery).unwrap();
+        let entry = &mut serialized["selection"]["entries"][0];
+        entry["arguments"] =
+            serde_json::json!([{"source": "alt=\"An \"", "name": "alt", "value": "An "}]);
+        let restored: Gallery = serde_json::from_value(serialized.clone()).unwrap();
+        assert_eq!(restored, gallery);
+        serialized["selection"]["entries"][0]["arguments"][0]["value"] =
+            serde_json::json!("forged");
+        assert!(serde_json::from_value::<Gallery>(serialized).is_err());
+    }
 
     #[test]
     fn gallery_deserialization_rejects_malformed_shapes() {
@@ -865,11 +948,6 @@ mod targeted_tests {
             serde_json::json!(SourceSha256::digest(trailing).to_hex());
         assert!(serde_json::from_value::<Gallery<'_>>(value).is_err());
 
-        assert_eq!(
-            GalleryEntrySourceData::Inert("javascript:alert(1)".to_owned())
-                .into_gallery_entry_source(),
-            GalleryEntrySource::Inert(Cow::Owned("javascript:alert(1)".to_owned())),
-        );
         assert_eq!(parse_gallery_head_arguments("[[gallery]]x", false), None);
         let arguments =
             parse_gallery_head_arguments("[[gallery size =  original]]", false)

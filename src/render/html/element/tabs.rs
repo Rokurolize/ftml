@@ -1309,7 +1309,10 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
     let lift_hoists_tail =
         matches!(own_lift, Some(NestedTabviewLift::PanelsToNavset { .. }));
     let id = ctx.random().generate_wikidot_tabview_id();
-    ctx.require_wikidot_tab_view(id.clone());
+    let init_script = ctx.resource_policy().wikidot_tabview_init_script();
+    if init_script.is_none() {
+        ctx.require_wikidot_tab_view(id.clone());
+    }
 
     let nav_override = ctx.wikidot_tabview_nav(items.as_ptr() as usize).cloned();
     let tab_count = items
@@ -1401,6 +1404,9 @@ fn render_wikidot_tabview(ctx: &mut HtmlContext, items: &[TabViewItem]) {
                 &mut spill,
             );
         });
+    if let Some(script) = init_script {
+        ctx.push_raw_str(script);
+    }
     render_wikidot_tabview_after_navset(ctx, items, &mut render_ctx, &mut spill);
     ctx.set_wikidot_tabview_depth(depth);
 }

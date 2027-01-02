@@ -2489,41 +2489,31 @@ fn double_tabs_after_wikidot_math_closer_lines(text: &mut String) {
         let content = &line[..content_len];
 
         let suffix = wikidot_math_closer_line_suffix_after_marker(content);
-        let apply_ws_only = !literal_regions.contains(offset)
-            && suffix.is_some_and(|suffix| {
-                wikidot_math_closer_whitespace_only_tail_needs_br_double_tab(suffix)
-                    && suffix.contains('\t')
-            });
-        let apply_leading_tab_block = !apply_ws_only
-            && !literal_regions.contains(offset)
-            && suffix.is_some_and(|suffix| {
-                suffix.starts_with('\t')
-                    && suffix.trim_start_matches([' ', '\t']).starts_with("[[")
-            });
-
-        if apply_ws_only {
-            let Some(suffix) = suffix else {
-                unreachable!();
-            };
-            let prefix_end = content.len() - suffix.len();
-            output.push_str(&content[..prefix_end]);
-            for ch in suffix.chars() {
-                crate::work::record_work(1);
-                if ch == '\t' {
-                    output.push('\t');
-                    output.push('\t');
-                } else {
-                    output.push(ch);
+        if let Some(suffix) = suffix.filter(|_| !literal_regions.contains(offset)) {
+            if wikidot_math_closer_whitespace_only_tail_needs_br_double_tab(suffix)
+                && suffix.contains('\t')
+            {
+                let prefix_end = content.len() - suffix.len();
+                output.push_str(&content[..prefix_end]);
+                for ch in suffix.chars() {
+                    crate::work::record_work(1);
+                    if ch == '\t' {
+                        output.push('\t');
+                        output.push('\t');
+                    } else {
+                        output.push(ch);
+                    }
                 }
+            } else if suffix.starts_with('\t')
+                && suffix.trim_start_matches([' ', '\t']).starts_with("[[")
+            {
+                let prefix_end = content.len() - suffix.len();
+                output.push_str(&content[..prefix_end]);
+                output.push_str("\t\t");
+                output.push_str(&suffix[1..]);
+            } else {
+                output.push_str(content);
             }
-        } else if apply_leading_tab_block {
-            let Some(suffix) = suffix else {
-                unreachable!();
-            };
-            let prefix_end = content.len() - suffix.len();
-            output.push_str(&content[..prefix_end]);
-            output.push_str("\t\t");
-            output.push_str(&suffix[1..]);
         } else {
             output.push_str(content);
         }
@@ -4583,6 +4573,10 @@ mod targeted_whitespace_tests {
         let mut tabs = "[[/math]] \t\n[[/math]]\t[[x]]\n".to_owned();
         double_tabs_after_wikidot_math_closer_lines(&mut tabs);
         assert_eq!(tabs, "[[/math]] \t\t\n[[/math]]\t\t[[x]]\n",);
+
+        let mut non_whitespace_tail = "[[/math]]\tplain\n".to_owned();
+        double_tabs_after_wikidot_math_closer_lines(&mut non_whitespace_tail);
+        assert_eq!(non_whitespace_tail, "[[/math]]\tplain\n");
 
         let mut bibliography = concat!(
             "[[bibliography]]\n",

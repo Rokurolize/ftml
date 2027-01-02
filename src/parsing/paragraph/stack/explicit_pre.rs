@@ -229,13 +229,12 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         let paragraph = self.finished.remove(paragraph_index);
-        self.shift_wikidot_div_literal_run_before(paragraph_index);
-        let Element::Container(container) = paragraph else {
-            unreachable!();
-        };
-        let elements: Vec<Element<'t>> = (*container).into();
-        for (offset, element) in elements.into_iter().enumerate() {
-            self.finished.insert(paragraph_index + offset, element);
+        if let Element::Container(container) = paragraph {
+            self.shift_wikidot_div_literal_run_before(paragraph_index);
+            let elements: Vec<Element<'t>> = (*container).into();
+            for (offset, element) in elements.into_iter().enumerate() {
+                self.finished.insert(paragraph_index + offset, element);
+            }
         }
     }
 
@@ -331,13 +330,12 @@ impl<'t> ParagraphStack<'t> {
             return;
         }
         let paragraph = self.finished.remove(paragraph_index);
-        self.shift_wikidot_div_literal_run_before(paragraph_index);
-        let Element::Container(container) = paragraph else {
-            unreachable!();
-        };
-        let elements: Vec<Element<'t>> = (*container).into();
-        for (offset, element) in elements.into_iter().enumerate() {
-            self.finished.insert(paragraph_index + offset, element);
+        if let Element::Container(container) = paragraph {
+            self.shift_wikidot_div_literal_run_before(paragraph_index);
+            let elements: Vec<Element<'t>> = (*container).into();
+            for (offset, element) in elements.into_iter().enumerate() {
+                self.finished.insert(paragraph_index + offset, element);
+            }
         }
     }
 
@@ -800,6 +798,24 @@ mod tests {
         stack.explicit_pre.arm_dissolved();
         stack.wikidot_dissolve_empty_list_pre_candidate();
         assert_eq!(stack.finished, vec![residue, Element::LineBreak]);
+    }
+
+    #[test]
+    fn dissolve_empty_list_candidate_flattens_paragraph_before_trailing_breaks() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.finished = vec![
+            container(ContainerType::Paragraph, vec![text!("lead")]),
+            Element::LineBreak,
+            Element::LineBreak,
+        ];
+        stack.explicit_pre.arm_dissolved();
+
+        stack.wikidot_dissolve_empty_list_pre_candidate();
+
+        assert_eq!(
+            stack.finished,
+            vec![text!("lead"), Element::LineBreak, Element::LineBreak]
+        );
     }
 
     #[test]

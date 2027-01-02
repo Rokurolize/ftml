@@ -390,13 +390,9 @@ fn paragraph_break_after_list_close(
     if cursor < 3 {
         return false;
     }
-    let (Some(close), Some(name), Some(open)) = (
-        tokens.get(cursor - 1),
-        tokens.get(cursor - 2),
-        tokens.get(cursor - 3),
-    ) else {
-        unreachable!("cursor bounds checked above");
-    };
+    let close = &tokens[cursor - 1];
+    let name = &tokens[cursor - 2];
+    let open = &tokens[cursor - 3];
     close.token == Token::RightBlock
         && open.token == Token::LeftBlockEnd
         && name.token == Token::Identifier
@@ -1341,35 +1337,26 @@ pub(super) fn validate_and_clean_inline_format<'r, 't>(
     }
     retain_control_only_format(&mut elements, ctx.body_has_control);
     if legacy && !ctx.body_has_control {
-        let mut hoisted_trailing_space = false;
-        if let Elements::Single(Element::Container(container)) = &mut elements
-            && matches!(
-                container.elements().last(),
-                Some(Element::Text(text)) if text == " "
-            )
-        {
-            container.elements_mut().pop();
-            hoisted_trailing_space = true;
-        }
-        if hoisted_trailing_space {
-            let is_now_empty = matches!(
-                &elements,
-                Elements::Single(Element::Container(container))
-                    if container.elements().is_empty()
-            );
-            if is_now_empty {
-                let base = Elements::Single(text!(" "));
-                let elements = match leftover {
-                    Some(leftover) => append_split_close_leftover(base, leftover),
-                    None => base,
-                };
-                return Ok(PostCollectInlineFormat::Vanished(elements));
+        elements = match elements {
+            Elements::Single(Element::Container(mut container))
+                if matches!(
+                    container.elements().last(),
+                    Some(Element::Text(text)) if text == " "
+                ) =>
+            {
+                container.elements_mut().pop();
+                if container.elements().is_empty() {
+                    let base = Elements::Single(text!(" "));
+                    let elements = match leftover {
+                        Some(leftover) => append_split_close_leftover(base, leftover),
+                        None => base,
+                    };
+                    return Ok(PostCollectInlineFormat::Vanished(elements));
+                }
+                Elements::Multiple(vec![Element::Container(container), text!(" ")])
             }
-            let Elements::Single(element) = elements else {
-                unreachable!("hoisted trailing space requires single element");
-            };
-            elements = Elements::Multiple(vec![element, text!(" ")]);
-        }
+            other => other,
+        };
     }
     if legacy
         && !ctx.body_has_control

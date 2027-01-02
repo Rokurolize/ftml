@@ -174,13 +174,19 @@
       1063,
       "join_native_list_with_next_scored_explicit_list",
       "abd9e99371f8b486",
-      "The preceding scored-bare-bridge predicate proves the adjacent element is a Container; retaining the guard catches a future predicate/shape mismatch."
+      "The scored-bare-bridge predicate matches a Container before the corresponding segment is split and borrowed."
     ],
     [
       1078,
       "join_native_list_with_next_scored_explicit_list",
       "2ecae32a7942142f",
-      "The preceding scored-bare-bridge predicate proves the adjacent element is a Container; retaining the guard catches a future predicate/shape mismatch."
+      "The scored-bare-bridge predicate matches a Container before the corresponding segment is split and borrowed."
+    ],
+    [
+      1453,
+      "sequence_has_inline_repair_material",
+      "6cc269b15d944f91",
+      "The function first proves that every element is Text before entering the text-only scan."
     ],
     [
       1504,
@@ -237,49 +243,73 @@
       "next_formatters stores only indices found by the formatter scan; the selected input slot is expected to remain a formatter until repair."
     ],
     [
-      2300,
-      "trailing_dash_residual_start",
-      "b8c57f2c8d313d12",
-      "The backwards scan accepts only Text elements containing dashes; the suffix range contains only those scanned text elements."
+      2584,
+      "repair_strike_empty_raw_at_residue_pass",
+      "c637047ab1f823bb",
+      "The removal count and cursor are derived from consecutive at-sign text pieces and stop before any other element."
     ],
     [
-      2327,
-      "strike_split_close",
-      "c50bff0dff5eb966",
-      "trailing_dash_residual_start returns the first index of its scanned trailing Text suffix."
+      2770,
+      "script_shell",
+      "f77791bb782d5d24",
+      "The caller constructs this shell only after selecting a superscript or subscript container."
     ],
     [
-      2837,
-      "repair_script_split_close_pass",
-      "ca313edf325e0560",
-      "The iterator peek checks for a Text node starting with the close marker immediately before next consumes it."
+      4427,
+      "apply_marker_roles",
+      "de0479878186cae0",
+      "The expansion scan only records formatter elements before into_parts consumes the selected element."
     ],
     [
-      3927,
-      "split_dash_joined",
-      "f3d09f48837d2e58",
-      "The splits predicate matches a Strikethrough container with a dash placeholder before that same element is moved."
+      4590,
+      "expansion_of",
+      "25b200c3dad20332",
+      "kind_from_container never returns FormatKind::Color; retaining the guard catches a future cross-pass mismatch."
     ],
     [
-      5247,
+      5138,
+      "pair_color_markers",
+      "db212f50e33fdd91",
+      "The pending color head is consumed only in the literal-head branch that populated it."
+    ],
+    [
+      5234,
       "boundary_shell",
       "0317cf87054d79c0",
-      "strike_shell constructs the container variant used by this repair."
+      "The preceding branch accepts only formatter container/link elements before this shell is consumed."
     ],
     [
-      6586,
+      5287,
+      "strip_trailing_dash_marker",
+      "e0aae71f5be2dd59",
+      "The only callers verify a terminal Text node with a double dash before stripping it."
+    ],
+    [
+      5302,
+      "strip_leading_dash_marker",
+      "7e06e4daba832888",
+      "The only callers verify an initial Text node with a double dash before stripping it."
+    ],
+    [
+      6310,
+      "dash_flatten_edge",
+      "23d20a4abb5e8670",
+      "Container shells derive from container types; Color has a separate FormatShell variant."
+    ],
+    [
+      6570,
       "emit_dash_pairs_flat",
       "f066285228ed4925",
       "The event cursor advances once for every ordered scan event in the emission loop."
     ],
     [
-      6647,
+      6631,
       "next_crossed_indices",
       "61cc3966957e3ffe",
       "FormatShell::from_element succeeds only for formatter variants supported by formatter_children."
     ],
     [
-      6755,
+      6739,
       "unwrap_wikidot_bare_color_ol_lead_paragraphs",
       "16fed84fe23c1e88",
       "The reverse index list is built only from paragraph containers at those positions, which are then removed in reverse order."

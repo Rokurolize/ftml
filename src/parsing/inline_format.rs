@@ -2285,7 +2285,9 @@ fn unicode_whitespace_opener_tail(children: &[Element<'_>]) -> bool {
     )
 }
 
-fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<(usize, &str)> {
+fn trailing_dash_residual_start<'a>(
+    children: &'a [Element<'_>],
+) -> Option<(usize, &'a str)> {
     let mut index = children.len();
     let mut total = 0;
     let mut first = None;
@@ -3906,47 +3908,39 @@ fn split_dash_joined<'t>(joined: Vec<Element<'t>>, segments: &mut [Vec<Element<'
             current += 1;
             continue;
         }
-        let splits = matches!(
-            &element,
+        match element {
             Element::Container(container)
                 if container.ctype() == ContainerType::Strikethrough
-                    && container
-                        .elements()
-                        .iter()
-                        .any(is_dash_segment_placeholder)
-        );
-        if splits {
-            let Element::Container(container) = element else {
-                unreachable!();
-            };
-            let children = Vec::from(*container);
-            let mut pieces: Vec<Vec<Element<'t>>> = vec![Vec::new()];
-            for child in children {
-                if is_dash_segment_placeholder(&child) {
-                    pieces.push(Vec::new());
-                } else {
-                    pieces.last_mut().expect("piece exists").push(child);
+                    && container.elements().iter().any(is_dash_segment_placeholder) =>
+            {
+                let children = Vec::from(*container);
+                let mut pieces: Vec<Vec<Element<'t>>> = vec![Vec::new()];
+                for child in children {
+                    if is_dash_segment_placeholder(&child) {
+                        pieces.push(Vec::new());
+                    } else {
+                        pieces.last_mut().expect("piece exists").push(child);
+                    }
                 }
+                let last = pieces.len() - 1;
+                for (index, piece) in pieces.into_iter().enumerate() {
+                    let target = &mut segments[current + index];
+                    if index == 0 {
+                        target.push(Element::Partial(PartialElement::InlineFormatOpen(
+                            InlineFormatKind::Strikethrough,
+                        )));
+                    }
+                    target.extend(piece);
+                    if index == last {
+                        target.push(Element::Partial(PartialElement::InlineFormatClose(
+                            InlineFormatKind::Strikethrough,
+                        )));
+                    }
+                }
+                current += last;
             }
-            let last = pieces.len() - 1;
-            for (index, piece) in pieces.into_iter().enumerate() {
-                let target = &mut segments[current + index];
-                if index == 0 {
-                    target.push(Element::Partial(PartialElement::InlineFormatOpen(
-                        InlineFormatKind::Strikethrough,
-                    )));
-                }
-                target.extend(piece);
-                if index == last {
-                    target.push(Element::Partial(PartialElement::InlineFormatClose(
-                        InlineFormatKind::Strikethrough,
-                    )));
-                }
-            }
-            current += last;
-            continue;
+            element => segments[current].push(element),
         }
-        segments[current].push(element);
     }
 }
 
@@ -4593,7 +4587,7 @@ fn expansion_of(element: &Element<'_>) -> Option<Expansion> {
                 FormatKind::Strike => {
                     Some(Expansion::Format(InlineFormatKind::Strikethrough))
                 }
-                FormatKind::Color => return None,
+                FormatKind::Color => unreachable!(),
             }
         }
         _ => None,
@@ -5256,16 +5250,13 @@ fn repair_crossed_dash_shell_boundary_pass<'t>(elements: &mut Vec<Element<'t>>) 
 }
 
 fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
-    let Some(Element::Text(value)) = elements.last() else {
+    let Some((Element::Text(value), prefix)) = elements.split_last() else {
         return false;
     };
     if !value.ends_with("--") || value.ends_with("---") {
         return false;
     }
     let mut before = String::new();
-    let Some((_, prefix)) = elements.split_last() else {
-        return false;
-    };
     for element in prefix {
         let Element::Text(value) = element else {
             return false;

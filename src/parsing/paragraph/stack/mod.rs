@@ -5375,4 +5375,44 @@ mod tests {
         stack.mark_wikidot_empty_heading_boundary();
         assert_eq!(stack.wikidot_after_empty_heading_finished_len, None);
     }
+
+    #[test]
+    fn stack_content_and_block_predicates_cover_delayed_and_separator() {
+        assert!(!ParagraphStack::wikidot_element_is_content(
+            &Element::Delayed(crate::delayed::DelayedElement::typography_boundary())
+        ));
+        assert!(ParagraphStack::wikidot_element_holds_nondissolving_block(
+            &Element::ContentSeparator
+        ));
+    }
+
+    #[test]
+    fn stack_push_element_splits_pending_literal_div_newline() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.literal_div_run.enable_wrap();
+        stack.literal_div_run.note_pending();
+        stack.current = vec![text!("before")];
+        stack.push_element(text!("\nafter"), false);
+        assert_eq!(
+            stack.current,
+            vec![text!("before"), Element::LineBreak, text!("after")]
+        );
+    }
+
+    #[test]
+    fn stack_suppression_seam_arms_post_list_break_and_wrap() {
+        let mut stack = ParagraphStack::new_wikidot();
+        stack.arm_wikidot_seam_keep_post_list_break(true);
+        assert!(stack.suppression_seams.keep_post_list_break);
+
+        stack.paragraph_break_since_element = true;
+        let items = vec![
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            Element::Delayed(crate::delayed::DelayedElement::suppressed(&[])),
+            Element::LineBreak,
+            text!("body"),
+        ];
+        stack.arm_wikidot_seam_wrap_paragraph(&items);
+        assert!(stack.suppression_seams.wrap_paragraph);
+    }
 }

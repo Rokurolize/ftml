@@ -638,35 +638,7 @@ fn try_consume_fn<'r, 't>(
         } else {
             elements = elements
                 .into_iter()
-                .flat_map(|element| {
-                    let element = collapse_wikidot_run_element(element);
-                    if let Element::List {
-                        items,
-                        wikidot_explicit_block: false,
-                        ..
-                    } = &element
-                        && items.len() == 1
-                        && let ListItem::Elements {
-                            elements: body_elements,
-                            ..
-                        } = &items[0]
-                        && body_elements
-                            .iter()
-                            .filter(|inner| !matches!(inner, Element::LineBreak))
-                            .count()
-                            >= 2
-                        && body_elements.iter().all(|inner| {
-                            matches!(inner, Element::List { .. } | Element::LineBreak)
-                        })
-                    {
-                        return body_elements
-                            .iter()
-                            .filter(|inner| !matches!(inner, Element::LineBreak))
-                            .cloned()
-                            .collect();
-                    }
-                    vec![element]
-                })
+                .flat_map(flatten_wikidot_run_list_element)
                 .collect();
         }
     }
@@ -704,6 +676,60 @@ fn try_consume_fn<'r, 't>(
         }
     }
     Ok(result)
+}
+
+fn flatten_wikidot_run_list_element<'t>(element: Element<'t>) -> Vec<Element<'t>> {
+    let element = collapse_wikidot_run_element(element);
+    if let Element::List {
+        items,
+        wikidot_explicit_block: false,
+        ..
+    } = &element
+        && items.len() == 1
+        && let ListItem::Elements {
+            elements: body_elements,
+            ..
+        } = &items[0]
+        && body_elements
+            .iter()
+            .filter(|inner| !matches!(inner, Element::LineBreak))
+            .count()
+            >= 2
+        && body_elements
+            .iter()
+            .all(|inner| matches!(inner, Element::List { .. } | Element::LineBreak))
+    {
+        return body_elements
+            .iter()
+            .filter(|inner| !matches!(inner, Element::LineBreak))
+            .cloned()
+            .collect();
+    }
+    vec![element]
+}
+
+fn skip_leading_line_break_entries(
+    flat: &[Element<'_>],
+    entries: &[ParagraphSplitEntry],
+) -> (usize, usize) {
+    let mut offset = 0_usize;
+    let mut skip = 0_usize;
+    for (count, _, kind) in entries {
+        if matches!(kind, ParagraphSplitKind::Item(_)) {
+            break;
+        }
+        let slice = &flat[offset..offset + count];
+        if slice
+            .iter()
+            .all(|element| matches!(element, Element::LineBreak))
+        {
+            skip += 1;
+            offset += *count;
+        } else {
+            break;
+        }
+    }
+    (offset, skip)
 }
 
 fn retain_active_nested_list_types<T>(
@@ -1238,23 +1264,7 @@ fn parse_next_list_item<'r, 't>(
         } else {
             Some((depth, list_type, elements))
         };
-        let mut offset = 0_usize;
-        let mut skip = 0_usize;
-        for (count, _, kind) in entries.iter() {
-            if matches!(kind, ParagraphSplitKind::Item(_)) {
-                break;
-            }
-            let slice = &flat[offset..offset + count];
-            if slice
-                .iter()
-                .all(|element| matches!(element, Element::LineBreak))
-            {
-                skip += 1;
-                offset += *count;
-            } else {
-                break;
-            }
-        }
+        let (offset, skip) = skip_leading_line_break_entries(&flat, &entries);
         let item_count = entries
             .iter()
             .skip(skip)
@@ -6076,4 +6086,74 @@ fn fuse_and_collapse_cover_non_singleton_and_sublist_shapes() {
         wikidot_unclosed: false,
     });
     assert!(matches!(collapsed, Element::List { items, .. } if items.len() == 2));
+}
+
+#[test]
+fn wikidot_list_run_flattening_and_escape_batch_edges() {
+    let explicit = Element::List {
+        ltype: ListType::Bullet,
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![text!("nested")]),
+            attributes: AttributeMap::new(),
+        }]),
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: true,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    let native = Element::List {
+        ltype: ListType::Bullet,
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![
+                explicit.clone(),
+                Element::LineBreak,
+                explicit.clone(),
+            ]),
+            attributes: AttributeMap::new(),
+        }]),
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: false,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    assert_eq!(
+        flatten_wikidot_run_list_element(native),
+        vec![explicit.clone(), explicit.clone()]
+    );
+
+    let escaped = vec![text!("before"), Element::HorizontalRule, text!("after")];
+    assert_eq!(
+        wikidot_escape_batches(&escaped),
+        vec![
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, false, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Paragraph),
+        ]
+    );
+
+    let (offset, skipped) = skip_leading_line_break_entries(
+        &[Element::LineBreak, Element::LineBreak, text!("item")],
+        &[
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Paragraph),
+            (1, true, ParagraphSplitKind::Item(ListType::Numbered)),
+        ],
+    );
+    assert_eq!((offset, skipped), (2, 2));
+
+    let unexplicit = Element::List {
+        ltype: ListType::Numbered,
+        items: Box::new(vec![ListItem::Elements {
+            elements: Box::new(vec![text!("native")]),
+            attributes: AttributeMap::new(),
+        }]),
+        attributes: AttributeMap::new(),
+        wikidot_explicit_block: false,
+        wikidot_marker_head_spawn: false,
+        wikidot_unclosed: false,
+    };
+    assert_eq!(
+        hoist_wikidot_run_list(ListType::Bullet, unexplicit.clone()),
+        unexplicit
+    );
 }

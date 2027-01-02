@@ -1678,7 +1678,6 @@ fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
     while fallback.current().span_start() < first_close_start
         && fallback.current().token != Token::InputEnd
     {
-        let before = fallback.current().span_start();
         if fallback.current().token == Token::LeftBlock {
             let mut candidate = fallback.clone();
             let step = {
@@ -1709,9 +1708,6 @@ fn try_recover_legacy_table_flat_to_first_close<'r, 't>(
             _ => elements.push(Element::Text(Cow::Borrowed(fallback.current_slice()))),
         }
         fallback.step().expect("non-InputEnd token");
-        if fallback.current().span_start() <= before {
-            unreachable!("token span advances in flat table recovery");
-        }
     }
     let row_spans = row_spans_guard.finish();
     if fallback.current().span_start() != first_close_start {
@@ -1885,9 +1881,6 @@ fn consume_legacy_paired_elements_until<'r, 't>(
             _ => elements.push(Element::Text(Cow::Borrowed(parser.current_slice()))),
         }
         parser.step()?;
-        if parser.current().span_start() <= before {
-            unreachable!("token span advances in paired table body");
-        }
     }
     Ok((elements, errors))
 }
@@ -2777,9 +2770,6 @@ fn try_parse_table_with_list_line_close<'r, 't>(
         }
     }
 
-    if rows.is_empty() {
-        unreachable!("last_row_end is only set after rows.push");
-    }
     clip_wikidot_table_anchor_scopes(&mut rows);
 
     let table = Element::Table(Box::new(Table {
@@ -3063,18 +3053,15 @@ fn cross_relocate_div_break<'t>(
     let Some(ordinal) = parser.wikidot_div_list_ordinal() else {
         return;
     };
-    let Some(element) = cell_elements
+    let Some(items) = cell_elements
         .iter_mut()
         .filter_map(|element| match element {
-            Element::List { .. } => Some(element),
+            Element::List { items, .. } => Some(items),
             _ => None,
         })
         .nth(ordinal)
     else {
         return;
-    };
-    let Element::List { items, .. } = element else {
-        unreachable!();
     };
     let mut relocated = false;
     if let Some(crate::tree::ListItem::Elements { elements, .. }) = items.last_mut()

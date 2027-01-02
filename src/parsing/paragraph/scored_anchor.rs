@@ -93,12 +93,9 @@ pub(super) fn lower_wikidot_unsplit_and_distant_scored_anchors<'t>(
                     Element::Partial(PartialElement::InlineAnchorOpen(attrs, _))
                         if attrs.get().contains_key("data-ftml-unsplit-scored-anchor")
                 )
-            }) {
-                let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) =
-                    &mut p_elems[open_idx]
-                else {
-                    unreachable!();
-                };
+            }) && let Element::Partial(PartialElement::InlineAnchorOpen(attrs, _)) =
+                &mut p_elems[open_idx]
+            {
                 attrs.remove("data-ftml-unsplit-scored-anchor");
                 attrs
                     .remove(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE);

@@ -391,8 +391,13 @@ impl<'a, 't> Iterator for ActiveScopeRevIter<'a, 't> {
 }
 
 impl<'t> ActiveScopes<'t> {
-    fn push(&mut self, kind: ScopeKind, wrapper: ScopeWrapper<'t>, scored: bool) {
-        self.push_with_origin(kind, wrapper, scored, self.scopes.len());
+    fn push(
+        &mut self,
+        kind: ScopeKind,
+        wrapper: ScopeWrapper<'t>,
+        scored: bool,
+    ) -> usize {
+        self.push_with_origin(kind, wrapper, scored, self.scopes.len())
     }
 
     fn push_with_origin(
@@ -401,7 +406,7 @@ impl<'t> ActiveScopes<'t> {
         wrapper: ScopeWrapper<'t>,
         scored: bool,
         origin: usize,
-    ) {
+    ) -> usize {
         let position = self.scopes.len();
         let previous_active = self.active_tail.replace(position);
         let loose_lead = if !scored
@@ -455,6 +460,7 @@ impl<'t> ActiveScopes<'t> {
                 origin,
             });
         }
+        position
     }
 
     fn begin_watch(&mut self) -> usize {
@@ -1483,19 +1489,13 @@ fn repair_wikidot_crossed_newline_scope_tail<'t>(elements: &mut Vec<Element<'t>>
         if remove_space {
             elements.remove(copy_index);
         }
-        let copy_matches = matches!(
-            elements.get(copy_index),
-            Some(Element::Container(container))
-                if format_kind_of(container.ctype()) == Some(inner_ctype)
-                    && matches!(
-                        container.ctype(),
-                        ContainerType::Underline | ContainerType::Strikethrough
-                    )
-        );
-        if copy_matches {
-            let Some(Element::Container(container)) = elements.get(copy_index) else {
-                unreachable!();
-            };
+        if let Some(Element::Container(container)) = elements.get(copy_index)
+            && format_kind_of(container.ctype()) == Some(inner_ctype)
+            && matches!(
+                container.ctype(),
+                ContainerType::Underline | ContainerType::Strikethrough
+            )
+        {
             let copied_children = container.elements().to_vec();
             elements.splice(copy_index..copy_index + 1, copied_children);
         }
@@ -1523,42 +1523,39 @@ fn repair_wikidot_blockquote_crossed_malformed_block<'t>(
     }
     let mut index = 0;
     while index + 3 < elements.len() {
-        let valid_outer = matches!(
-            elements.get(index),
-            Some(Element::Container(container))
-                if format_kind_of(container.ctype()).is_some()
-                    && container.elements().len() == 2
-                    && container
-                        .elements()
-                        .iter()
-                        .all(|element| matches!(element, Element::LineBreak))
-        );
-        if !valid_outer {
-            index += 1;
-            continue;
-        }
-        let mut open = index + 1;
-        let leading_space = matches!(
-            elements.get(open),
-            Some(Element::Text(text)) if text.as_ref() == " "
-        );
-        if leading_space {
-            open += 1;
-        }
-        let crosses = open + 2 < elements.len()
-            && matches!(elements.get(open), Some(Element::Text(text)) if text.as_ref() == "[[")
-            && matches!(elements.get(open + 1), Some(Element::Text(text)) if !text.trim().is_empty())
-            && matches!(elements.get(open + 2), Some(Element::Text(text)) if text.as_ref() == "]]");
-        if !crosses {
-            index += 1;
-            continue;
-        }
-        let Some(Element::Container(container)) = elements.get_mut(index) else {
-            unreachable!();
+        let remove_space = {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            let Some(Element::Container(container)) = head.last_mut() else {
+                index += 1;
+                continue;
+            };
+            if format_kind_of(container.ctype()).is_none()
+                || container.elements().len() != 2
+                || !container
+                    .elements()
+                    .iter()
+                    .all(|element| matches!(element, Element::LineBreak))
+            {
+                index += 1;
+                continue;
+            }
+            let leading_space =
+                matches!(tail.first(), Some(Element::Text(text)) if text.as_ref() == " ");
+            let open = usize::from(leading_space);
+            let crosses = open + 2 < tail.len()
+                && matches!(tail.get(open), Some(Element::Text(text)) if text.as_ref() == "[[")
+                && matches!(tail.get(open + 1), Some(Element::Text(text)) if !text.trim().is_empty())
+                && matches!(tail.get(open + 2), Some(Element::Text(text)) if text.as_ref() == "]]" );
+            if crosses {
+                container.elements_mut().pop();
+                if leading_space {
+                    tail.rotate_left(1);
+                }
+            }
+            crosses && leading_space
         };
-        container.elements_mut().pop();
-        if leading_space {
-            elements.remove(index + 1);
+        if remove_space {
+            elements.pop();
         }
         index += 1;
     }
@@ -2028,35 +2025,26 @@ fn rewrite_block_chunk_prefix<'t>(
         }
     }
     for element in elements.iter_mut() {
-        let is_marked = matches!(
-            element,
-            Element::Container(container)
-                if container.attributes().get().contains_key(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER)
-        );
-        if !is_marked {
-            continue;
-        }
-        let mut element_owned = mem::replace(element, Element::LineBreak);
-        let inner = match &mut element_owned {
-            Element::Container(container) => {
-                container
-                    .attributes_mut()
-                    .remove(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER);
-                element_owned
-            }
-            _ => unreachable!("marked segment is a container"),
-        };
-        match in_list_item {
-            BlockChunkCtx::Item | BlockChunkCtx::Paragraph => {
-                *element = inner;
-            }
-            BlockChunkCtx::Block => {
-                // Block level: live wraps the chunk in a paragraph.
-                *element = Element::Container(Box::new(Container::new(
-                    ContainerType::Paragraph,
-                    vec![inner],
-                    AttributeMap::new(),
-                )));
+        if let Element::Container(container) = element
+            && container
+                .attributes()
+                .get()
+                .contains_key(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER)
+        {
+            container
+                .attributes_mut()
+                .remove(WIKIDOT_BLOCK_CHUNK_PREFIX_MARKER);
+            match in_list_item {
+                BlockChunkCtx::Item | BlockChunkCtx::Paragraph => {
+                    *element = mem::replace(element, Element::LineBreak);
+                }
+                BlockChunkCtx::Block => {
+                    *element = Element::Container(Box::new(Container::new(
+                        ContainerType::Paragraph,
+                        vec![mem::replace(element, Element::LineBreak)],
+                        AttributeMap::new(),
+                    )));
+                }
             }
         }
     }
@@ -2105,16 +2093,17 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
         {
             elements.insert(index + 1, text!("\n"));
         }
-        let tail = match &elements[index] {
-            Element::List { attributes, .. } => span_list_close_tail_of(attributes),
-            _ => None,
-        };
-        let Some(tail) = tail else {
-            if let Element::List { attributes, .. } = &mut elements[index] {
+        let tail = match &mut elements[index] {
+            Element::List { attributes, .. } => {
+                let tail = span_list_close_tail_of(attributes);
                 strip_span_list_close_tail_markers(attributes);
                 strip_understrike_list_close_tail_markers(attributes);
                 strip_format_label_list_close_tail_markers(attributes);
+                tail
             }
+            _ => None,
+        };
+        let Some(tail) = tail else {
             index += 1;
             continue;
         };
@@ -2131,12 +2120,6 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
                         && !paragraph.elements().is_empty()
                         && tail_paragraph_is_break_only(paragraph.elements())
             );
-            let Element::List { attributes, .. } = &mut elements[index] else {
-                unreachable!();
-            };
-            strip_span_list_close_tail_markers(attributes);
-            strip_understrike_list_close_tail_markers(attributes);
-            strip_format_label_list_close_tail_markers(attributes);
             if drop {
                 elements.remove(paragraph_at);
             } else {
@@ -2145,43 +2128,30 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
             continue;
         }
         if !matches!(tail, SpanListCloseTail::Bare | SpanListCloseTail::Lead) {
-            let Element::List { attributes, .. } = &mut elements[index] else {
-                unreachable!();
-            };
-            strip_span_list_close_tail_markers(attributes);
-            strip_understrike_list_close_tail_markers(attributes);
-            strip_format_label_list_close_tail_markers(attributes);
             index += 1;
             continue;
         }
-        let consume = matches!(
-            elements.get(paragraph_at),
-            Some(Element::Container(paragraph))
-                if paragraph.ctype() == ContainerType::Paragraph
-                    && !matches!(
-                        paragraph.elements(),
-                        [Element::Partial(
-                            PartialElement::InlineSpanClose(_)
-                                | PartialElement::InlineSizeClose(_)
-                        )]
-                    )
-        );
-        if !consume {
-            let Element::List { attributes, .. } = &mut elements[index] else {
-                unreachable!();
+        let Some(mut replacement) = elements.get_mut(paragraph_at).and_then(|element| {
+            let Element::Container(paragraph) = element else {
+                return None;
             };
-            strip_span_list_close_tail_markers(attributes);
-            strip_understrike_list_close_tail_markers(attributes);
-            strip_format_label_list_close_tail_markers(attributes);
+            if paragraph.ctype() == ContainerType::Paragraph
+                && !matches!(
+                    paragraph.elements(),
+                    [Element::Partial(
+                        PartialElement::InlineSpanClose(_)
+                            | PartialElement::InlineSizeClose(_)
+                    )]
+                )
+            {
+                Some(mem::take(paragraph.elements_mut()))
+            } else {
+                None
+            }
+        }) else {
             index += 1;
             continue;
-        }
-        let Element::Container(mut paragraph) =
-            mem::replace(&mut elements[paragraph_at], Element::LineBreak)
-        else {
-            unreachable!("tail paragraph checked above");
         };
-        let mut replacement = mem::take(paragraph.elements_mut());
         if matches!(tail, SpanListCloseTail::Lead)
             && !tail_paragraph_is_break_only(&replacement)
             && !matches!(replacement.first(), Some(Element::LineBreak))
@@ -2190,12 +2160,6 @@ fn rewrite_list_close_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
         }
         let replacement_len = replacement.len();
         elements.splice(paragraph_at..=paragraph_at, replacement);
-        let Element::List { attributes, .. } = &mut elements[index] else {
-            unreachable!();
-        };
-        strip_span_list_close_tail_markers(attributes);
-        strip_understrike_list_close_tail_markers(attributes);
-        strip_format_label_list_close_tail_markers(attributes);
         index = paragraph_at + replacement_len;
     }
 }
@@ -2551,14 +2515,15 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
             output.push(Element::Text(Cow::Borrowed(close_text)));
             continue;
         }
-        if !container_flattens(&element) {
-            output.push(element);
-            continue;
-        }
-        match &mut element {
-            Element::Container(container) => {
-                let kind = format_kind_of(container.ctype())
-                    .expect("flatten candidate has a format kind");
+        let has_scope_control = contains_inline_scope_control(&element);
+        let controls_are_self_contained =
+            inline_scope_controls_are_self_contained(&element);
+        match element {
+            Element::Container(mut container)
+                if has_scope_control
+                    && !controls_are_self_contained
+                    && let Some(kind) = format_kind_of(container.ctype()) =>
+            {
                 let children = mem::take(container.elements_mut());
                 if kind == InlineFormatKind::Bold && is_lone_empty_anchor_open(&children)
                 {
@@ -2570,7 +2535,9 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
                         .push(Element::Partial(PartialElement::InlineFormatClose(kind)));
                 }
             }
-            Element::Color(color) => {
+            Element::Color(mut color)
+                if has_scope_control && !controls_are_self_contained =>
+            {
                 let ColorElement {
                     color,
                     background,
@@ -2584,7 +2551,7 @@ fn flatten_crossing_inline_containers<'t>(elements: &mut Vec<Element<'t>>) {
                 output.extend(mem::take(children));
                 output.push(Element::Partial(PartialElement::InlineColorClose));
             }
-            _ => unreachable!("flatten candidate checked above"),
+            element => output.push(element),
         }
     }
     *elements = output;
@@ -3471,17 +3438,6 @@ fn trim_post_list_leading_breaks<'t>(children: Vec<Element<'t>>) -> Vec<Element<
     output
 }
 
-fn container_flattens(element: &Element<'_>) -> bool {
-    let candidate = match element {
-        Element::Container(container) => format_kind_of(container.ctype()).is_some(),
-        Element::Color { .. } => true,
-        _ => false,
-    };
-    candidate
-        && contains_inline_scope_control(element)
-        && !inline_scope_controls_are_self_contained(element)
-}
-
 #[derive(Default)]
 struct SequenceEffects {
     scored_span_opened_at_start: bool,
@@ -3524,7 +3480,7 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
     }
     let mut index = 0;
     while index < elements.len() {
-        let splits = match &elements[index] {
+        let splits = match &mut elements[index] {
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
                     && container.elements().iter().any(|child| {
@@ -3537,11 +3493,7 @@ fn split_lists_out_of_paragraphs(elements: &mut Vec<Element<'_>>) {
                         )
                     }) =>
             {
-                let mut taken = mem::replace(&mut elements[index], Element::LineBreak);
-                let children = match &mut taken {
-                    Element::Container(container) => mem::take(container.elements_mut()),
-                    _ => unreachable!("paragraph checked above"),
-                };
+                let children = mem::take(container.elements_mut());
                 let mut replacement = Vec::new();
                 let mut run = Vec::new();
                 for child in children {
@@ -5924,14 +5876,13 @@ fn append_root_sequence<'t>(
     // paragraph (`<p><a><br><span underline>a<br></span></a></p>`), and the
     // anchor wrapper is `Element::Anchor`, not a container.
     let paragraph_tail_merge = scope_continues
-        && matches!(
-            output.last(),
-            Some(Element::Container(paragraph)) if paragraph.ctype() == ContainerType::Paragraph
-        )
         && output.last().is_some_and(|previous| {
             let Element::Container(paragraph) = previous else {
-                unreachable!();
+                return false;
             };
+            if paragraph.ctype() != ContainerType::Paragraph {
+                return false;
+            }
             paragraph.elements().last().is_some_and(|tail| {
                 // A content-bearing tail ends its chunk on live (heading
                 // wrapper copies stay separate); only a break-only segment
@@ -5993,17 +5944,35 @@ fn append_root_sequence<'t>(
 /// segmentation boundary. See the `paragraph_tail_merge` predicate in
 /// `append_root_sequence` for the root-side rule.
 fn paragraph_scope_tail_continues<'t>(tail: &Element<'t>, next: &Element<'t>) -> bool {
-    if !same_scope_wrapper(tail, next) {
-        return false;
-    }
-    let tail_elements: &[Element<'t>] = match tail {
-        Element::Container(tail_container) => tail_container.elements(),
-        Element::Anchor { elements, .. } => elements,
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_ref();
-            elements
+    let (tail_elements, is_anchor) = match (tail, next) {
+        (Element::Container(tail_container), Element::Container(next_container))
+            if tail_container.ctype() == next_container.ctype()
+                && is_inline_scope_ctype(tail_container.ctype())
+                && tail_container.attributes() == next_container.attributes() =>
+        {
+            (tail_container.elements(), false)
         }
-        _ => unreachable!(),
+        (
+            Element::Anchor {
+                elements,
+                attributes,
+                target,
+            },
+            Element::Anchor {
+                attributes: next_attributes,
+                target: next_target,
+                ..
+            },
+        ) if attributes == next_attributes && target == next_target => {
+            (elements.as_slice(), true)
+        }
+        (Element::Color(color), Element::Color(next_color))
+            if color.color == next_color.color
+                && color.background == next_color.background =>
+        {
+            (color.elements.as_slice(), false)
+        }
+        _ => return false,
     };
     let is_break_or_empty_owner = |element: &Element<'_>| {
         matches!(
@@ -6019,7 +5988,7 @@ fn paragraph_scope_tail_continues<'t>(tail: &Element<'t>, next: &Element<'t>) ->
     if tail_elements.iter().all(is_break_or_empty_owner) {
         return true;
     }
-    matches!(tail, Element::Anchor { .. })
+    is_anchor
 }
 
 /// Whether a frame child is a scope chunk that live joins into a preceding
@@ -6220,26 +6189,35 @@ fn deep_scope_sibling_merge<'t>(
     previous: &mut Element<'t>,
     next: Element<'t>,
 ) -> Result<(), Box<Element<'t>>> {
-    if !same_scope_wrapper(previous, &next) {
-        return Err(Box::new(next));
-    }
-    let next_children = match next {
-        Element::Container(c) => Vec::from(*c),
-        Element::Anchor { elements, .. } => *elements,
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = *color;
-            elements
+    let (prev_children, next_children) = match (previous, next) {
+        (Element::Container(prev), Element::Container(next))
+            if prev.ctype() == next.ctype()
+                && prev.attributes() == next.attributes()
+                && is_inline_scope_ctype(prev.ctype()) =>
+        {
+            (prev.elements_mut(), Vec::from(*next))
         }
-        _ => unreachable!(),
-    };
-    let prev_children = match previous {
-        Element::Container(c) => c.elements_mut(),
-        Element::Anchor { elements, .. } => elements,
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_mut();
-            elements
+        (
+            Element::Anchor {
+                elements: prev_elements,
+                attributes: prev_attributes,
+                target: prev_target,
+            },
+            Element::Anchor {
+                elements: next_elements,
+                attributes: next_attributes,
+                target: next_target,
+            },
+        ) if *prev_attributes == next_attributes && *prev_target == next_target => {
+            (prev_elements.as_mut(), *next_elements)
         }
-        _ => unreachable!(),
+        (Element::Color(prev_color), Element::Color(next_color))
+            if prev_color.color == next_color.color
+                && prev_color.background == next_color.background =>
+        {
+            (&mut prev_color.elements, next_color.elements)
+        }
+        (_, next) => return Err(Box::new(next)),
     };
     for child in next_children {
         if let Some(last) = prev_children.last_mut()
@@ -6502,15 +6480,12 @@ fn move_leading_space_out_of_scope<'t>(
     element: &mut Element<'t>,
 ) -> bool {
     let floor = active.innermost_scope_keeping_leading_space();
-    let starts_with_space = matches!(
-        element,
-        Element::Text(text) if text.starts_with([' ', '\t'])
-    );
-    if !starts_with_space {
-        return false;
-    }
-    let Element::Text(text) = mem::replace(element, Element::LineBreak) else {
-        unreachable!("text element checked above")
+    let text = match mem::replace(element, Element::LineBreak) {
+        Element::Text(text) if text.starts_with([' ', '\t']) => text,
+        other => {
+            *element = other;
+            return false;
+        }
     };
     let source_text: &str = &text;
     let rest = source_text.trim_start_matches([' ', '\t']);
@@ -6583,7 +6558,7 @@ fn lower_inline_size_open<'t>(
                 &mut state.last_run_outer_scope,
             );
         }
-        active.push(
+        let tail = active.push(
             ScopeKind::Size,
             ScopeWrapper::Container {
                 ctype: ContainerType::Size,
@@ -6591,9 +6566,6 @@ fn lower_inline_size_open<'t>(
             },
             false,
         );
-        let Some(tail) = active.active_tail else {
-            unreachable!();
-        };
         active.scopes[tail].empty_raw_remaining_units = empty_raw_units;
         active.record_open_instance(current);
         emit_align_led_loose_opener_breaks(&state.output, source, &mut state.run, active);
@@ -7275,14 +7247,12 @@ fn lower_inline_anchor_open<'t>(
                 );
             }
         }
-        active.push(
+        let position = active.push(
             ScopeKind::Anchor,
             ScopeWrapper::Anchor { attributes, target },
             scored,
         );
-        let Some(scope) = active.scopes.last_mut() else {
-            unreachable!();
-        };
+        let scope = &mut active.scopes[position];
         scope.keep_closing_break = keep_closing_break;
         scope.keep_trailing_break = keep_trailing_break;
         if scored {
@@ -8096,31 +8066,22 @@ fn lower_block_or_container_in_sequence<'t, I>(
                     active.sync_chain_to_istack();
                 }
                 if let Element::Collapsible(collapsible) = &mut element
-                    && active.has_anchor_scope()
+                    && let Some(position) = active.anchor_position()
                 {
                     collapsible.wikidot_block_open_elements =
                         active.nested_empty_copies();
-                    let Some(position) = active.anchor_position() else {
-                        unreachable!();
-                    };
                     active.kill_from(position);
                 }
                 if let Element::Code(code_block) = &mut element
-                    && active.has_anchor_scope()
+                    && let Some(position) = active.anchor_position()
                 {
                     code_block.wikidot_block_open_elements = active.nested_empty_copies();
-                    let Some(position) = active.anchor_position() else {
-                        unreachable!();
-                    };
                     active.kill_from(position);
                 }
                 if let Element::Math(math) = &mut element
-                    && active.has_anchor_scope()
+                    && let Some(position) = active.anchor_position()
                 {
                     math.wikidot_block_open_elements = active.nested_empty_copies();
-                    let Some(position) = active.anchor_position() else {
-                        unreachable!();
-                    };
                     active.kill_from(position);
                 }
                 if is_wikidot_embed_no_match_error_block(&element)
@@ -10230,21 +10191,18 @@ fn merge_space_across_vanished(elements: &mut Vec<Element>, index: usize) {
         &elements[index - 1],
         Element::Text(text) if text.ends_with(' ')
     );
-    let next_starts_space = matches!(
-        &elements[index],
-        Element::Text(text) if text.starts_with(' ')
-    );
-    if !previous_ends_space || !next_starts_space {
+    if !previous_ends_space {
         return;
     }
-    let Element::Text(text) = &mut elements[index] else {
-        unreachable!();
-    };
-    let stripped: String = text.chars().skip(1).collect();
-    if stripped.is_empty() {
-        elements.remove(index);
-    } else {
-        *text = Cow::Owned(stripped);
+    if let Element::Text(text) = &mut elements[index]
+        && text.starts_with(' ')
+    {
+        let stripped: String = text.chars().skip(1).collect();
+        if stripped.is_empty() {
+            elements.remove(index);
+        } else {
+            *text = Cow::Owned(stripped);
+        }
     }
 }
 
@@ -10700,10 +10658,10 @@ fn emit_heading_inline_closure<'t>(
         // (trimming and merging as usual), and live ends that closed copy with
         // the two block-edge breaks.
         flush_run(output, run, active, last_run_outer_scope);
-        output
-            .last_mut()
-            .into_iter()
-            .for_each(|last| top_up_closed_copy_breaks(last, 2));
+        let Some(last) = output.last_mut() else {
+            unreachable!("flush_run emits the pending crossing scope copy");
+        };
+        top_up_closed_copy_breaks(last, 2);
         return;
     }
     let mut closed: Vec<Element<'t>> = vec![Element::LineBreak, Element::LineBreak];
@@ -11128,12 +11086,8 @@ fn flush_run_wrapped<'t>(
             }
         }
     }
-    if active.wrap_suppression != ScopeWrapSuppression::Inactive {
+    if let ScopeWrapSuppression::BeforeOrdinal(watermark) = active.wrap_suppression {
         let mut wrapped = mem::take(run);
-        let ScopeWrapSuppression::BeforeOrdinal(watermark) = active.wrap_suppression
-        else {
-            unreachable!("non-inactive wrap suppression is BeforeOrdinal");
-        };
         let mut position = active.active_tail;
         while let Some(current) = position {
             if current < watermark {
@@ -11760,16 +11714,15 @@ fn lower_wikidot_heading_barrier<'t>(
     bib: &mut Option<BibliographyLowering<'_, 't>>,
 ) {
     let mut elements = mem::take(container.elements_mut());
-    let mut label = match elements.first() {
-        Some(Element::Container(label_container))
-            if label_container.ctype() == ContainerType::HeadingLabel =>
-        {
-            let Element::Container(mut label_container) = elements.remove(0) else {
-                unreachable!("checked above")
-            };
-            mem::take(label_container.elements_mut())
-        }
-        _ => Vec::new(),
+    let mut label = if let Some(Element::Container(label_container)) =
+        elements.first_mut()
+        && label_container.ctype() == ContainerType::HeadingLabel
+    {
+        let label = mem::take(label_container.elements_mut());
+        elements.remove(0);
+        label
+    } else {
+        Vec::new()
     };
 
     let wrapper = active.push_heading_wrapper();
@@ -13572,10 +13525,9 @@ fn repair_scope_seams_in_vec(elements: &mut Vec<Element<'_>>) {
             while j < elements.len()
                 && span_or_size_elements(&elements[j]).is_some_and(is_break_only_segment)
             {
-                if highlighted || !first {
-                    let Element::Container(container) = &mut elements[j] else {
-                        unreachable!()
-                    };
+                if (highlighted || !first)
+                    && let Element::Container(container) = &mut elements[j]
+                {
                     let breaks = std::mem::take(container.elements_mut());
                     elements.remove(j);
                     let count = breaks.len();
@@ -14617,11 +14569,8 @@ impl<'t> WikidotFrameAssembly<'t> {
 
     fn force_close_stray_divs(&mut self, count: usize) {
         for _ in 0..count {
-            if self.stack.is_empty() {
-                return;
-            }
             let Some(mut frame) = self.stack.pop() else {
-                unreachable!();
+                return;
             };
             if frame.scored_div {
                 unwrap_scored_frame_edges(&mut frame.children);

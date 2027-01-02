@@ -859,6 +859,28 @@ fn shown_post_list_seam_keeps_pending_unwrap() {
 
     assert!(defer_suppression_seams(&mut stack, &mut elements));
     assert_eq!(elements, Elements::Single(text!("tail")));
+
+    stack.push_element(text!("tail"), true);
+    stack.end_paragraph();
+    assert_eq!(
+        stack.into_elements(),
+        vec![
+            explicit_list(),
+            Element::LineBreak,
+            Element::Delayed(DelayedElement::typography_boundary()),
+            text!("tail"),
+        ],
+    );
+}
+
+#[test]
+fn blockquote_scored_anchor_followers_scale_with_many_nested_quotes() {
+    let repetitions = 1024;
+    let source = "> [[a_ href=\"x\"]]y[[/a]]\n>> z\n".repeat(repetitions);
+    let html = render_wikidot(&source);
+
+    assert_eq!(html.matches("href=\"x\"").count(), repetitions);
+    assert_eq!(html.matches("z").count(), repetitions);
 }
 
 #[test]

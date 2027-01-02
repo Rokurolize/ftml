@@ -11828,7 +11828,7 @@ mod crossed_pipe_follower_tests {
     fn absent_pipe_table_result_keeps_parser_and_table_unchanged() {
         let mut parser = leaked_wikidot_parser("x");
         let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::ListItem);
-        let sub = (&*wrap).clone();
+        let sub = (*wrap).clone();
         let mut table = crate::tree::Table {
             table_type: TableType::Simple,
             attributes: AttributeMap::new(),

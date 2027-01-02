@@ -7314,7 +7314,6 @@ impl<'r, 't> Parser<'r, 't> {
         Some((content_start?, absolute_depth, parser))
     }
 
-    #[rustfmt::skip]
     fn get_native_blockquote_body_text(
         &mut self,
         block_rule: &BlockRule,
@@ -7324,7 +7323,11 @@ impl<'r, 't> Parser<'r, 't> {
         if close_scan.current().token == Token::LineBreak {
             close_scan.step()?;
         }
-        let has_close = close_scan.has_native_blockquote_body_end_with_mode(block_rule, required_depth, true);
+        let has_close = close_scan.has_native_blockquote_body_end_with_mode(
+            block_rule,
+            required_depth,
+            true,
+        );
         if !has_close {
             return Err(self.make_err(ParseErrorKind::RuleFailed));
         }
@@ -7343,7 +7346,9 @@ impl<'r, 't> Parser<'r, 't> {
                 return Err(self.make_err(ParseErrorKind::EndOfInput));
             }
 
-            let (content_start, absolute_depth, mut scan) = self.scan_absolute_quote_prefix(required_depth).ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))?;
+            let (content_start, absolute_depth, mut scan) = self
+                .scan_absolute_quote_prefix(required_depth)
+                .ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))?;
             scan.set_quote_body_cursor(outer_prepared.quote_body_cursor());
 
             while !token_is_body_boundary(scan.current().token) {
@@ -7374,7 +7379,7 @@ impl<'r, 't> Parser<'r, 't> {
             }
 
             if scan.current().token != Token::LineBreak {
-                unreachable!("has_native_blockquote_body_end_with_mode verified LineBreak");
+                unreachable!("body end scan verified LineBreak");
             }
 
             let content_end = scan.current().span_start();
@@ -12294,7 +12299,6 @@ impl<'r, 't> Parser<'r, 't> {
             || (block_rule.is_list_container() && self.settings().layout.legacy())
     }
 
-    #[rustfmt::skip]
     fn cache_native_quote_scan(
         &self,
         block_rule: &BlockRule,
@@ -12303,10 +12307,15 @@ impl<'r, 't> Parser<'r, 't> {
         line_starts: &[usize],
         outcome: QuoteScanOutcome,
     ) {
-        self.cache_quote_scan_outcomes(block_rule.name, required_depth, allow_inline_close, line_starts, outcome);
+        self.cache_quote_scan_outcomes(
+            block_rule.name,
+            required_depth,
+            allow_inline_close,
+            line_starts,
+            outcome,
+        );
     }
 
-    #[rustfmt::skip]
     fn has_native_blockquote_body_end_with_mode(
         &self,
         block_rule: &BlockRule,
@@ -12318,9 +12327,20 @@ impl<'r, 't> Parser<'r, 't> {
 
         loop {
             let line_start = parser.current().span_start();
-            let key = (block_rule.name, required_depth, allow_inline_close, line_start);
+            let key = (
+                block_rule.name,
+                required_depth,
+                allow_inline_close,
+                line_start,
+            );
             if let Some(outcome) = self.quote_scan_outcome(key) {
-                self.cache_native_quote_scan(block_rule, required_depth, allow_inline_close, &traversed_line_starts, outcome);
+                self.cache_native_quote_scan(
+                    block_rule,
+                    required_depth,
+                    allow_inline_close,
+                    &traversed_line_starts,
+                    outcome,
+                );
                 return outcome == QuoteScanOutcome::HasCandidateClose;
             }
             traversed_line_starts.push(line_start);
@@ -12328,7 +12348,9 @@ impl<'r, 't> Parser<'r, 't> {
             #[cfg(test)]
             self.increment_quote_scan_token_visits();
 
-            let Some((_, absolute_depth, parser_after_prefix)) = parser.scan_absolute_quote_prefix(required_depth) else {
+            let Some((_, absolute_depth, parser_after_prefix)) =
+                parser.scan_absolute_quote_prefix(required_depth)
+            else {
                 let mut shallow_prefix = parser.clone();
                 let mut shallow_depth = 0_usize;
                 while shallow_prefix.current().token == Token::Quote {
@@ -12340,12 +12362,13 @@ impl<'r, 't> Parser<'r, 't> {
                         break;
                     }
                 }
-                let shallow_matching_close = shallow_depth > 0
-                    && shallow_depth < required_depth
-                    && {
+                let shallow_matching_close =
+                    shallow_depth > 0 && shallow_depth < required_depth && {
                         let mut end = shallow_prefix.clone();
                         if self.settings().layout.legacy()
-                            && matches!(block_rule.kind, BlockKind::AlignCenter
+                            && matches!(
+                                block_rule.kind,
+                                BlockKind::AlignCenter
                                     | BlockKind::AlignLeft
                                     | BlockKind::AlignRight
                                     | BlockKind::AlignJustify
@@ -12393,7 +12416,9 @@ impl<'r, 't> Parser<'r, 't> {
                 first_candidate = false;
                 let mut end = parser.clone();
                 if self.settings().layout.legacy()
-                    && matches!(block_rule.kind, BlockKind::AlignCenter
+                    && matches!(
+                        block_rule.kind,
+                        BlockKind::AlignCenter
                             | BlockKind::AlignLeft
                             | BlockKind::AlignRight
                             | BlockKind::AlignJustify
@@ -12406,7 +12431,13 @@ impl<'r, 't> Parser<'r, 't> {
                     let _ = end.step();
                     let _ = end.get_optional_space();
                 }
-                let matching_close = end.get_end_block().is_ok_and(|name| block_rule_accepts_end_name(block_rule, name.strip_suffix('_').unwrap_or(&name), self.settings().layout.legacy()));
+                let matching_close = end.get_end_block().is_ok_and(|name| {
+                    block_rule_accepts_end_name(
+                        block_rule,
+                        name.strip_suffix('_').unwrap_or(&name),
+                        self.settings().layout.legacy(),
+                    )
+                });
                 let valid_close = if matching_close
                     && absolute_depth == required_depth
                     && allow_inline_close
@@ -12414,30 +12445,47 @@ impl<'r, 't> Parser<'r, 't> {
                     true
                 } else if matching_close && absolute_depth == required_depth {
                     let _ = end.get_optional_space();
-                    block_rule.is_list_container() || token_is_body_boundary(end.current().token)
+                    block_rule.is_list_container()
+                        || token_is_body_boundary(end.current().token)
                 } else {
                     false
                 };
                 if valid_close {
-                    self.cache_native_quote_scan(block_rule, required_depth, allow_inline_close, &traversed_line_starts, QuoteScanOutcome::HasCandidateClose);
+                    self.cache_native_quote_scan(
+                        block_rule,
+                        required_depth,
+                        allow_inline_close,
+                        &traversed_line_starts,
+                        QuoteScanOutcome::HasCandidateClose,
+                    );
                     return true;
                 }
 
                 if allow_inline_close && !token_is_body_boundary(parser.current().token) {
                     #[cfg(test)]
                     self.increment_quote_scan_token_visits();
-                    parser.step().expect("tokenization always ends with input-end");
+                    parser
+                        .step()
+                        .expect("tokenization always ends with input-end");
                 }
             }
 
             while !token_is_body_boundary(parser.current().token) {
                 #[cfg(test)]
                 self.increment_quote_scan_token_visits();
-                parser.step().expect("tokenization always ends with input-end");
+                parser
+                    .step()
+                    .expect("tokenization always ends with input-end");
             }
 
             if parser.current().token != Token::LineBreak {
-                self.cache_native_quote_scan(block_rule, required_depth, allow_inline_close, &traversed_line_starts, QuoteScanOutcome::Missing);
+                self.cache_native_quote_scan(
+                    block_rule,
+                    required_depth,
+                    allow_inline_close,
+                    &traversed_line_starts,
+                    QuoteScanOutcome::Missing,
+                );
                 return false;
             }
 
@@ -19037,6 +19085,24 @@ mod residual_batch4_tests {
             parser.install_quote_body_cursor(1);
             let _ = parser.get_native_blockquote_body_text(&BLOCK_DIV, 1);
         }
+
+        let no_prefix_source = "x\n> \u{5b}\u{5b}/div]]";
+        let no_prefix_base = crate::tokenize(no_prefix_source);
+        let mut no_prefix = Parser::new(&no_prefix_base, &page_info, &settings);
+        no_prefix.step().expect("body text token");
+        no_prefix.set_native_blockquote_depth(Some(1));
+        no_prefix.install_quote_body_cursor_at_current_line(1);
+        no_prefix.cache_quote_scan_outcomes(
+            BLOCK_DIV.name,
+            1,
+            true,
+            &[no_prefix.current().span_start()],
+            QuoteScanOutcome::HasCandidateClose,
+        );
+        assert!(matches!(
+            no_prefix.get_native_blockquote_body_text(&BLOCK_DIV, 1),
+            Err(err) if err.kind() == ParseErrorKind::EndOfInput
+        ));
 
         let source = "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]z\u{5b}\u{5b}/div]]";
         let base = crate::tokenize(source);

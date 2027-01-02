@@ -2986,11 +2986,9 @@ fn prepare_wikidot_unwrapped_deflist_div(
     rule_end: usize,
     elements: &mut Elements<'_>,
 ) -> bool {
-    let Some((prefix, consumed)) = source.get(..rule_end).and_then(|through_end| {
-        through_end
-            .get(..rule_start)
-            .map(|prefix| (prefix, &through_end[rule_start..]))
-    }) else {
+    let (Some(prefix), Some(consumed)) =
+        (source.get(..rule_start), source.get(rule_start..rule_end))
+    else {
         return false;
     };
     let trimmed = consumed.trim_end_matches([' ', '\t']);
@@ -3275,6 +3273,13 @@ mod targeted_tests {
             vec![(1, false, crate::parsing::ParagraphSplitKind::Paragraph)];
         drop_flat_list_collapsible_blank_tail(&mut singleton_tail);
         assert!(singleton_tail.is_empty());
+    }
+
+    #[test]
+    fn flat_list_collapsible_blank_tail_ignores_empty_counts() {
+        let mut empty_tail: Vec<ParagraphSplitEntry> = Vec::new();
+        drop_flat_list_collapsible_blank_tail(&mut empty_tail);
+        assert!(empty_tail.is_empty());
     }
 
     #[test]

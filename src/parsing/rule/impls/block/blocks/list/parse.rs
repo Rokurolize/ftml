@@ -2365,28 +2365,52 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
         && !table.rows.is_empty()
     {
         let mut sub = (**parser).clone();
-        if sub.current().token == Token::LineBreak {
-            let _ = sub.step();
-        }
-        if let Some((next_table, next_errors)) =
+        step_past_optional_pipe_linebreak(&mut sub);
+        spliced = apply_pipe_table_result(
             crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
                 &mut sub,
-            )
-        {
-            append_pipe_table_rows(table, next_table.rows.into_iter());
-            *wikidot_unclosed = true;
-            attributes.insert(
-                WIKIDOT_IMPLIED_LIST_MARKER,
-                Cow::Borrowed(WIKIDOT_CROSSED_LIST),
-            );
-            errors.extend(next_errors);
-            parser.update(&sub);
-            parser.record_wikidot_post_list_follower_wrap(false);
-            spliced = true;
-        }
+            ),
+            parser,
+            &sub,
+            table,
+            attributes,
+            wikidot_unclosed,
+            errors,
+        );
     }
     let _ = spliced;
     false
+}
+
+fn step_past_optional_pipe_linebreak(parser: &mut Parser<'_, '_>) {
+    if parser.current().token == Token::LineBreak {
+        let _ = parser.step();
+    }
+}
+
+fn apply_pipe_table_result<'r, 't>(
+    result: Option<(crate::tree::Table<'t>, Vec<ParseError>)>,
+    parser: &mut ParserWrap<'_, 'r, 't>,
+    sub: &Parser<'r, 't>,
+    table: &mut crate::tree::Table<'t>,
+    attributes: &mut AttributeMap<'t>,
+    wikidot_unclosed: &mut bool,
+    errors: &mut Vec<ParseError>,
+) -> bool {
+    if let Some((next_table, next_errors)) = result {
+        append_pipe_table_rows(table, next_table.rows.into_iter());
+        *wikidot_unclosed = true;
+        attributes.insert(
+            WIKIDOT_IMPLIED_LIST_MARKER,
+            Cow::Borrowed(WIKIDOT_CROSSED_LIST),
+        );
+        errors.extend(next_errors);
+        parser.update(sub);
+        parser.record_wikidot_post_list_follower_wrap(false);
+        true
+    } else {
+        false
+    }
 }
 
 fn append_pipe_table_rows<'t>(
@@ -2570,9 +2594,7 @@ fn try_splice_pipe_follower_list_closed_tail<'r, 't>(
     }
 
     let mut sub = (**parser).clone();
-    if sub.current().token == Token::LineBreak {
-        let _ = sub.step();
-    }
+    step_past_optional_pipe_linebreak(&mut sub);
     if sub.current().token != Token::TableColumn {
         return false;
     }
@@ -11561,6 +11583,41 @@ mod crossed_pipe_follower_tests {
     }
 
     #[test]
+    fn deep_marker_run_items_rejects_non_deep_items() {
+        assert!(deep_marker_run_items(&[]).is_none());
+        assert!(
+            deep_marker_run_items(&[ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            }])
+            .is_none()
+        );
+        assert!(
+            deep_marker_run_items(&[native_list_item(vec![text!("ordinary")])]).is_none()
+        );
+    }
+
+    #[test]
+    fn split_mixed_deep_marker_list_keeps_regular_items() {
+        assert!(split_mixed_deep_marker_list(text!("ordinary")).is_none());
+        let split = split_mixed_deep_marker_list(bullet_list(vec![
+            native_list_item(vec![text!("ordinary")]),
+            deep_none_item(vec![text!("**deep**")]),
+        ]))
+        .unwrap();
+        assert!(split.iter().any(|element| matches!(element,
+            Element::List { items, .. }
+                if items.iter().any(|item| matches!(item,
+                    ListItem::Elements { elements, .. }
+                        if elements.iter().any(|element| matches!(element, Element::Text(text) if text == "ordinary"))
+                ))
+        )));
+        assert!(split.iter().any(|element| matches!(element,
+            Element::Container(container)
+                if container.elements().iter().any(|element| matches!(element, Element::Text(text) if text == "**deep**"))
+        )));
+    }
+
+    #[test]
     fn split_mixed_deep_marker_list_empty_paragraph_branches() {
         let nested = bullet_list(vec![native_list_item(vec![text!("child")])]);
         let deep = Element::List {
@@ -11742,6 +11799,50 @@ mod crossed_pipe_follower_tests {
                 Element::Container(_),
             ] if nl.as_ref() == "\n" && colon.as_ref() == ":"
         ));
+    }
+
+    #[test]
+    fn optional_pipe_linebreak_handles_present_and_absent_tokens() {
+        let mut with_break = leaked_wikidot_parser("\nx");
+        assert_eq!(with_break.current().token, Token::LineBreak);
+        step_past_optional_pipe_linebreak(&mut with_break);
+        assert_eq!(with_break.current().token, Token::Other);
+
+        let mut without_break = leaked_wikidot_parser("x");
+        assert_eq!(without_break.current().token, Token::Other);
+        step_past_optional_pipe_linebreak(&mut without_break);
+        assert_eq!(without_break.current().token, Token::Other);
+    }
+
+    #[test]
+    fn absent_pipe_table_result_keeps_parser_and_table_unchanged() {
+        let mut parser = leaked_wikidot_parser("x");
+        let mut wrap = ParserWrap::new(&mut parser, AcceptsPartial::ListItem);
+        let sub = (&*wrap).clone();
+        let mut table = crate::tree::Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        };
+        let mut attributes = AttributeMap::new();
+        let mut wikidot_unclosed = false;
+        let mut errors = Vec::new();
+
+        assert!(!apply_pipe_table_result(
+            None,
+            &mut wrap,
+            &sub,
+            &mut table,
+            &mut attributes,
+            &mut wikidot_unclosed,
+            &mut errors,
+        ));
+
+        assert!(table.rows.is_empty());
+        assert!(attributes.get().is_empty());
+        assert!(!wikidot_unclosed);
+        assert!(errors.is_empty());
+        assert_eq!(wrap.current().span_start(), sub.current().span_start());
     }
 
     #[test]

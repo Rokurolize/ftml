@@ -385,30 +385,19 @@ impl<'r, 't> Parser<'r, 't> {
         if self.current().token != Token::LeftBlock {
             return false;
         }
-        let next_name = match self.look_ahead(0) {
-            Some(token) if token.token == Token::Whitespace => self.look_ahead(1),
-            other => other,
-        };
-        if !next_name.is_some_and(|token| {
-            token.token == Token::Identifier
-                && self.token_slice(token).eq_ignore_ascii_case("iftags")
-        }) {
-            return false;
-        }
-
         let mut probe = self.clone();
         if probe.step().is_err() {
-            unreachable!("look_ahead(0) confirmed next token exists");
+            return false;
         }
         if probe.current().token == Token::Whitespace && probe.step().is_err() {
-            unreachable!("look_ahead(1) confirmed iftags token exists");
+            return false;
         }
 
         let name_token = probe.current();
         if name_token.token != Token::Identifier
             || !self.token_slice(name_token).eq_ignore_ascii_case("iftags")
         {
-            unreachable!("next_name already matched iftags identifier");
+            return false;
         }
         let spec_start = name_token.span_end();
         if probe.step().is_err() {
@@ -2088,6 +2077,8 @@ mod targeted_iftags_tests {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         for source in [
+            "\u{5b}\u{5b}",
+            "\u{5b}\u{5b} ",
             "\u{5b}\u{5b}iftags +missing]]",
             "\u{5b}\u{5b}iftags +missing]]body\u{5b}\u{5b}/iftags]]",
         ] {

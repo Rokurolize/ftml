@@ -275,20 +275,34 @@ fn repair_swapped_walk_into<'t>(
     }
 }
 
+fn take_container_if<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+    pred: impl FnOnce(&Container<'t>) -> bool,
+) -> Option<Box<Container<'t>>> {
+    let mut slot = Element::LineBreak;
+    std::mem::swap(&mut slot, &mut elements[index]);
+    match slot {
+        Element::Container(container) if pred(&container) => {
+            elements.remove(index);
+            Some(container)
+        }
+        other => {
+            elements[index] = other;
+            None
+        }
+    }
+}
+
 fn unwrap_literal_div_tail_after_collapsible<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index + 1 < elements.len() {
-        let unwrap = matches!(elements[index], Element::Collapsible { .. })
-            && matches!(
-                &elements[index + 1],
-                Element::Container(container)
-                    if container.ctype() == ContainerType::Paragraph
-                        && paragraph_is_literal_div_pair(container.elements())
-            );
-        if unwrap {
-            let Element::Container(container) = elements.remove(index + 1) else {
-                unreachable!();
-            };
+        if matches!(elements[index], Element::Collapsible { .. })
+            && let Some(container) = take_container_if(elements, index + 1, |container| {
+                container.ctype() == ContainerType::Paragraph
+                    && paragraph_is_literal_div_pair(container.elements())
+            })
+        {
             let children: Vec<Element<'t>> = (*container).into();
             let count = children.len();
             elements.splice(index + 1..index + 1, children);
@@ -786,16 +800,13 @@ fn relocate_empty_collapsible_list_tail<'t>(elements: &mut Vec<Element<'t>>) {
             && item_elements.len() == 1
             && let Some(Element::Collapsible(collapsible)) = item_elements.first_mut()
             && collapsible.elements.len() == 1
-            && matches!(
-                collapsible.elements.first(),
-                Some(Element::Container(container))
-                    if container.ctype() == ContainerType::Paragraph
-            )
+            && let Some(container) =
+                take_container_if(&mut collapsible.elements, 0, |container| {
+                    container.ctype() == ContainerType::Paragraph
+                })
         {
-            let Element::Container(container) = collapsible.elements.remove(0) else {
-                unreachable!();
-            };
-            tail = Some(container.elements().to_vec());
+            let children: Vec<Element<'t>> = (*container).into();
+            tail = Some(children);
         }
         if let Some(tail) = tail {
             elements.splice(index + 1..index + 1, tail);
@@ -808,13 +819,14 @@ fn relocate_empty_collapsible_list_tail<'t>(elements: &mut Vec<Element<'t>>) {
 fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
-        let Some(body_empty) = (match &elements[index] {
-            Element::Collapsible(collapsible) => Some(collapsible.elements.is_empty()),
-            _ => None,
-        }) else {
+        let mut slot = Element::LineBreak;
+        std::mem::swap(&mut slot, &mut elements[index]);
+        let Element::Collapsible(mut collapsible) = slot else {
+            elements[index] = slot;
             index += 1;
             continue;
         };
+        let body_empty = collapsible.elements.is_empty();
         if index > 0
             && let Element::Text(lead) = &mut elements[index - 1]
             && lead.ends_with([' ', '\t'])
@@ -834,27 +846,25 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
             if newline && elements.get(body_index).is_some_and(inline_tail_element) {
                 elements.remove(index + 1);
             }
-            index += 1;
-            continue;
-        }
-        let inline_count = elements[body_index..]
-            .iter()
-            .take_while(|element| inline_tail_element(element))
-            .count();
-        if inline_count >= 2 {
-            let body = elements.remove(body_index);
-            if newline {
-                elements.remove(index + 1);
+        } else {
+            let inline_count = elements[body_index..]
+                .iter()
+                .take_while(|element| inline_tail_element(element))
+                .count();
+            if inline_count >= 2 {
+                let body = elements.remove(body_index);
+                if newline {
+                    elements.remove(index + 1);
+                }
+                collapsible.elements =
+                    vec![Element::Container(Box::new(Container::new(
+                        ContainerType::Paragraph,
+                        vec![body],
+                        AttributeMap::new(),
+                    )))];
             }
-            let Element::Collapsible(collapsible) = &mut elements[index] else {
-                unreachable!();
-            };
-            collapsible.elements = vec![Element::Container(Box::new(Container::new(
-                ContainerType::Paragraph,
-                vec![body],
-                AttributeMap::new(),
-            )))];
         }
+        elements[index] = Element::Collapsible(collapsible);
         index += 1;
     }
 }
@@ -862,19 +872,13 @@ fn restore_quoted_collapsible_bodies<'t>(elements: &mut Vec<Element<'t>>) {
 fn unwrap_heading_tail_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
-        let unwrap = matches!(
-            &elements[index],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
-                    && container
-                        .attributes()
-                        .get()
-                        .contains_key(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
-        );
-        if unwrap {
-            let Element::Container(container) = elements.remove(index) else {
-                unreachable!();
-            };
+        if let Some(container) = take_container_if(elements, index, |container| {
+            container.ctype() == ContainerType::Paragraph
+                && container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
+        }) {
             let children: Vec<Element<'t>> = (*container).into();
             let count = children.len();
             elements.splice(index..index, children);
@@ -916,26 +920,19 @@ fn paragraph_heading_collapsible_continuation<'t>(elements: &mut Vec<Element<'t>
                 .is_some_and(|class| class.as_ref().starts_with("collapsible-block")),
             _ => false,
         };
-        let convert = follows_collapsible
-            && matches!(
-                &elements[index],
-                Element::Container(container)
-                    if container.ctype() == ContainerType::Span
-                        && container.attributes().get().is_empty()
-                        && matches!(container.elements().first(), Some(Element::LineBreak))
-                        && container.elements().len() > 1
-            );
-        if convert {
-            let Element::Container(mut span) = elements.remove(index) else {
-                unreachable!();
-            };
+        if follows_collapsible
+            && let Some(mut span) = take_container_if(elements, index, |container| {
+                container.ctype() == ContainerType::Span
+                    && container.attributes().get().is_empty()
+                    && matches!(container.elements().first(), Some(Element::LineBreak))
+                    && container.elements().len() > 1
+            })
+        {
             let children = span.elements_mut();
             children.remove(0);
-            if matches!(children.first(), Some(Element::Text(text)) if text.starts_with('\n'))
+            if let Some(Element::Text(text)) = children.first_mut()
+                && text.starts_with('\n')
             {
-                let Some(Element::Text(text)) = children.first_mut() else {
-                    unreachable!();
-                };
                 text.to_mut().remove(0);
                 if text.is_empty() {
                     children.remove(0);
@@ -957,7 +954,7 @@ fn paragraph_heading_collapsible_continuation<'t>(elements: &mut Vec<Element<'t>
 fn paragraph_heading_body_continuation<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 1;
     while index < elements.len() {
-        let convert = matches!(
+        if matches!(
             &elements[index - 1],
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph
@@ -969,23 +966,15 @@ fn paragraph_heading_body_continuation<'t>(elements: &mut Vec<Element<'t>>) {
                         .attributes()
                         .get()
                         .contains_key(WIKIDOT_HEADING_COLLAPSIBLE_LINE_END_MARKER)
-        ) && matches!(
-            &elements[index],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Span
-                    && matches!(container.elements().first(), Some(Element::LineBreak))
-        );
-        if convert {
-            let Element::Container(container) = elements.remove(index) else {
-                unreachable!();
-            };
+        ) && let Some(container) = take_container_if(elements, index, |container| {
+            container.ctype() == ContainerType::Span
+                && matches!(container.elements().first(), Some(Element::LineBreak))
+        }) {
             let mut children: Vec<Element<'t>> = (*container).into();
             children.remove(0);
-            if matches!(children.first(), Some(Element::Text(text)) if text.starts_with('\n'))
+            if let Some(Element::Text(text)) = children.first_mut()
+                && text.starts_with('\n')
             {
-                let Some(Element::Text(text)) = children.first_mut() else {
-                    unreachable!();
-                };
                 text.to_mut().remove(0);
                 if text.is_empty() {
                     children.remove(0);
@@ -1005,21 +994,15 @@ fn paragraph_heading_body_continuation<'t>(elements: &mut Vec<Element<'t>>) {
 }
 
 fn unwrap_literal_continuation_paragraph<'t>(elements: &mut Vec<Element<'t>>) {
-    if elements.len() < 2 {
+    if elements.len() < 2
+        || !matches!(&elements[1], Element::Text(marker) if marker.as_ref() == ">")
+    {
         return;
     }
-    let unwrap = matches!(
-        (&elements[0], &elements[1]),
-        (
-            Element::Container(container),
-            Element::Text(marker),
-        ) if container.ctype() == ContainerType::Paragraph && marker.as_ref() == ">"
-    );
-    if !unwrap {
+    let Some(container) = take_container_if(elements, 0, |container| {
+        container.ctype() == ContainerType::Paragraph
+    }) else {
         return;
-    }
-    let Element::Container(container) = elements.remove(0) else {
-        unreachable!();
     };
     let children: Vec<Element<'t>> = (*container).into();
     let count = children.len();
@@ -1144,19 +1127,15 @@ fn eject_heading_collapsible_tails<'t>(
     let mut output = Vec::new();
     let mut index = 0;
     while index < elements.len() {
-        let eject = matches!(
-            &elements[index],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
+        if elements[..index].iter().any(element_has_visible_text)
+            && let Some(container) = take_container_if(elements, index, |container| {
+                container.ctype() == ContainerType::Paragraph
                     && container
                         .attributes()
                         .get()
                         .contains_key(WIKIDOT_HEADING_COLLAPSIBLE_TAIL_MARKER)
-        ) && elements[..index].iter().any(element_has_visible_text);
-        if eject {
-            let Element::Container(container) = elements.remove(index) else {
-                unreachable!();
-            };
+            })
+        {
             let children: Vec<Element<'t>> = (*container).into();
             output.extend(children);
         } else {

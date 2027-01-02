@@ -2989,68 +2989,6 @@
       "Sole caller verified bytes[start] == b'+'."
     ]
   ],
-  "src/parsing/wikidot_collapsible_placement.rs": [
-    [
-      286,
-      "unwrap_literal_div_tail_after_collapsible",
-      "e2b6d6f7b3ebeac7",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      788,
-      "relocate_empty_collapsible_list_tail",
-      "df13381ffab73926",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      842,
-      "restore_quoted_collapsible_bodies",
-      "a1595b35b02487dd",
-      "The enclosing match only enters with Element::Collapsible at elements[index]; the removals above remove indices after index, so the container variant at this index is unchanged."
-    ],
-    [
-      867,
-      "unwrap_heading_tail_paragraphs",
-      "cdfb359daee6c5ea",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      921,
-      "paragraph_heading_collapsible_continuation",
-      "0464e71adacdd5b5",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      928,
-      "paragraph_heading_collapsible_continuation",
-      "7f703911fb2bfbcb",
-      "The leading newline check matches the first Text child before first_mut."
-    ],
-    [
-      971,
-      "paragraph_heading_body_continuation",
-      "e75ad0f2d1af8f2d",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      987,
-      "paragraph_heading_body_continuation",
-      "c63c1189ba682787",
-      "The leading newline check matches the first Text child before first_mut."
-    ],
-    [
-      1013,
-      "unwrap_literal_continuation_paragraph",
-      "17f5d35cfe6e7052",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ],
-    [
-      1148,
-      "eject_heading_collapsible_tails",
-      "4d87c548f06873dc",
-      "The unwrap, relocation, conversion or ejection predicate checks a container at the exact index subsequently removed."
-    ]
-  ],
   "src/preproc/comments.rs": [
     [
       869,

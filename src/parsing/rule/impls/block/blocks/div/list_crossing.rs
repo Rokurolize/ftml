@@ -553,20 +553,14 @@ pub(super) fn consume_wikidot_crossed_scored_list_nested_div_tail<'r, 't>(
                                 collected.push(Element::Text(Cow::Borrowed(raw_closer)));
                             } else {
                                 let mut list_items = Vec::new();
-                                if !sibling_li_items.is_empty() {
-                                    if let Some(last_li) = sibling_li_items.last_mut() {
-                                        last_li.extend(tail_after_sibling_li);
-                                    } else {
-                                        unreachable!();
-                                    }
-                                    for li_elems in sibling_li_items {
-                                        list_items.push(
-                                            crate::tree::ListItem::Elements {
-                                                elements: Box::new(li_elems),
-                                                attributes: AttributeMap::new(),
-                                            },
-                                        );
-                                    }
+                                if let Some(last_li) = sibling_li_items.last_mut() {
+                                    last_li.extend(tail_after_sibling_li);
+                                }
+                                for li_elems in sibling_li_items {
+                                    list_items.push(crate::tree::ListItem::Elements {
+                                        elements: Box::new(li_elems),
+                                        attributes: AttributeMap::new(),
+                                    });
                                 }
                                 let mut item_attrs = AttributeMap::new();
                                 item_attrs.insert("style", cow!("list-style: none"));
@@ -890,9 +884,7 @@ pub(super) fn wikidot_scored_div_has_close<'r, 't>(
             }
             _ => {}
         }
-        if scan.step().is_err() {
-            unreachable!();
-        }
+        scan.step_to_remaining(0);
     }
 }
 
@@ -1371,6 +1363,7 @@ mod targeted_list_crossing_tests {
             "[[ol]][[div]][[li_]]x[[/li]]\n\ntail[[/ol]]\n[[/div]]",
             "[[ul]][[div]][[li]]first[[/li]][[/ul]][[/div]]",
             "[[ul]][[div]][[li]]first[[/li]]\n[[/ul]]\n[[/div]]",
+            "[[ol]][[div]][[li]]first[[/li]]\ntail[[/ol]]\n[[/div]]",
         ] {
             let target = source.find("[[/li]]").expect("li closer");
             let tokenization = crate::tokenize(source);

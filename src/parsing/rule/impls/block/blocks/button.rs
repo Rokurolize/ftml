@@ -616,15 +616,18 @@ fn error_block<'t>(elements: Vec<Element<'t>>, legacy: bool) -> Element<'t> {
     }
 }
 
+fn is_button_error_placeholder_container(container: &Container<'_>) -> bool {
+    container.ctype() == ContainerType::Hidden
+        && container
+            .attributes()
+            .get()
+            .contains_key(WIKIDOT_BUTTON_ERROR_MARKER)
+}
+
 fn is_button_error_placeholder(element: &Element<'_>) -> bool {
     matches!(
         element,
-        Element::Container(container)
-            if container.ctype() == ContainerType::Hidden
-                && container
-                    .attributes()
-                    .get()
-                    .contains_key(WIKIDOT_BUTTON_ERROR_MARKER)
+        Element::Container(container) if is_button_error_placeholder_container(container)
     )
 }
 
@@ -765,30 +768,28 @@ fn split_inline_elements<'t>(
     let mut splits: Vec<ButtonErrorSplit<'t>> = Vec::new();
 
     for item in items {
-        if is_button_error_placeholder(&item) {
-            let Element::Container(mut container) = item else {
-                unreachable!();
-            };
-            container
-                .attributes_mut()
-                .remove(WIKIDOT_BUTTON_ERROR_MARKER);
-            let attributes = container.attributes().clone();
-            let children = Vec::from(*container);
-            let has_inner_italics = children.iter().any(|child| {
-                matches!(
-                    child,
-                    Element::Container(c) if c.ctype() == ContainerType::Italics
-                )
-            });
-            splits.push(ButtonErrorSplit {
-                error_div: Container::new(ContainerType::Div, children, attributes),
-                tail: Vec::new(),
-                pop_innermost_tail_wrapper: in_italics && has_inner_italics,
-            });
-            continue;
-        }
-
         let wrapped = match item {
+            Element::Container(mut container)
+                if is_button_error_placeholder_container(&container) =>
+            {
+                container
+                    .attributes_mut()
+                    .remove(WIKIDOT_BUTTON_ERROR_MARKER);
+                let attributes = container.attributes().clone();
+                let children = Vec::from(*container);
+                let has_inner_italics = children.iter().any(|child| {
+                    matches!(
+                        child,
+                        Element::Container(c) if c.ctype() == ContainerType::Italics
+                    )
+                });
+                splits.push(ButtonErrorSplit {
+                    error_div: Container::new(ContainerType::Div, children, attributes),
+                    tail: Vec::new(),
+                    pop_innermost_tail_wrapper: in_italics && has_inner_italics,
+                });
+                None
+            }
             Element::Container(container)
                 if is_inline_wrapper_ctype(container.ctype())
                     && slice_contains_button_error(container.elements()) =>
@@ -879,15 +880,12 @@ pub(crate) fn lower_wikidot_button_error_blocks<'t>(elements: &mut Vec<Element<'
     let mut iter = input.into_iter().enumerate().peekable();
 
     while let Some((idx, mut element)) = iter.next() {
-        if let Element::Container(container) = &element
+        if let Element::Container(container) = &mut element
             && container.ctype() == ContainerType::Paragraph
             && slice_contains_button_error(container.elements())
         {
-            let Element::Container(container) = element else {
-                unreachable!();
-            };
             let attributes = container.attributes().clone();
-            let children = Vec::from(*container);
+            let children = std::mem::take(container.elements_mut());
             let mut split = split_inline_elements(children, false);
             trim_trailing_ascii_spaces(&mut split.head);
             let is_center_line = attributes

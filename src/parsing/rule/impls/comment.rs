@@ -284,15 +284,8 @@ fn match_wikidot_iftags_in_comment<'r, 't>(
     probe.step().ok()?;
     let head_end = probe.current().span_start();
     let closer_start = probe.wikidot_iftags_pairing_end().0?;
-    while probe.current().span_start() < closer_start
-        && probe.current().token != Token::InputEnd
-    {
+    while probe.current().span_start() < closer_start {
         probe.step().ok()?;
-    }
-    if probe.current().span_start() != closer_start
-        || probe.current().token != Token::LeftBlockEnd
-    {
-        unreachable!("iftags closer matched by pairing scan");
     }
     probe.step().ok()?;
     let closer_end = loop {
@@ -304,7 +297,6 @@ fn match_wikidot_iftags_in_comment<'r, 't>(
                     Err(_) => token_end,
                 };
             }
-            Token::InputEnd => unreachable!("iftags closer terminated by pairing scan"),
             _ => {
                 probe.step().ok()?;
             }

@@ -72,6 +72,14 @@ pub(super) enum WikidotScoredAnchorBlockKind {
     NestedUnscoredBlockLeadSplit(WikidotNestedBlockLeadSplit),
 }
 
+enum WikidotScoredAnchorMainBodyKind {
+    TrailingBlankInline,
+    ListBeforeBlockquoteInline,
+    VoidBlockOnly,
+    VoidBlockBody,
+    HeadingBody,
+}
+
 pub(super) fn is_wikidot_heading_line(line: &str) -> bool {
     let plus_count = line.bytes().take_while(|&b| b == b'+').count();
     if !(1..=6).contains(&plus_count) {
@@ -198,14 +206,11 @@ pub(super) fn wikidot_classify_scored_anchor_block_body(
 }
 
 fn wikidot_is_void_block_mixed_body(trimmed_end: &str) -> bool {
-    let mut lines = trimmed_end.split('\n');
-    let Some(first) = lines.next() else {
-        unreachable!("str::split always yields at least one element");
-    };
+    let (first, rest) = trimmed_end.split_once('\n').unwrap_or((trimmed_end, ""));
     if !is_wikidot_void_block_line(first) {
         return false;
     }
-    for line in lines {
+    for line in rest.split('\n') {
         if line.is_empty() || is_wikidot_void_block_line(line) {
             continue;
         }
@@ -486,43 +491,58 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     target: Option<AnchorTarget>,
     kind: WikidotScoredAnchorBlockKind,
 ) -> ParseResult<'r, 't, Elements<'t>> {
-    if let WikidotScoredAnchorBlockKind::NestedUnscoredSplit {
-        openers,
-        closers,
-        has_tail,
-        trailing_blank_before_scored,
-    } = kind
-    {
-        return parse_wikidot_scored_anchor_nested_unscored_split(
-            parser,
-            attributes,
-            target,
-            &openers,
-            &closers,
+    let kind = match kind {
+        WikidotScoredAnchorBlockKind::NestedUnscoredSplit {
+            openers,
+            closers,
             has_tail,
             trailing_blank_before_scored,
-        );
-    }
-    if let WikidotScoredAnchorBlockKind::NestedScoredSplit {
-        openers,
-        closers,
-        tail_ends_with_block,
-    } = kind
-    {
-        return parse_wikidot_scored_anchor_nested_scored_split(
-            parser,
-            attributes,
-            target,
-            &openers,
-            &closers,
+        } => {
+            return parse_wikidot_scored_anchor_nested_unscored_split(
+                parser,
+                attributes,
+                target,
+                &openers,
+                &closers,
+                has_tail,
+                trailing_blank_before_scored,
+            );
+        }
+        WikidotScoredAnchorBlockKind::NestedScoredSplit {
+            openers,
+            closers,
             tail_ends_with_block,
-        );
-    }
-    if let WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit(spec) = kind {
-        return parse_wikidot_scored_anchor_nested_block_lead_split(
-            parser, attributes, target, spec,
-        );
-    }
+        } => {
+            return parse_wikidot_scored_anchor_nested_scored_split(
+                parser,
+                attributes,
+                target,
+                &openers,
+                &closers,
+                tail_ends_with_block,
+            );
+        }
+        WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit(spec) => {
+            return parse_wikidot_scored_anchor_nested_block_lead_split(
+                parser, attributes, target, spec,
+            );
+        }
+        WikidotScoredAnchorBlockKind::TrailingBlankInline => {
+            WikidotScoredAnchorMainBodyKind::TrailingBlankInline
+        }
+        WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
+            WikidotScoredAnchorMainBodyKind::ListBeforeBlockquoteInline
+        }
+        WikidotScoredAnchorBlockKind::VoidBlockOnly => {
+            WikidotScoredAnchorMainBodyKind::VoidBlockOnly
+        }
+        WikidotScoredAnchorBlockKind::VoidBlockBody => {
+            WikidotScoredAnchorMainBodyKind::VoidBlockBody
+        }
+        WikidotScoredAnchorBlockKind::HeadingBody => {
+            WikidotScoredAnchorMainBodyKind::HeadingBody
+        }
+    };
     let joined_prev_text = wikidot_scored_anchor_joined_prev_text(
         &parser.full_text().inner()[..opener_start],
     );
@@ -546,8 +566,8 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
     let prev_single_line = parser.in_wikidot_single_line_content();
     if matches!(
         kind,
-        WikidotScoredAnchorBlockKind::TrailingBlankInline
-            | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline
+        WikidotScoredAnchorMainBodyKind::TrailingBlankInline
+            | WikidotScoredAnchorMainBodyKind::ListBeforeBlockquoteInline
     ) {
         parser.set_in_wikidot_single_line_content(false);
     }
@@ -555,15 +575,15 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
         parser.get_body_elements(&BLOCK_ANCHOR, false)?.into();
     if matches!(
         kind,
-        WikidotScoredAnchorBlockKind::TrailingBlankInline
-            | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline
+        WikidotScoredAnchorMainBodyKind::TrailingBlankInline
+            | WikidotScoredAnchorMainBodyKind::ListBeforeBlockquoteInline
     ) {
         parser.set_in_wikidot_single_line_content(prev_single_line);
     }
 
     match kind {
-        WikidotScoredAnchorBlockKind::TrailingBlankInline
-        | WikidotScoredAnchorBlockKind::ListBeforeBlockquoteInline => {
+        WikidotScoredAnchorMainBodyKind::TrailingBlankInline
+        | WikidotScoredAnchorMainBodyKind::ListBeforeBlockquoteInline => {
             let body_end = &parser.full_text().inner()[..parser.current().span_start()];
             let authored_closing_break = body_end.rfind("[[/").is_some_and(|closer| {
                 wikidot_preceded_by_underscore_break(body_end, closer, usize::MAX)
@@ -599,7 +619,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 attributes,
                 target,
             };
-            if matches!(kind, WikidotScoredAnchorBlockKind::TrailingBlankInline) {
+            if matches!(kind, WikidotScoredAnchorMainBodyKind::TrailingBlankInline) {
                 if wikidot_rest_is_eof_whitespace(parser) {
                     while matches!(
                         parser.current().token,
@@ -617,7 +637,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             ok!(true; Elements::Single(anchor), errors)
         }
-        WikidotScoredAnchorBlockKind::VoidBlockOnly => {
+        WikidotScoredAnchorMainBodyKind::VoidBlockOnly => {
             let mut out = Vec::with_capacity(body_elements.len() + 2);
             out.push(Element::Anchor {
                 elements: Box::new(Vec::new()),
@@ -646,7 +666,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             ok!(false; Elements::Multiple(out), errors)
         }
-        WikidotScoredAnchorBlockKind::VoidBlockBody => {
+        WikidotScoredAnchorMainBodyKind::VoidBlockBody => {
             finish_wikidot_scored_anchor_void_block_body(
                 parser,
                 body_elements,
@@ -655,7 +675,7 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
                 errors,
             )
         }
-        WikidotScoredAnchorBlockKind::HeadingBody => {
+        WikidotScoredAnchorMainBodyKind::HeadingBody => {
             let quote_depth =
                 wikidot_opener_quote_depth(&parser.full_text().inner()[..opener_start]);
             let mut body_elements = body_elements;
@@ -916,11 +936,6 @@ pub(super) fn parse_wikidot_scored_anchor_block_body<'r, 't>(
             }
             ok!(false; Elements::Multiple(out), errors)
         }
-        WikidotScoredAnchorBlockKind::NestedUnscoredSplit { .. }
-        | WikidotScoredAnchorBlockKind::NestedScoredSplit { .. }
-        | WikidotScoredAnchorBlockKind::NestedUnscoredBlockLeadSplit(_) => {
-            unreachable!()
-        }
     }
 }
 
@@ -1122,6 +1137,35 @@ mod targeted_void_body_tests {
             let tokenization = crate::tokenize(source);
             let (_tree, _errors) = crate::parse(&tokenization, &info, &settings).into();
         }
+    }
+
+    #[test]
+    fn scored_anchor_body_dispatches_nested_scored_split() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[a_ href=\"#x\"]]\n[[a_ href=\"#y\"]]in[[/a]]\n----\n[[/a]]";
+        let body_start = source.find("]]").expect("outer head") + 2;
+        let kind = wikidot_classify_scored_anchor_block_body(source, 0, body_start)
+            .expect("nested scored split classification");
+        assert!(matches!(
+            kind,
+            WikidotScoredAnchorBlockKind::NestedScoredSplit { .. }
+        ));
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &info, &settings);
+        while parser.current().token != Token::InputEnd
+            && parser.current().span_start() < body_start
+        {
+            parser.step().expect("advance to body");
+        }
+        let result = parse_wikidot_scored_anchor_block_body(
+            &mut parser,
+            0,
+            AttributeMap::new(),
+            None,
+            kind,
+        );
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]

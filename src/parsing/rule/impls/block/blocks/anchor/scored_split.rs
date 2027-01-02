@@ -100,9 +100,6 @@ pub(super) fn wikidot_classify_unscored_anchor_native_list_scored_split(
         return None;
     }
     let lead_lines: Vec<&str> = lead[1..].split('\n').collect();
-    if lead_lines.is_empty() {
-        unreachable!("str::split always yields at least one element");
-    }
     for (idx, line) in lead_lines.iter().enumerate() {
         let is_list = line.starts_with("* ") || line.starts_with("# ");
         if !is_list {
@@ -2429,10 +2426,7 @@ pub(super) fn wikidot_classify_scored_anchor_nested_deflist_sibling_split(
                 let scored = bytes.get(pos + 3) == Some(&b'_');
                 if depth == 1 {
                     cur_child = Some((pos, end, scored, false));
-                } else {
-                    let Some((_, _, _, ref mut has_nested)) = cur_child else {
-                        unreachable!("depth > 1 implies cur_child was set at depth == 1");
-                    };
+                } else if let Some((_, _, _, ref mut has_nested)) = cur_child {
                     *has_nested = true;
                 }
                 depth += 1;

@@ -421,96 +421,12 @@
       "InputEnd sentinel guarantees step() succeeds on Whitespace or LeftComment tokens."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/anchor/mod.rs": [
-    [
-      523,
-      "parse_fn",
-      "b334dc4e52aa56a8",
-      "close_start points at the 6-byte ASCII anchor closer."
-    ],
-    [
-      751,
-      "parse_fn",
-      "b57fcfb53524ffdf",
-      "Anchor separator match only constructs Elements::Single or Elements::Multiple."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/anchor/scored_split.rs": [
-    [
-      103,
-      "wikidot_classify_unscored_anchor_native_list_scored_split",
-      "9748cab565445c97",
-      "str::split always yields at least one element."
-    ],
-    [
-      2423,
-      "wikidot_classify_scored_anchor_nested_deflist_sibling_split",
-      "cd76a910e9fd376a",
-      "depth > 1 implies cur_child was already set to Some at depth == 1."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/anchor/void_body.rs": [
-    [
-      203,
-      "wikidot_is_void_block_mixed_body",
-      "9fb70ba5dc21f1ad",
-      "str::split always yields at least one element."
-    ],
-    [
-      919,
-      "parse_wikidot_scored_anchor_block_body",
-      "1a0c0f68d0553333",
-      "All three nested split variants return before the main kind match."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/bibliography.rs": [
-    [
-      284,
-      "pair_formats_across_code",
-      "645598008bfe6981",
-      "The marker lookup succeeds only for a text node at index."
-    ],
-    [
-      460,
-      "parse_fn",
-      "e6b933dbac57eab6",
-      "The first element is checked as a container before removal."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/button.rs": [
-    [
-      760,
-      "split_inline_elements",
-      "71a9dc8568d28704",
-      "is_button_error_placeholder accepts only a container with the placeholder marker."
-    ],
-    [
-      871,
-      "lower_wikidot_button_error_blocks",
-      "2f270551dbcea08b",
-      "The button error predicate tests the children of the same matched container."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
     [
       133,
       "wikidot_line_has_spaced_empty_inlines",
       "ce0c3e9afd2619d2",
       "wikidot_parse_standalone_empty_inline_at only returns ASCII end offsets."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/div/list_crossing.rs": [
-    [
-      552,
-      "consume_wikidot_crossed_scored_list_nested_div_tail",
-      "4859ee70c6f9a306",
-      "Preceding guard confirmed sibling_li_items is non-empty."
-    ],
-    [
-      890,
-      "wikidot_scored_div_has_close",
-      "2c7c88e74d95e744",
-      "Token::InputEnd already returned above, so step() cannot fail."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
@@ -669,20 +585,6 @@
       "splice_dissolved_formation_run",
       "bbde0681f28ecd56",
       "spliceable required every item in items to match ListItem::Elements."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/math.rs": [
-    [
-      173,
-      "wikidot_math_has_later_own_line_close",
-      "6e52e86f5a4e13c6",
-      "lowered.find(CLOSER) guarantees after_adjacent <= lowered.len() on ASCII \"[[/math]]\"."
-    ],
-    [
-      264,
-      "get_math_head",
-      "6be0e2a1ae69363b",
-      "Preceding guard returned when !in_head, so get_head_value_resolved_multiline passes Some."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/module/modules/css.rs": [
@@ -913,20 +815,6 @@
       "split_swallowed_mono_close",
       "cea51e8c5e357227",
       "mono_index is selected only from an empty-attribute Monospace container containing the hash pair."
-    ]
-  ],
-  "src/parsing/rule/impls/comment.rs": [
-    [
-      295,
-      "match_wikidot_iftags_in_comment",
-      "fa0f0f9d615f04b3",
-      "iftags closer matched by pairing scan."
-    ],
-    [
-      307,
-      "match_wikidot_iftags_in_comment",
-      "69ec35c391a3599c",
-      "iftags closer terminated by pairing scan."
     ]
   ],
   "src/parsing/rule/impls/double_angle.rs": [

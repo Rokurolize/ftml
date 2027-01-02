@@ -271,17 +271,15 @@ fn pair_formats_across_code<'t>(elements: &mut Vec<Element<'t>>) {
     let mut output = Vec::with_capacity(elements.len());
     let mut index = 0;
     while index < elements.len() {
-        let Some((ctype, kind)) = (match &elements[index] {
-            Element::Text(value) => crossing_format(value),
+        let Some((ctype, kind, marker)) = (match &elements[index] {
+            Element::Text(value) => {
+                crossing_format(value).map(|(ctype, kind)| (ctype, kind, value.clone()))
+            }
             _ => None,
         }) else {
             output.push(elements[index].clone());
             index += 1;
             continue;
-        };
-        let marker = match &elements[index] {
-            Element::Text(value) => value.clone(),
-            _ => unreachable!(),
         };
         let mut cursor = index + 1;
         let mut lead = Vec::new();
@@ -453,14 +451,12 @@ fn parse_fn<'r, 't>(
         let body_start = parser.current().span_start();
         let body = parser.get_body_elements(&BLOCK_BIBLIOGRAPHY, true)?;
         let (mut elements, errors, _) = body.into();
-        if let Some(Element::Container(container)) = elements.first()
+        if let Some(Element::Container(container)) = elements.first_mut()
             && container.ctype() == ContainerType::Paragraph
         {
-            let first = elements.remove(0);
-            let Element::Container(container) = first else {
-                unreachable!();
-            };
-            elements.splice(0..0, Vec::from(*container));
+            let children = std::mem::take(container.elements_mut());
+            elements.remove(0);
+            elements.splice(0..0, children);
         }
         let line_start = source[..opener_start]
             .rfind('\n')

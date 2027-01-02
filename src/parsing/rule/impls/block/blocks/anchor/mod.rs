@@ -519,9 +519,7 @@ fn parse_fn<'r, 't>(
                     attributes
                         .insert(WIKIDOT_SCORE_KEEP_CLOSING_BREAK_ATTRIBUTE, cow!(""));
                 }
-                let Some(after_close) = source.get(close_start + 6..) else {
-                    unreachable!("close_start points at 6-byte ASCII anchor closer");
-                };
+                let after_close = source.get(close_start + 6..).unwrap_or_default();
                 let bytes = after_close.as_bytes();
                 if bytes.len() >= 3
                     && matches!(bytes[0], b' ' | b'\t')
@@ -736,26 +734,20 @@ fn parse_fn<'r, 't>(
         attributes,
         target,
     };
-    let output = match (leading_separator, trailing_separator) {
-        (false, false) => Elements::Single(element),
-        (true, false) => Elements::Multiple(vec![text!(" "), element]),
-        (false, true) => Elements::Multiple(vec![element, text!(" ")]),
-        (true, true) => Elements::Multiple(vec![text!(" "), element, text!(" ")]),
-    };
-
-    let output = if fused_close {
-        match output {
-            Elements::Single(element) => Elements::Multiple(vec![element, text!("]")]),
-            Elements::Multiple(mut elements) => {
-                elements.push(text!("]"));
-                Elements::Multiple(elements)
-            }
-            Elements::None => {
-                unreachable!("anchor separator match never produces Elements::None")
-            }
-        }
-    } else {
-        output
+    let mut output = Vec::with_capacity(3);
+    if leading_separator {
+        output.push(text!(" "));
+    }
+    output.push(element);
+    if trailing_separator {
+        output.push(text!(" "));
+    }
+    if fused_close {
+        output.push(text!("]"));
+    }
+    let output = match <[Element<'t>; 1]>::try_from(output) {
+        Ok([element]) => Elements::Single(element),
+        Err(output) => Elements::Multiple(output),
     };
 
     success_elements_with_paragraph_safety(

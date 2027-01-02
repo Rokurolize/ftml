@@ -2053,68 +2053,6 @@
       "success_elements_with_paragraph_safety delegates to success_value, which always returns Ok."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/table/cell_splice.rs": [
-    [
-      52,
-      "cross_li_wrap_outer",
-      "f056f9c378270d74",
-      "slot is only set after matching ListItem::Elements without mutating items."
-    ],
-    [
-      278,
-      "extract_table_cells",
-      "b60671649b068504",
-      "The enclosing match arm requires Element::List."
-    ],
-    [
-      293,
-      "extract_table_cells",
-      "9a867c56228396d2",
-      "div_at comes from searching Elements items for a div. split_off places that item first in rest."
-    ],
-    [
-      782,
-      "normalize_wikidot_cell_lead_before_scored_list",
-      "ad01f4facf39dc01",
-      "list_idx came from position matching Element::List without mutating elements."
-    ],
-    [
-      796,
-      "normalize_wikidot_cell_lead_before_scored_list",
-      "458019e55b3d49d3",
-      "The lead paragraph was checked before removing element zero."
-    ],
-    [
-      947,
-      "relocate_nested_failed_table_cell_residual",
-      "e64d94524455008c",
-      "res_idx came from windows(2).position requiring pair[1] to be Element::Text."
-    ],
-    [
-      1011,
-      "consume_nested_table_stray_cell_closer",
-      "d482ff557fc35664",
-      "foster_idx came from matching PartialElement::WikidotFoster without mutating elements."
-    ],
-    [
-      1428,
-      "unwrap_single_cell_paragraph",
-      "10066a41fc518d9f",
-      "Each unwrap predicate matches the paragraph container before popping or removing it."
-    ],
-    [
-      1462,
-      "unwrap_cell_paragraph_before_centered",
-      "b2e3e7dd17ab4cb3",
-      "Each unwrap predicate matches the paragraph container before popping or removing it."
-    ],
-    [
-      1519,
-      "unwrap_cell_paragraph_before_dissolved_break",
-      "c538f3e52427668f",
-      "Each unwrap predicate matches the paragraph container before popping or removing it."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/table/mod.rs": [
     [
       1713,

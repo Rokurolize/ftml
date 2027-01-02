@@ -62,6 +62,7 @@ pub enum HostFragmentSpanError {
     SourceMismatch,
     OverlappingRanges,
     LiteralContext,
+    QuoteContext,
     TokenBoundary,
     ExistingDelayedInput,
     UnboundDelayedChild,
@@ -82,6 +83,9 @@ impl std::fmt::Display for HostFragmentSpanError {
             Self::OverlappingRanges => "host fragment source spans overlap",
             Self::LiteralContext => {
                 "host fragment source span intersects a Wikidot literal or comment region"
+            }
+            Self::QuoteContext => {
+                "host fragment source span crosses a Wikidot quote ownership boundary"
             }
             Self::TokenBoundary => {
                 "host fragment source span splits or misses a tokenizer token"
@@ -226,6 +230,60 @@ fn validate_token_boundaries(
     }
     if position != range.end {
         return Err(HostFragmentSpanError::TokenBoundary);
+    }
+    Ok(())
+}
+
+fn host_fragment_quote_markers(
+    source: &str,
+    tokens: &[ExtractedToken],
+    literal_regions: &crate::preproc::LiteralRegionIndex,
+    comment_ranges: &[Range<usize>],
+) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    tokens
+        .iter()
+        .filter(|token| {
+            token.token == Token::Quote
+                && (token.span_start() == 0
+                    || matches!(bytes.get(token.span_start() - 1), Some(b'\n' | b'\r')))
+                && !literal_regions.contains(token.span_start())
+                && !comment_ranges.iter().any(|comment| {
+                    comment.start <= token.span_start()
+                        && token.span_start() < comment.end
+                })
+        })
+        .map(|token| token.span_start())
+        .collect()
+}
+
+fn validate_quote_context(
+    source: &str,
+    tokens: &[ExtractedToken],
+    quote_markers: &[usize],
+    range: Range<usize>,
+) -> Result<(), HostFragmentSpanError> {
+    for token in tokens {
+        let token_range = token.span();
+        if token_range.end <= range.start || token_range.start >= range.end {
+            continue;
+        }
+        if token.token == Token::Quote
+            && quote_markers.binary_search(&token_range.start).is_ok()
+        {
+            return Err(HostFragmentSpanError::QuoteContext);
+        }
+        if matches!(token.token, Token::LineBreak | Token::ParagraphBreak) {
+            let line_before = source[..token_range.start]
+                .rfind(['\n', '\r'])
+                .map_or(0, |index| index + 1);
+            let line_after = token_range.end;
+            if quote_markers.binary_search(&line_before).is_ok()
+                || quote_markers.binary_search(&line_after).is_ok()
+            {
+                return Err(HostFragmentSpanError::QuoteContext);
+            }
+        }
     }
     Ok(())
 }
@@ -376,10 +434,11 @@ impl<'t> Tokenization<'t> {
     ///
     /// Each span is measured in UTF-8 bytes relative to this tokenization's source.
     /// Its range must match the fragment's exact source, optional body, and optional
-    /// closing source. Empty, stale, overlapping, literal or comment context,
-    /// out-of-bounds, and token-splitting ranges are rejected, and fragment children
-    /// must be ordinary parsed nodes without unbound delayed elements. The resulting
-    /// fragments are parsed at their source positions by the ordinary `parse` API.
+    /// closing source. Empty, stale, overlapping, literal, comment, or quote-ownership
+    /// context, out-of-bounds, and token-splitting ranges are rejected, and fragment
+    /// children must be ordinary parsed nodes without unbound delayed elements. The
+    /// resulting fragments are parsed at their source positions by the ordinary
+    /// `parse` API.
     pub fn with_host_fragments(
         mut self,
         input_spans: impl IntoIterator<Item = HostFragmentSpan<'t>>,
@@ -413,6 +472,12 @@ impl<'t> Tokenization<'t> {
         });
         let comment_ranges =
             host_fragment_comment_ranges(&base.tokens, source, &literal_regions);
+        let quote_markers = host_fragment_quote_markers(
+            source,
+            &base.tokens,
+            &literal_regions,
+            &comment_ranges,
+        );
         let mut child_work = 0u64;
         for span in &spans {
             if intersects_literal_or_comment(
@@ -436,6 +501,12 @@ impl<'t> Tokenization<'t> {
                 return Err(HostFragmentSpanError::ExistingDelayedInput);
             }
             validate_token_boundaries(&base.tokens, span.range.clone())?;
+            validate_quote_context(
+                source,
+                &base.tokens,
+                &quote_markers,
+                span.range.clone(),
+            )?;
             child_work = child_work
                 .saturating_add(validate_host_fragment_children(&span.fragment)?);
         }
@@ -1302,6 +1373,7 @@ mod host_fragment_binding_tests {
             HostFragmentSpanError::SourceMismatch,
             HostFragmentSpanError::OverlappingRanges,
             HostFragmentSpanError::LiteralContext,
+            HostFragmentSpanError::QuoteContext,
             HostFragmentSpanError::TokenBoundary,
             HostFragmentSpanError::ExistingDelayedInput,
             HostFragmentSpanError::UnboundDelayedChild,
@@ -1550,6 +1622,142 @@ mod host_fragment_binding_tests {
     }
 
     #[test]
+    fn binding_rejects_spans_crossing_quote_ownership_edges() {
+        let quote_prefix = "> [[one]]";
+        assert_eq!(
+            tokenize(quote_prefix)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..quote_prefix.len(),
+                    HostFragment::inline("one", quote_prefix),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::QuoteContext,
+        );
+
+        let quote_break = "> a [[one]]\nb";
+        let start = quote_break.find("[[one]]").expect("quoted widget");
+        assert_eq!(
+            tokenize(quote_break)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..quote_break.len(),
+                    HostFragment::inline("one", "[[one]]\nb"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::QuoteContext,
+        );
+
+        let into_quote = "x\ny\n> [[one]]";
+        assert_eq!(
+            tokenize(into_quote)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..4,
+                    HostFragment::inline("lead", "x\ny\n"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::QuoteContext,
+        );
+
+        let paragraph_into_quote = "a\n\n> [[one]]";
+        assert_eq!(
+            tokenize(paragraph_into_quote)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..paragraph_into_quote.len(),
+                    HostFragment::inline("para", paragraph_into_quote),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::QuoteContext,
+        );
+
+        let deeper_quote = "> a\n>> [[one]]";
+        assert_eq!(
+            tokenize(deeper_quote)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    1..deeper_quote.len(),
+                    HostFragment::inline("deep", &deeper_quote[1..]),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::QuoteContext,
+        );
+
+        for supported in [
+            "> quoted [[two]] text",
+            "> first\n> [[two]]",
+            ">> nested [[two]]",
+        ] {
+            let start = supported.find("[[two]]").expect("quoted widget");
+            assert!(
+                tokenize(supported)
+                    .with_host_fragments(vec![HostFragmentSpan::new(
+                        start..start + "[[two]]".len(),
+                        HostFragment::inline("two", "[[two]]"),
+                    )])
+                    .is_ok()
+            );
+        }
+
+        let midline = "x > y";
+        assert!(
+            tokenize(midline)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..midline.len(),
+                    HostFragment::inline("mid", midline),
+                )])
+                .is_ok()
+        );
+
+        let literal = "[[figure]]\n[[code]]\n> literal\n[[/code]]\n[[/figure]]";
+        let opener = "[[figure]]";
+        let closer = "[[/figure]]";
+        let body_start = opener.len();
+        let close_start = literal.find(closer).expect("figure closer");
+        let fragment = HostFragment::block("figure", opener)
+            .with_body(&literal[body_start..close_start])
+            .with_closing_source(closer);
+        assert!(
+            tokenize(literal)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..literal.len(),
+                    fragment,
+                )])
+                .is_ok()
+        );
+
+        let commented = "[[figure]][!--\n> hidden\n--][[/figure]]";
+        let opener = "[[figure]]";
+        let closer = "[[/figure]]";
+        let body_start = opener.len();
+        let close_start = commented.find(closer).expect("figure closer");
+        let fragment = HostFragment::block("figure", opener)
+            .with_body(&commented[body_start..close_start])
+            .with_closing_source(closer);
+        assert!(
+            tokenize(commented)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..commented.len(),
+                    fragment,
+                )])
+                .is_ok()
+        );
+
+        let module = "[[module ListPages]]\n> quoted body\n[[/module]]";
+        let opener = "[[module ListPages]]";
+        let closer = "[[/module]]";
+        let body_start = opener.len();
+        let close_start = module.find(closer).expect("module closer");
+        let fragment = HostFragment::block("module", opener)
+            .with_body(&module[body_start..close_start])
+            .with_closing_source(closer);
+        assert!(
+            tokenize(module)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..module.len(),
+                    fragment,
+                )])
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn binding_rejects_unbound_delayed_children_and_allows_invisible_boundaries() {
         let source = "[[figure]]x[[/figure]]";
         let build = |children| {
@@ -1694,5 +1902,274 @@ mod host_fragment_binding_tests {
             Some(DelayedMarker::HostFragment { range, fragment })
                 if range == &(0..7) && fragment.name == "one"
         ));
+    }
+}
+
+#[cfg(all(test, feature = "html"))]
+mod host_fragment_layout_tests {
+    use super::*;
+    use crate::data::{PageInfo, UserInfo};
+    use crate::layout::Layout;
+    use crate::render::html::{HtmlOutput, HtmlRender};
+    use crate::render::{
+        HostFragmentOutcome, ModuleRenderContext, ModuleRenderer, PageExistenceResolver,
+        Render, ResourcePolicyResolver, UserInfoResolver,
+    };
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        ContainerType, Element, HostFragment, HostFragmentPlacement, Module, SyntaxTree,
+    };
+    use std::sync::Mutex;
+
+    #[derive(Debug, Default)]
+    struct RuntimeHandle {
+        seen: Mutex<Vec<(String, HostFragmentPlacement)>>,
+    }
+
+    impl PageExistenceResolver for RuntimeHandle {
+        fn page_exists(&self, _site: &str, _page: &str) -> bool {
+            false
+        }
+    }
+
+    impl UserInfoResolver for RuntimeHandle {
+        fn user_info(&self, _name: &str) -> Option<UserInfo<'static>> {
+            None
+        }
+    }
+
+    impl ModuleRenderer for RuntimeHandle {
+        fn render_host_fragment(
+            &self,
+            fragment: &HostFragment<'_>,
+            ctx: &mut ModuleRenderContext<'_>,
+        ) -> HostFragmentOutcome {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((fragment.name.to_string(), fragment.placement));
+            ctx.push_style(format!(".host-{}", fragment.name));
+            HostFragmentOutcome::Html(format!(
+                "<span class=\"host-{}\">{}</span>",
+                fragment.name, fragment.name
+            ))
+        }
+    }
+
+    impl ResourcePolicyResolver for RuntimeHandle {}
+
+    fn host_paths(
+        elements: &[Element<'_>],
+        parents: &mut Vec<ContainerType>,
+        paths: &mut Vec<(String, Vec<ContainerType>)>,
+    ) {
+        for element in elements {
+            match element {
+                Element::Container(container) => {
+                    parents.push(container.ctype());
+                    host_paths(container.elements(), parents, paths);
+                    parents.pop();
+                }
+                Element::Module(module) => {
+                    if let Module::HostFragment(fragment) = module.as_ref() {
+                        paths.push((fragment.name.to_string(), parents.clone()));
+                        host_paths(&fragment.children, parents, paths);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn bound_layout(
+        source: &str,
+        literal: &str,
+        layout: Layout,
+    ) -> (
+        SyntaxTree<'static>,
+        Vec<(String, Vec<ContainerType>)>,
+        RuntimeHandle,
+        HtmlOutput,
+    ) {
+        let start = source.find(literal).expect("literal in source");
+        let tokenization = tokenize(source)
+            .with_host_fragments(vec![HostFragmentSpan::new(
+                start..start + literal.len(),
+                HostFragment::inline("timer", literal),
+            )])
+            .expect("valid host fragment binding");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+        let page = PageInfo::dummy();
+        let (tree, errors) = crate::parse(&tokenization, &page, &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+        let tree = tree.to_owned();
+        let mut paths = Vec::new();
+        host_paths(&tree.elements, &mut Vec::new(), &mut paths);
+        let handle = RuntimeHandle::default();
+        let output = HtmlRender.render_with_handle(&tree, &page, &settings, &handle);
+        (tree, paths, handle, output)
+    }
+
+    #[test]
+    fn inline_host_fragment_stays_inside_paragraph_within_span_and_size() {
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            for (source, scope) in [
+                ("before [[span]][[timer]][[/span]]", ContainerType::Span),
+                ("[[size 1em]][[timer]][[/size]]", ContainerType::Size),
+                (
+                    "[[span]]before [[timer]] after[[/span]]",
+                    ContainerType::Span,
+                ),
+                (
+                    "[[size 1em]]before [[timer]] after[[/size]]",
+                    ContainerType::Size,
+                ),
+            ] {
+                let (_tree, paths, handle, output) =
+                    bound_layout(source, "[[timer]]", layout);
+                assert_eq!(
+                    paths,
+                    vec![("timer".to_owned(), vec![ContainerType::Paragraph, scope],)],
+                    "{layout:?} {source:?}",
+                );
+                assert!(
+                    output.body.starts_with("<p>")
+                        && output.body.ends_with("</p>")
+                        && output
+                            .body
+                            .contains("<span class=\"host-timer\">timer</span>"),
+                    "{layout:?} {source:?}: {}",
+                    output.body,
+                );
+                assert_eq!(output.styles, vec![".host-timer".to_owned()]);
+                assert_eq!(
+                    *handle.seen.lock().unwrap(),
+                    vec![("timer".to_owned(), HostFragmentPlacement::Inline)],
+                );
+            }
+
+            let (_tree, paths, handle, output) =
+                bound_layout("before [[timer]] after", "[[timer]]", layout);
+            assert_eq!(
+                paths,
+                vec![("timer".to_owned(), vec![ContainerType::Paragraph])],
+                "{layout:?}",
+            );
+            assert!(
+                output
+                    .body
+                    .contains("before <span class=\"host-timer\">timer</span> after"),
+                "{layout:?}: {}",
+                output.body,
+            );
+            assert_eq!(
+                *handle.seen.lock().unwrap(),
+                vec![("timer".to_owned(), HostFragmentPlacement::Inline)],
+            );
+
+            let references = "[[[missing]]] [[user missing]] [[timer]]";
+            let (_tree, paths, handle, output) =
+                bound_layout(references, "[[timer]]", layout);
+            assert_eq!(
+                paths,
+                vec![("timer".to_owned(), vec![ContainerType::Paragraph])],
+                "{layout:?}",
+            );
+            assert!(
+                output.body.contains("missing")
+                    && output
+                        .body
+                        .contains("<span class=\"host-timer\">timer</span>"),
+                "{layout:?}: {}",
+                output.body,
+            );
+            assert_eq!(
+                *handle.seen.lock().unwrap(),
+                vec![("timer".to_owned(), HostFragmentPlacement::Inline)],
+            );
+        }
+    }
+
+    #[test]
+    fn quoted_inline_host_fragment_stays_inside_blockquote_for_supported_layouts() {
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            let source = "> quoted [[timer]] text";
+            let (_tree, paths, handle, output) =
+                bound_layout(source, "[[timer]]", layout);
+            assert_eq!(
+                paths,
+                vec![(
+                    "timer".to_owned(),
+                    vec![ContainerType::Blockquote, ContainerType::Paragraph],
+                )],
+                "{layout:?}",
+            );
+            assert_eq!(
+                output.body,
+                "<blockquote><p>quoted <span class=\"host-timer\">timer</span> text</p></blockquote>",
+                "{layout:?}",
+            );
+            assert_eq!(output.styles, vec![".host-timer".to_owned()]);
+            assert_eq!(
+                *handle.seen.lock().unwrap(),
+                vec![("timer".to_owned(), HostFragmentPlacement::Inline)],
+            );
+
+            let follow = "> [[timer]]\nnext";
+            let (_tree, paths, handle, output) =
+                bound_layout(follow, "[[timer]]", layout);
+            assert_eq!(
+                paths,
+                vec![(
+                    "timer".to_owned(),
+                    vec![ContainerType::Blockquote, ContainerType::Paragraph],
+                )],
+                "{layout:?}",
+            );
+            let host_at = output
+                .body
+                .find("<span class=\"host-timer\">timer</span>")
+                .expect("host html rendered");
+            let close_at = output.body.find("</blockquote>").expect("blockquote close");
+            let next_at = output.body.find("next").expect("unquoted line");
+            assert!(
+                host_at < close_at && close_at < next_at,
+                "{layout:?}: {}",
+                output.body,
+            );
+            assert_eq!(
+                *handle.seen.lock().unwrap(),
+                vec![("timer".to_owned(), HostFragmentPlacement::Inline)],
+            );
+        }
+    }
+
+    #[test]
+    fn crossing_quote_host_fragment_is_rejected_and_plain_quote_parse_is_unchanged() {
+        let source = "> [[span]]x[[/span]]";
+        for layout in [Layout::Wikidot, Layout::Wikijump] {
+            assert_eq!(
+                tokenize(source)
+                    .with_host_fragments(vec![HostFragmentSpan::new(
+                        0..source.len(),
+                        HostFragment::inline("timer", source),
+                    )])
+                    .unwrap_err(),
+                HostFragmentSpanError::QuoteContext,
+                "{layout:?}",
+            );
+
+            let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+            let page = PageInfo::dummy();
+            let (tree, errors) = crate::parse(&tokenize(source), &page, &settings).into();
+            assert!(errors.is_empty(), "{errors:?}");
+            let output = HtmlRender.render(&tree, &page, &settings);
+            assert!(
+                output.body.starts_with("<blockquote><p>")
+                    && output.body.contains("<span>x</span>")
+                    && output.body.ends_with("</p></blockquote>"),
+                "{layout:?}",
+            );
+        }
     }
 }

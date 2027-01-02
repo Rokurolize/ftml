@@ -10520,9 +10520,9 @@ fn parent_is_block_segment(element: &Element<'_>) -> bool {
         | Element::WikidotBlockFrame { .. }
         | Element::Code(_)
         | Element::Math { .. }
-        | Element::Module(_)
         | Element::Style(_)
         | Element::DefinitionList(_) => true,
+        Element::Module(module) => !module.is_inline_host_fragment(),
         Element::Partial(partial) => matches!(
             partial,
             PartialElement::ListItem(_)
@@ -13253,17 +13253,16 @@ pub(crate) fn split_module_scope_paragraphs(elements: &mut Vec<Element<'_>>) {
     // split such a scope out of a paragraph edge it shares with text.
     fn lone_module_scope(element: &Element<'_>) -> bool {
         match element {
-            Element::Module(_) | Element::Style(_) => true,
+            Element::Module(module) if !module.is_inline_host_fragment() => true,
+            Element::Style(_) => true,
             Element::Container(container)
                 if matches!(
                     container.ctype(),
                     ContainerType::Span | ContainerType::Size
                 ) =>
             {
-                container.elements().iter().any(|child| {
-                    matches!(child, Element::Module(_) | Element::Style(_))
-                        || lone_module_scope(child)
-                }) && container.elements().iter().all(|child| {
+                container.elements().iter().any(lone_module_scope)
+                    && container.elements().iter().all(|child| {
                     lone_module_scope(child)
                         || matches!(child, Element::LineBreak | Element::LineBreaks(_))
                         || matches!(child, Element::Text(text) if text.trim().is_empty())

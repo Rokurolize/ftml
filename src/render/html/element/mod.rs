@@ -922,8 +922,16 @@ pub fn render_element(ctx: &mut HtmlContext, element: &Element) {
         Element::MathInline { latex_source } => render_math_inline(ctx, latex_source),
         Element::EquationReference(name) => render_equation_reference(ctx, name),
         Element::Embed(embed) => render_embed(ctx, embed),
-        Element::Html { .. } => render_html(ctx, element),
-        Element::Iframe { .. } => render_iframe(ctx, element),
+        Element::Html {
+            contents,
+            attributes,
+            index,
+        } => render_html(ctx, contents, attributes, *index),
+        Element::Iframe {
+            url,
+            attributes,
+            source,
+        } => render_iframe(ctx, url, source.as_deref(), attributes),
         Element::Include(include) => render_include(
             ctx,
             &include.location,

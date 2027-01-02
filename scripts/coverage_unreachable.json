@@ -979,26 +979,6 @@
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
     ]
   ],
-  "src/parsing/rule/impls/center.rs": [
-    [
-      536,
-      "wikidot_center_backtracked_div_head",
-      "3bcf0e70fa98f5f9",
-      "php_div_get_attrs deduplicates attribute keys."
-    ],
-    [
-      803,
-      "try_consume_fn",
-      "1e6e5130fe75d145",
-      "The center rule constructs a single paragraph before these layout-specific adjustments."
-    ],
-    [
-      898,
-      "try_consume_fn",
-      "24416a4160349790",
-      "The center rule constructs a single paragraph before these layout-specific adjustments."
-    ]
-  ],
   "src/parsing/rule/impls/color.rs": [
     [
       697,
@@ -1019,26 +999,6 @@
       "match_wikidot_iftags_in_comment",
       "69ec35c391a3599c",
       "iftags closer terminated by pairing scan."
-    ]
-  ],
-  "src/parsing/rule/impls/definition_list.rs": [
-    [
-      313,
-      "split_escape_layout",
-      "2d302419b8fa27a8",
-      "item_count counts a consecutive run of Item variants. take consumes exactly that run after skipping its prefix."
-    ],
-    [
-      1888,
-      "mark_nested_unclosed_term_spans",
-      "26409ba06e6ffaf3",
-      "mark_nested_unclosed_term_spans only pushes InlineSpanOpen indices without mutation."
-    ],
-    [
-      1985,
-      "take_definition_collapsible_body",
-      "14481a647753fe67",
-      "The position predicate permits only Collapsible and Container elements before the indexed mutable match."
     ]
   ],
   "src/parsing/rule/impls/double_angle.rs": [
@@ -1109,26 +1069,6 @@
       "vertical_control_literal_span slices source bounded by closing Token::DoubleDash."
     ]
   ],
-  "src/parsing/rule/impls/url.rs": [
-    [
-      368,
-      "wikidot_url_elements",
-      "8491d46c1d81d7c7",
-      "wikidot_url_elements_rest only returns Elements::Single or Elements::Multiple."
-    ],
-    [
-      380,
-      "wikidot_star_link_fallback",
-      "7b52162fd0fe5d18",
-      "wikidot_url_elements_rest only returns Elements::Single or Elements::Multiple."
-    ],
-    [
-      427,
-      "wikidot_scheme_url",
-      "911994b76ddc177a",
-      "wikidot_url_elements_rest only returns Elements::Single or Elements::Multiple."
-    ]
-  ],
   "src/parsing/token/scanner.rs": [
     [
       712,
@@ -1155,26 +1095,6 @@
       "module_head_comment_starts",
       "d07f23540d159938",
       "at advances only past ASCII space or tab, so source.get(at..) is always Some."
-    ]
-  ],
-  "src/preproc/compatibility.rs": [
-    [
-      150,
-      "ccd_skip_past_literal",
-      "e0a6a6dafe2cdf09",
-      "literal.contains(p) guarantees a range with r.start <= p, so idx >= 1."
-    ],
-    [
-      156,
-      "ccd_skip_past_literal",
-      "c898d82419213fd7",
-      "literal.contains(p) guarantees p < r.end for ranges[idx - 1]."
-    ],
-    [
-      2143,
-      "split_list_item_collapsible_close",
-      "5a4242ee862b60e4",
-      "trimmed.to_ascii_lowercase().ends_with(\"[[/collapsible]]\") succeeded on ASCII closer."
     ]
   ],
   "src/preproc/parser_functions/mod.rs": [
@@ -1235,26 +1155,6 @@
       "render_wikidot_footnote_tier",
       "a0ec566f79284cb3",
       "Inside while loop guarding matches!(contents[index], Element::Text(_))."
-    ]
-  ],
-  "src/render/html/element/iframe.rs": [
-    [
-      37,
-      "iframe_resource",
-      "65fad31a929e7f2a",
-      "Every caller matches Element::Iframe before extracting the authored iframe."
-    ],
-    [
-      216,
-      "html_frame",
-      "aacffaec73deb43b",
-      "The render dispatch and anchor and inline-run searches match Element::Html before resolving the stored block."
-    ],
-    [
-      348,
-      "write_html_frame",
-      "e786cdb4e2b0c8be",
-      "html_frame resolves Default to Hosted, and both frame rendering paths handle Suppress before writing the tag."
     ]
   ],
   "src/tree/mod.rs": [

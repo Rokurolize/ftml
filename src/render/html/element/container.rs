@@ -24,6 +24,7 @@ use super::iframe::{
     render_legacy_iframe, render_wikidot_heading_contents, render_wikidot_inline_html_run,
 };
 use super::prelude::*;
+use crate::render::IframeResource;
 use crate::tree::{
     ColorElement, Container, ContainerType, HtmlTag, WIKIDOT_EMPTY_QUOTE_MARKER,
     WIKIDOT_EMPTY_VALUE_ATTRIBUTE_MARKER, WIKIDOT_FOOTNOTE_LITERAL_DIV_FORMAT_MARKER,
@@ -463,10 +464,21 @@ fn render_container_with(
 /// (opus-med-1 wf-sizespan iframe family).
 fn wikidot_iframe_break_tail<'a, 't>(
     elements: &'a [Element<'t>],
-) -> Option<(&'a [Element<'t>], &'a Element<'t>, &'a [Element<'t>])> {
-    let index = elements
-        .iter()
-        .position(|element| matches!(element, Element::Iframe { .. }))?;
+) -> Option<(&'a [Element<'t>], IframeResource<'a>, &'a [Element<'t>])> {
+    let (index, iframe) = elements.iter().enumerate().find_map(|(index, element)| {
+        let Element::Iframe {
+            url,
+            attributes,
+            source,
+        } = element
+        else {
+            return None;
+        };
+        Some((
+            index,
+            super::iframe::iframe_resource(url, source.as_deref(), attributes),
+        ))
+    })?;
     let tail = &elements[index + 1..];
     let has_break = tail
         .iter()
@@ -475,7 +487,7 @@ fn wikidot_iframe_break_tail<'a, 't>(
         matches!(element, Element::LineBreak | Element::LineBreaks(_))
             || matches!(element, Element::Text(text) if text.trim().is_empty())
     });
-    (has_break && break_only).then_some((&elements[..index], &elements[index], tail))
+    (has_break && break_only).then_some((&elements[..index], iframe, tail))
 }
 
 fn render_wikidot_span_iframe_tail(ctx: &mut HtmlContext, elements: &[Element]) {

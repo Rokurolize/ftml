@@ -280,6 +280,32 @@ fn wikidot_url_has_host(url: &str) -> bool {
         .is_some_and(|(_, rest)| !rest.is_empty())
 }
 
+#[derive(Debug)]
+enum UrlElements<'t> {
+    Single(Element<'t>),
+    Multiple(Vec<Element<'t>>),
+}
+
+impl<'t> From<UrlElements<'t>> for Elements<'t> {
+    fn from(elements: UrlElements<'t>) -> Elements<'t> {
+        match elements {
+            UrlElements::Single(element) => Elements::Single(element),
+            UrlElements::Multiple(elements) => Elements::Multiple(elements),
+        }
+    }
+}
+
+impl<'t> UrlElements<'t> {
+    fn with_prefix(self, first: Element<'t>) -> Elements<'t> {
+        let mut elements = vec![first];
+        match self {
+            Self::Single(element) => elements.push(element),
+            Self::Multiple(mut rest) => elements.append(&mut rest),
+        }
+        Elements::Multiple(elements)
+    }
+}
+
 fn wikidot_url_elements<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Elements<'t>, ParseError> {
@@ -351,15 +377,9 @@ fn wikidot_url_elements<'r, 't>(
         comments,
     )?;
     if !literal_star {
-        return Ok(rest);
+        return Ok(rest.into());
     }
-    let mut elements = vec![text!("*")];
-    match rest {
-        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
-        Elements::Single(element) => elements.push(element),
-        Elements::Multiple(mut rest) => elements.append(&mut rest),
-    }
-    Ok(Elements::Multiple(elements))
+    Ok(rest.with_prefix(text!("*")))
 }
 
 pub(super) fn wikidot_star_link_fallback<'r, 't>(
@@ -375,13 +395,7 @@ pub(super) fn wikidot_star_link_fallback<'r, 't>(
     let rest =
         wikidot_url_elements_rest(parser, source, start, start, end, true, Vec::new())
             .ok()?;
-    let mut elements = vec![text!("[")];
-    match rest {
-        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
-        Elements::Single(element) => elements.push(element),
-        Elements::Multiple(mut rest) => elements.append(&mut rest),
-    }
-    Some(ok!(Elements::Multiple(elements)))
+    Some(ok!(rest.with_prefix(text!("["))))
 }
 
 fn wikidot_scheme_url<'r, 't>(
@@ -398,9 +412,10 @@ fn wikidot_scheme_url<'r, 't>(
         let comments = Vec::new();
         parser.step()?;
 
-        return ok!(wikidot_url_elements_rest(
-            parser, source, start, start, end, false, comments
-        )?);
+        let rest = wikidot_url_elements_rest(
+            parser, source, start, start, end, false, comments,
+        )?;
+        return ok!(rest);
     }
 
     let Some(url_start) = glued_scheme_url_start(source, start, end) else {
@@ -412,13 +427,7 @@ fn wikidot_scheme_url<'r, 't>(
     let rest = wikidot_url_elements_rest(
         parser, source, start, url_start, end, false, comments,
     )?;
-    let mut elements = vec![text!(&source[start..url_start])];
-    match rest {
-        Elements::None => unreachable!("wikidot_url_elements_rest never returns None"),
-        Elements::Single(element) => elements.push(element),
-        Elements::Multiple(mut rest) => elements.append(&mut rest),
-    }
-    ok!(Elements::Multiple(elements))
+    ok!(rest.with_prefix(text!(&source[start..url_start])))
 }
 
 const GLUED_SCHEME_NAMES: [(&str, &str); 13] = [
@@ -486,7 +495,7 @@ fn wikidot_url_elements_rest<'r, 't>(
     mut end: usize,
     starred: bool,
     mut comments: Vec<std::ops::Range<usize>>,
-) -> Result<Elements<'t>, ParseError> {
+) -> Result<UrlElements<'t>, ParseError> {
     let preceded_by_left_bracket = start
         .checked_sub(1)
         .and_then(|index| source.as_bytes().get(index).copied())
@@ -852,7 +861,7 @@ fn wikidot_url_elements_rest<'r, 't>(
         } else {
             url
         };
-        return Ok(Elements::Single(Element::Text(literal)));
+        return Ok(UrlElements::Single(Element::Text(literal)));
     }
     let mut pipe_backslash_cut = None;
     let mut position = url.len();
@@ -928,9 +937,9 @@ fn wikidot_url_elements_rest<'r, 't>(
     }
 
     Ok(if elements.len() == 1 {
-        Elements::Single(elements.pop().unwrap())
+        UrlElements::Single(elements.pop().unwrap())
     } else {
-        Elements::Multiple(elements)
+        UrlElements::Multiple(elements)
     })
 }
 
@@ -2286,7 +2295,7 @@ mod targeted_tests {
         let elements =
             wikidot_url_elements_rest(&mut parser, source, 0, 0, 0, true, Vec::new())
                 .expect("starred rawold stop should return literal text");
-        assert_eq!(elements, Elements::Single(text!("*")));
+        assert_eq!(Elements::from(elements), Elements::Single(text!("*")));
     }
 
     #[test]
@@ -2317,7 +2326,7 @@ mod targeted_tests {
         )
         .expect("bibliography URL should consume");
         assert!(matches!(
-            elements,
+            Elements::from(elements),
             Elements::Multiple(ref list)
                 if matches!(list.first(), Some(Element::Link { .. }))
         ));

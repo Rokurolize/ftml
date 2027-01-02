@@ -108,10 +108,18 @@ pub(super) fn render_wikidot_paragraph_anchor_iframe(
     else {
         return false;
     };
-    let [frame @ Element::Iframe { .. }] = elements.as_slice() else {
+    let [
+        Element::Iframe {
+            url,
+            attributes: iframe_attributes,
+            source,
+        },
+    ] = elements.as_slice()
+    else {
         return false;
     };
-    let iframe = super::iframe::iframe_resource(frame);
+    let iframe =
+        super::iframe::iframe_resource(url, source.as_deref(), iframe_attributes);
     let outcome = super::iframe::iframe_disposition(ctx, iframe);
     if outcome != crate::render::EmbedPolicyOutcome::Default {
         super::embed::render_embed_override(ctx, outcome);
@@ -164,16 +172,25 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
     else {
         return false;
     };
-    let Some(html_index) = elements
+    let Some((html_index, html_contents, html_attributes, html_block_index)) = elements
         .iter()
-        .position(|element| matches!(element, Element::Html { .. }))
+        .enumerate()
+        .find_map(|(index, element)| match element {
+            Element::Html {
+                contents,
+                attributes,
+                index: block_index,
+            } => Some((index, contents, attributes, *block_index)),
+            _ => None,
+        })
     else {
         return false;
     };
     let (pre, from_html) = elements.split_at(html_index);
-    let (output, html_attributes) = super::iframe::html_frame(ctx, &from_html[0]);
     let href = wikidot_anchor_href(ctx, attributes);
-    if output == crate::render::HtmlBlockOutput::Suppress {
+    let Some(output) =
+        super::iframe::html_frame(ctx, html_contents, html_attributes, html_block_index)
+    else {
         ctx.html().tag("p").inner(|ctx| {
             let mut anchor = ctx.html().a();
             write_wikidot_anchor_attributes(
@@ -190,7 +207,7 @@ pub(super) fn render_wikidot_paragraph_anchor_html(
             super::render_elements(ctx, rest);
         });
         return true;
-    }
+    };
     let tail = &from_html[1..];
     let target = *target;
 

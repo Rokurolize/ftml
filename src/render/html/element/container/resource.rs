@@ -298,7 +298,14 @@ fn plan_resource<'a>(
 ) -> Option<PlannedResource<'a>> {
     crate::work::record_work(1);
     let output = match element {
-        Element::Iframe { .. } => resolve_iframe_output(ctx, element),
+        Element::Iframe {
+            url,
+            attributes,
+            source,
+        } => resolve_iframe_output(
+            ctx,
+            super::super::iframe::iframe_resource(url, source.as_deref(), attributes),
+        ),
         Element::Embed(embed) => match embed.as_ref() {
             Embed::Candidate(candidate) => resolve_embed_candidate(ctx, candidate),
             Embed::Iframe { url, html } => resolve_serialized_iframe(ctx, url, html),

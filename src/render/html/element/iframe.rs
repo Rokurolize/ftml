@@ -21,24 +21,21 @@
 use super::embed::EmbedOutput;
 use super::prelude::*;
 use crate::render::{
-    EmbedPolicyOutcome, HtmlBlockOutput, HtmlBlockResource, IframeResource,
+    DirectIframe, EmbedPolicyOutcome, HtmlBlockOutput, HtmlBlockResource, IframeResource,
 };
 use crate::tree::{AttributeMap, Element};
 use crate::url::normalize_href;
 use std::borrow::Cow;
+use std::num::NonZeroUsize;
 
-pub(super) fn iframe_resource<'a>(element: &'a Element<'a>) -> IframeResource<'a> {
-    let Element::Iframe {
-        url,
-        attributes,
-        source,
-    } = element
-    else {
-        unreachable!()
-    };
+pub(super) fn iframe_resource<'a>(
+    url: &'a Cow<'a, str>,
+    source: Option<&'a Cow<'a, str>>,
+    attributes: &'a AttributeMap<'a>,
+) -> IframeResource<'a> {
     IframeResource {
         url,
-        source: source.as_deref().map(AsRef::as_ref),
+        source: source.map(AsRef::as_ref),
         attributes,
     }
 }
@@ -74,15 +71,20 @@ pub(super) fn iframe_disposition(
     }
 }
 
-pub fn render_iframe(ctx: &mut HtmlContext, element: &Element<'_>) {
-    resolve_iframe_output(ctx, element).render(ctx, false);
+pub fn render_iframe<'a>(
+    ctx: &mut HtmlContext,
+    url: &'a Cow<'a, str>,
+    source: Option<&'a Cow<'a, str>>,
+    attributes: &'a AttributeMap<'a>,
+) {
+    let iframe = iframe_resource(url, source, attributes);
+    resolve_iframe_output(ctx, iframe).render(ctx, false);
 }
 
 pub(super) fn resolve_iframe_output<'a>(
     ctx: &HtmlContext,
-    element: &'a Element<'a>,
+    iframe: IframeResource<'a>,
 ) -> EmbedOutput<'a> {
-    let iframe = iframe_resource(element);
     EmbedOutput::from_override(iframe_disposition(ctx, iframe))
         .unwrap_or(EmbedOutput::Iframe(iframe))
 }
@@ -106,7 +108,7 @@ pub(super) fn write_iframe(ctx: &mut HtmlContext, iframe: IframeResource<'_>) {
 
 pub(super) fn render_legacy_iframe(
     ctx: &mut HtmlContext,
-    frame: &Element<'_>,
+    frame: IframeResource<'_>,
     tail: &[Element],
 ) {
     match resolve_iframe_output(ctx, frame) {
@@ -161,38 +163,62 @@ pub(super) fn render_wikidot_heading_contents(
     ctx: &mut HtmlContext,
     elements: &[Element],
 ) {
-    let first_iframe = elements
-        .iter()
-        .position(|element| matches!(element, Element::Iframe { .. }));
-    if let Some(index) = first_iframe {
+    let first_iframe =
+        elements
+            .iter()
+            .enumerate()
+            .find_map(|(index, element)| match element {
+                Element::Iframe {
+                    url,
+                    attributes,
+                    source,
+                } => Some((index, iframe_resource(url, source.as_deref(), attributes))),
+                _ => None,
+            });
+    if let Some((index, iframe)) = first_iframe {
         let prefix_start = ctx.buffer().len();
         render_elements(ctx, &elements[..index]);
         let tail = &elements[index + 1..];
         if ctx.buffer()[prefix_start..].contains("<span") {
             render_elements(ctx, &elements[index..]);
         } else {
-            render_legacy_iframe(ctx, &elements[index], tail);
+            render_legacy_iframe(ctx, iframe, tail);
         }
     } else {
         render_elements(ctx, elements);
     }
 }
 
-pub fn render_html(ctx: &mut HtmlContext, element: &Element<'_>) {
-    render_html_with_tail(ctx, element, &[]);
+pub fn render_html<'a>(
+    ctx: &mut HtmlContext,
+    contents: &'a str,
+    attributes: &'a AttributeMap<'a>,
+    index: Option<NonZeroUsize>,
+) {
+    render_html_with_tail(ctx, contents, attributes, index, &[]);
 }
 
 pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element]) {
     let mut index = 0usize;
     while index < elements.len() {
         match &elements[index] {
-            element @ Element::Html { .. } => {
+            Element::Html {
+                contents,
+                attributes,
+                index: block_index,
+            } => {
                 let rest = &elements[index + 1..];
                 let next_html = rest
                     .iter()
                     .position(|element| matches!(element, Element::Html { .. }))
                     .unwrap_or(rest.len());
-                render_html_with_tail(ctx, element, &rest[..next_html]);
+                render_html_with_tail(
+                    ctx,
+                    contents,
+                    attributes,
+                    *block_index,
+                    &rest[..next_html],
+                );
                 index += 1 + next_html;
             }
             _ => {
@@ -203,18 +229,18 @@ pub fn render_wikidot_inline_html_run(ctx: &mut HtmlContext, elements: &[Element
     }
 }
 
+pub(super) enum HtmlFrame {
+    Hosted(String),
+    Isolated { srcdoc: String },
+    Direct(DirectIframe),
+}
+
 pub(super) fn html_frame<'a>(
     ctx: &HtmlContext,
-    element: &'a Element<'a>,
-) -> (HtmlBlockOutput, &'a AttributeMap<'a>) {
-    let Element::Html {
-        contents,
-        attributes,
-        index,
-    } = element
-    else {
-        unreachable!()
-    };
+    contents: &'a str,
+    attributes: &'a AttributeMap<'a>,
+    index: Option<NonZeroUsize>,
+) -> Option<HtmlFrame> {
     let placeholder_offsets: Vec<usize> = if ctx.layout().legacy() {
         attributes
             .get()
@@ -230,16 +256,15 @@ pub(super) fn html_frame<'a>(
         Vec::new()
     };
     let resource = HtmlBlockResource {
-        index: *index,
+        index,
         contents,
         attributes,
         code_placeholder_offsets: &placeholder_offsets,
     };
-    let output = match ctx.resource_policy().resolve_html_block(
-        resource,
-        ctx.info(),
-        ctx.settings(),
-    ) {
+    match ctx
+        .resource_policy()
+        .resolve_html_block(resource, ctx.info(), ctx.settings())
+    {
         HtmlBlockOutput::Default => {
             let url = if ctx.layout().legacy() {
                 ctx.handle()
@@ -247,11 +272,13 @@ pub(super) fn html_frame<'a>(
             } else {
                 ctx.handle().post_html(ctx.info(), contents)
             };
-            HtmlBlockOutput::Hosted(url)
+            Some(HtmlFrame::Hosted(url))
         }
-        output => output,
-    };
-    (output, attributes)
+        HtmlBlockOutput::Hosted(url) => Some(HtmlFrame::Hosted(url)),
+        HtmlBlockOutput::Isolated { srcdoc } => Some(HtmlFrame::Isolated { srcdoc }),
+        HtmlBlockOutput::Direct(frame) => Some(HtmlFrame::Direct(frame)),
+        HtmlBlockOutput::Suppress => None,
+    }
 }
 
 fn write_html_block_iframe_attributes(
@@ -289,12 +316,17 @@ fn write_html_block_iframe_attributes(
     }
 }
 
-fn render_html_with_tail(ctx: &mut HtmlContext, element: &Element, tail: &[Element]) {
-    let (output, attributes) = html_frame(ctx, element);
-    if output == HtmlBlockOutput::Suppress {
+fn render_html_with_tail<'a>(
+    ctx: &mut HtmlContext,
+    contents: &'a str,
+    attributes: &'a AttributeMap<'a>,
+    index: Option<NonZeroUsize>,
+    tail: &[Element],
+) {
+    let Some(output) = html_frame(ctx, contents, attributes, index) else {
         render_wikidot_iframe_tail(ctx, tail);
         return;
-    }
+    };
     let legacy = ctx.layout().legacy();
     let mut iframe = ctx.html().iframe();
     write_html_frame(&mut iframe, &output, attributes, legacy);
@@ -305,12 +337,12 @@ fn render_html_with_tail(ctx: &mut HtmlContext, element: &Element, tail: &[Eleme
 
 fn write_html_frame(
     iframe: &mut super::super::builder::HtmlBuilderTag<'_, '_, '_, '_, '_>,
-    output: &HtmlBlockOutput,
+    output: &HtmlFrame,
     attributes: &AttributeMap,
     legacy: bool,
 ) {
     let (key, value) = match output {
-        HtmlBlockOutput::Hosted(src) => {
+        HtmlFrame::Hosted(src) => {
             let src = normalize_href(src, None);
             if legacy {
                 write_html_block_iframe_attributes(iframe, "src", &src, attributes);
@@ -319,11 +351,11 @@ fn write_html_frame(
             }
             return;
         }
-        HtmlBlockOutput::Isolated { srcdoc } => {
+        HtmlFrame::Isolated { srcdoc } => {
             iframe.attr_quoted("sandbox", "");
             ("srcdoc", srcdoc.as_str())
         }
-        HtmlBlockOutput::Direct(frame) => {
+        HtmlFrame::Direct(frame) => {
             if let Some(src) = &frame.src {
                 iframe.attr_quoted("src", src);
             }
@@ -345,7 +377,6 @@ fn write_html_frame(
             }
             return;
         }
-        _ => unreachable!(),
     };
     if legacy {
         write_html_block_iframe_attributes(iframe, key, value, attributes);
@@ -357,7 +388,7 @@ fn write_html_frame(
 
 pub(super) fn render_html_iframe_open(
     ctx: &mut HtmlContext,
-    output: &HtmlBlockOutput,
+    output: &HtmlFrame,
     attributes: &AttributeMap,
 ) {
     let mut iframe = ctx.html().iframe();

@@ -2517,50 +2517,6 @@
       "elements[anchor_idx] already matched Element::Anchor above."
     ]
   ],
-  "src/parsing/rule/impls/bold.rs": [
-    [
-      379,
-      "understrike_tail_marker",
-      "9c59e34077257978",
-      "classify_tail_gap handles Blank separately before calling understrike_tail_marker."
-    ],
-    [
-      762,
-      "stampable_container",
-      "a1da5d419ec38524",
-      "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
-    ],
-    [
-      764,
-      "stampable_container",
-      "4d38a089c5ce3f51",
-      "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
-    ],
-    [
-      776,
-      "stampable_container_mut",
-      "8ecd97bf2cdfe26e",
-      "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
-    ],
-    [
-      778,
-      "stampable_container_mut",
-      "6312cd8fb5949e42",
-      "stampable_container_index accepts a single container or locates a container in Multiple. Consumers preserve its slot and variant."
-    ],
-    [
-      1164,
-      "mark_format_stop_at_list",
-      "ae15317bb52a4ed1",
-      "color stop-at-list attrs matched above."
-    ],
-    [
-      1279,
-      "mark_format_stop_at_list",
-      "74524c4b382d26e9",
-      "The immutable stop-at-list search already found this container before the matching mutable search."
-    ]
-  ],
   "src/parsing/rule/impls/center.rs": [
     [
       536,

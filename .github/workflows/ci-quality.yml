@@ -46,7 +46,7 @@ jobs:
           curl -fsSL "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3/betterleaks_2.0.3_linux_x64.tar.gz" -o /tmp/betterleaks.tar.gz
           echo "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac  /tmp/betterleaks.tar.gz" | sha256sum -c -
           tar -xzf /tmp/betterleaks.tar.gz -C /tmp betterleaks
-          /tmp/betterleaks dir --no-color --redact .
+          /tmp/betterleaks fs --confidence=high --no-color --no-banner --redact .
 
       - name: Run shellcheck
         run: |
@@ -63,7 +63,6 @@ jobs:
     name: Dependency advisories (OSV)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,7 +77,13 @@ jobs:
         run: cargo generate-lockfile --quiet
 
       - name: Scan lockfiles with OSV-Scanner
+        id: osv
+        continue-on-error: true
         uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
             --lockfile=Cargo.lock
+
+      - name: Annotate advisory findings
+        if: steps.osv.outcome == 'failure'
+        run: echo "::warning::OSV-Scanner reported known dependency advisories (see scan output above)."

@@ -723,14 +723,12 @@ fn segment_ends_in_blockquote(elements: &[Element<'_>]) -> bool {
 fn innermost_blockquote_elements<'a, 't>(
     elements: &'a mut Vec<Element<'t>>,
 ) -> Option<&'a mut Vec<Element<'t>>> {
-    if !segment_ends_in_blockquote(elements) {
+    let Some(Element::Container(container)) = elements.last_mut() else {
+        return None;
+    };
+    if container.ctype() != ContainerType::Blockquote {
         return None;
     }
-    let Element::Container(container) =
-        elements.last_mut().expect("segment ends in blockquote")
-    else {
-        unreachable!();
-    };
     let nested = container.elements_mut();
     if segment_ends_in_blockquote(nested) {
         return innermost_blockquote_elements(nested);
@@ -1069,20 +1067,18 @@ fn cleanup_step_up_quoted_ul_close(elements: &mut [Element<'_>], scored: bool) -
         return false;
     };
     let tail = &item_elements[bq_idx + 1..];
-    if tail.is_empty()
-        || !tail
-            .iter()
-            .all(|element| matches!(element, Element::Text(_)))
-    {
+    if tail.is_empty() {
         return false;
     }
-    let mut joined = String::new();
-    for element in tail {
+    let Some(joined) = tail.iter().try_fold(String::new(), |mut joined, element| {
         let Element::Text(text) = element else {
-            unreachable!("tail elements verified as Text");
+            return None;
         };
         joined.push_str(text);
-    }
+        Some(joined)
+    }) else {
+        return false;
+    };
     if !joined.trim().eq_ignore_ascii_case("[[/ul]]") {
         return false;
     }
@@ -2236,41 +2232,32 @@ fn apply_literal_close_merge<'t>(
         && state.depths.len() == merge_len + 1
         && row_elements_are_plain_text(elements)
         && depth >= merge_depth
-        && state
-            .depths
-            .last()
-            .is_some_and(|(paired_tag, _, paired_row)| {
-                *paired_tag + 1 == merge_depth
-                    && paired_row.elements.iter().all(|element| {
-                        matches!(element, Element::LineBreak | Element::LineBreaks(_))
-                    })
-            })
-        && state
-            .depths
+        && let [.., (closer_tag, _, closer_row), (paired_tag, _, paired_row)] =
+            state.depths.as_slice()
+        && *paired_tag + 1 == merge_depth
+        && paired_row
+            .elements
             .iter()
-            .rev()
-            .nth(1)
-            .is_some_and(|(closer_tag, _, closer_row)| {
-                *closer_tag + 1 == merge_depth
-                    && closer_row.paragraph_safe
-                    && row_is_bare_literal_li_close(closer_row)
-            })
+            .all(|element| matches!(element, Element::LineBreak | Element::LineBreaks(_)))
+        && *closer_tag + 1 == merge_depth
+        && closer_row.paragraph_safe
+        && row_is_bare_literal_li_close(closer_row)
     {
         if depth == merge_depth && paragraph_safe {
-            let _ = state.depths.pop();
-            let Some((_, _, closer_row)) = state.depths.pop() else {
-                unreachable!("two depths verified above");
-            };
-            let mut merged = Vec::new();
-            for element in closer_row.elements {
-                if !matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
-                    merged.push(element);
+            let closer_index = state.depths.len().saturating_sub(2);
+            if let Some((_, _, closer_row)) = state.depths.get_mut(closer_index) {
+                let mut merged = Vec::new();
+                for element in std::mem::take(&mut closer_row.elements) {
+                    if !matches!(element, Element::LineBreak | Element::LineBreaks(_)) {
+                        merged.push(element);
+                    }
                 }
+                merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
+                merged.append(elements);
+                *elements = merged;
+                *paragraph_split = None;
+                state.depths.truncate(closer_index);
             }
-            merged.push(Element::Text(std::borrow::Cow::Borrowed(" ")));
-            merged.append(elements);
-            *elements = merged;
-            *paragraph_split = None;
         } else if depth == merge_depth + 1
             && let Some((_, _, closer_row)) = state.depths.iter_mut().rev().nth(1)
         {
@@ -3123,12 +3110,9 @@ fn finalize_quote_run<'r, 't>(
     {
         last.0 += 1;
     }
-    let mut result = ok!(false; elements, state.errors);
-    let Ok(success) = &mut result else {
-        unreachable!("ok macro always returns Ok");
-    };
-    success.paragraph_split = Some(split_counts);
-    result
+    let mut result = ParseSuccess::new(elements.into(), state.errors, false);
+    result.paragraph_split = Some(split_counts);
+    Ok(result)
 }
 
 fn try_consume_fn<'r, 't>(
@@ -3227,12 +3211,9 @@ fn wikidot_unquoted_quote_footnote_tail(
     }
 
     let closer_end = closer + "[[/footnote]]".len();
-    let Some(tail) =
-        source.get(closer_end..parser.current().span_end().min(source.len()))
-    else {
-        unreachable!("footnote closer span verified above");
-    };
-    !tail.is_empty() && !tail.contains(['\n', '\r'])
+    source
+        .get(closer_end..parser.current().span_end().min(source.len()))
+        .is_some_and(|tail| !tail.is_empty() && !tail.contains(['\n', '\r']))
 }
 
 fn wikidot_div_close_ahead<'r, 't>(parser: &Parser<'r, 't>) -> bool {
@@ -4102,20 +4083,16 @@ fn unwrap_lead_paragraph_before_tail_explicit_list(
     if list_idx == 0 {
         return elements;
     }
-    let is_lead_paragraph = matches!(
-        &elements[list_idx - 1],
-        Element::Container(container)
-            if container.ctype() == ContainerType::Paragraph
-                && matches!(container.elements().last(), Some(Element::LineBreak))
-    );
-    if !is_lead_paragraph {
+    let Element::Container(container) = &mut elements[list_idx - 1] else {
+        return elements;
+    };
+    if container.ctype() != ContainerType::Paragraph
+        || !matches!(container.elements().last(), Some(Element::LineBreak))
+    {
         return elements;
     }
-    let Element::Container(mut container) = elements.remove(list_idx - 1) else {
-        unreachable!("lead paragraph checked above");
-    };
-    let mut inner = Vec::new();
-    std::mem::swap(&mut inner, container.elements_mut());
+    let inner = std::mem::take(container.elements_mut());
+    elements.remove(list_idx - 1);
     elements.splice(list_idx - 1..list_idx - 1, inner);
     elements
 }
@@ -4365,11 +4342,10 @@ fn demote_indented_list_row(row: &mut NativeQuoteRow<'_>) {
         }
     });
     let mut taken = std::mem::take(&mut row.elements);
-    let item_elements = match taken.as_slice() {
-        [Element::List { .. }] | [Element::List { .. }, Element::LineBreak] => {
-            let Element::List { mut items, .. } = taken.remove(0) else {
-                unreachable!()
-            };
+    let item_elements = match taken.as_mut_slice() {
+        [Element::List { items, .. }]
+        | [Element::List { items, .. }, Element::LineBreak] => {
+            let mut items = std::mem::take(items);
             if items.len() == 1 {
                 match items.remove(0) {
                     ListItem::Elements { elements, .. } => Some(elements),
@@ -4454,6 +4430,26 @@ fn quote_row_indent(source: &str, content_start: usize) -> usize {
     }
 }
 
+fn can_insert_native_list_item(items: &[ListItem<'_>], depth: usize) -> bool {
+    if depth == 0 {
+        return true;
+    }
+    match items.last() {
+        Some(ListItem::Elements { elements, .. }) => match elements.last() {
+            Some(Element::List { items, .. }) => {
+                can_insert_native_list_item(items, depth - 1)
+            }
+            _ => true,
+        },
+        Some(ListItem::SubList { element }) => match element.as_ref() {
+            Element::List { items, .. } => can_insert_native_list_item(items, depth - 1),
+            _ => false,
+        },
+        None => true,
+    }
+}
+
+#[cfg(test)]
 fn insert_native_list_item<'t>(
     list: &mut Element<'t>,
     depth: usize,
@@ -4463,6 +4459,15 @@ fn insert_native_list_item<'t>(
     let Element::List { items, .. } = list else {
         return false;
     };
+    insert_native_list_item_items(items, depth, ltype, elements)
+}
+
+fn insert_native_list_item_items<'t>(
+    items: &mut Vec<ListItem<'t>>,
+    depth: usize,
+    ltype: ListType,
+    elements: Vec<Element<'t>>,
+) -> bool {
     if depth == 0 {
         items.push(ListItem::Elements {
             attributes: AttributeMap::new(),
@@ -4475,38 +4480,46 @@ fn insert_native_list_item<'t>(
             elements: last_elements,
             ..
         }) => {
-            if !matches!(last_elements.last(), Some(Element::List { .. })) {
+            if let Some(Element::List { items, .. }) = last_elements.last_mut() {
+                insert_native_list_item_items(items, depth - 1, ltype, elements)
+            } else {
+                let mut sub_items = Vec::new();
+                let inserted = insert_native_list_item_items(
+                    &mut sub_items,
+                    depth - 1,
+                    ltype,
+                    elements,
+                );
                 last_elements.push(Element::List {
                     ltype,
-                    items: Box::new(Vec::new()),
+                    items: Box::new(sub_items),
                     attributes: AttributeMap::new(),
                     wikidot_explicit_block: false,
                     wikidot_marker_head_spawn: false,
                     wikidot_unclosed: false,
                 });
+                inserted
             }
-            let sublist = last_elements.last_mut().expect("sublist exists");
-            insert_native_list_item(sublist, depth - 1, ltype, elements)
         }
-        Some(ListItem::SubList { element: sublist }) => {
-            insert_native_list_item(sublist, depth - 1, ltype, elements)
-        }
+        Some(ListItem::SubList { element: sublist }) => match sublist.as_mut() {
+            Element::List { items, .. } => {
+                insert_native_list_item_items(items, depth - 1, ltype, elements)
+            }
+            _ => false,
+        },
         None => {
-            let mut sublist = Element::List {
-                ltype,
-                items: Box::new(Vec::new()),
-                attributes: AttributeMap::new(),
-                wikidot_explicit_block: false,
-                wikidot_marker_head_spawn: false,
-                wikidot_unclosed: false,
-            };
+            let mut sub_items = Vec::new();
             let inserted =
-                insert_native_list_item(&mut sublist, depth - 1, ltype, elements);
-            if !inserted {
-                unreachable!("fresh Element::List always accepts nested item");
-            }
+                insert_native_list_item_items(&mut sub_items, depth - 1, ltype, elements);
             items.push(ListItem::SubList {
-                element: Box::new(sublist),
+                element: Box::new(Element::List {
+                    ltype,
+                    items: Box::new(sub_items),
+                    attributes: AttributeMap::new(),
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: false,
+                    wikidot_unclosed: false,
+                }),
             });
             inserted
         }
@@ -4521,20 +4534,11 @@ fn merge_native_list_rows<'t>(
         return false;
     }
     let depth = current.indent.saturating_sub(previous.indent);
-    let Some(previous_list) = native_list_element(previous) else {
+    let Some((previous_type, previous_items)) = native_list_element(previous) else {
         return false;
     };
-    let Element::List {
-        ltype: previous_type,
-        ..
-    } = &*previous_list
-    else {
-        unreachable!();
-    };
-    let previous_type = *previous_type;
-    let previous_ends_with_empty_block = matches!(
-        previous_list,
-        Element::List { items, .. } if items.last().is_some_and(|item| match item {
+    let previous_ends_with_empty_block =
+        previous_items.last().is_some_and(|item| match item {
             ListItem::Elements { elements, .. } => elements.iter().any(|element| {
                 matches!(element, Element::Collapsible { .. })
                     || matches!(
@@ -4548,40 +4552,39 @@ fn merge_native_list_rows<'t>(
                     )
             }),
             _ => false,
-        })
-    );
+        });
     if previous_ends_with_empty_block {
         return false;
     }
-    let Some(current_list) = native_list_element(current) else {
+    let Some((current_type, current_items)) = native_list_element(current) else {
         return false;
     };
-    let Element::List {
-        ltype: current_type,
-        items: current_items,
-        ..
-    } = current_list
-    else {
-        unreachable!();
-    };
-    let current_type = *current_type;
     if depth == 0 && previous_type != current_type {
         return false;
     }
     if current_items.len() != 1 {
         return false;
     }
-    let Some(ListItem::Elements { elements, .. }) = current_items.pop() else {
+    let ListItem::Elements { elements, .. } = &mut current_items[0] else {
         return false;
     };
-    insert_native_list_item(previous_list, depth, current_type, *elements)
+    if !can_insert_native_list_item(previous_items, depth) {
+        return false;
+    }
+    let elements = std::mem::take(elements);
+    current_items.clear();
+    insert_native_list_item_items(previous_items, depth, current_type, *elements);
+    true
 }
 
-fn row_is_definition_list_row(row: &NativeQuoteRow<'_>) -> bool {
-    matches!(
-        row.elements.as_slice(),
-        [Element::DefinitionList(_)] | [Element::DefinitionList(_), Element::LineBreak]
-    )
+fn row_definition_list_items<'a, 't>(
+    row: &'a mut NativeQuoteRow<'t>,
+) -> Option<&'a mut Vec<crate::tree::DefinitionListItem<'t>>> {
+    match row.elements.as_mut_slice() {
+        [Element::DefinitionList(items)]
+        | [Element::DefinitionList(items), Element::LineBreak] => Some(items),
+        _ => None,
+    }
 }
 
 /// Merges a definition-list quote row into the previous row when both are
@@ -4599,59 +4602,55 @@ fn merge_native_definition_list_rows<'t>(
     if current.indent != previous.indent {
         return false;
     }
-    if !row_is_definition_list_row(previous) || !row_is_definition_list_row(current) {
+    let Some(previous_items) = row_definition_list_items(previous) else {
         return false;
-    }
-    let previous_ends_with_empty_block = match previous.elements.first() {
-        Some(Element::DefinitionList(items)) => items.last().is_some_and(|item| {
-            item.value_elements.iter().any(|element| {
-                matches!(element, Element::Collapsible { .. })
-                    || matches!(
-                        element,
-                        Element::Container(container)
-                            if container.ctype() == ContainerType::Div
-                    )
-                    || matches!(
-                        element,
-                        Element::Partial(PartialElement::WikidotBlockOpen(_))
-                    )
-            })
-        }),
-        _ => unreachable!(),
     };
+    let Some(current_items) = row_definition_list_items(current) else {
+        return false;
+    };
+    let previous_ends_with_empty_block = previous_items.last().is_some_and(|item| {
+        item.value_elements.iter().any(|element| {
+            matches!(element, Element::Collapsible { .. })
+                || matches!(
+                    element,
+                    Element::Container(container)
+                        if container.ctype() == ContainerType::Div
+                )
+                || matches!(
+                    element,
+                    Element::Partial(PartialElement::WikidotBlockOpen(_))
+                )
+        })
+    });
     if previous_ends_with_empty_block {
         return false;
     }
-    let current_items = match current.elements.first_mut() {
-        Some(Element::DefinitionList(items)) => std::mem::take(items),
-        _ => unreachable!(),
-    };
-    match previous.elements.first_mut() {
-        Some(Element::DefinitionList(items)) => {
-            items.extend(current_items);
-            true
-        }
-        _ => unreachable!(),
-    }
+    let current_items = std::mem::take(current_items);
+    previous_items.extend(current_items);
+    true
 }
 
 fn native_list_element<'a, 't>(
     row: &'a mut NativeQuoteRow<'t>,
-) -> Option<&'a mut Element<'t>> {
+) -> Option<(ListType, &'a mut Vec<ListItem<'t>>)> {
     match row.elements.as_mut_slice() {
         [
             Element::List {
+                ltype,
+                items,
                 wikidot_explicit_block: false,
                 ..
             },
         ]
         | [
             Element::List {
+                ltype,
+                items,
                 wikidot_explicit_block: false,
                 ..
             },
             Element::LineBreak,
-        ] => row.elements.first_mut(),
+        ] => Some((*ltype, items)),
         _ => None,
     }
 }
@@ -5154,54 +5153,53 @@ fn normalize_wikidot_scored_anchor_quote_rows<'t>(
         if wikidot_row_ends_with_list_or_deflist(&depths[i].2.elements) {
             // 1a: list/deflist item ends with scored [[a_]] followed by a plain
             // continuation row (possibly across blank `>`/`> ` rows).
-            let item_ends_scored =
-                wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
-                    .is_some_and(|item_elems| {
-                        wikidot_elements_end_with_scored_anchor(item_elems)
-                    });
-            if item_ends_scored {
-                let mut j = i + 1;
-                while j < depths.len()
-                    && depths[j].0 == d
-                    && (depths[j].2.kind.is_empty_spaced()
-                        || depths[j].2.kind.is_empty_space_padded())
+            let mut tail = depths.split_off(i + 1);
+            let mut extended = false;
+            if let Some(target) = wikidot_last_list_or_deflist_item_mut(
+                &mut depths[i].2.elements,
+            )
+            .filter(|item_elems| wikidot_elements_end_with_scored_anchor(item_elems))
+            {
+                let mut j = 0;
+                while j < tail.len()
+                    && tail[j].0 == d
+                    && (tail[j].2.kind.is_empty_spaced()
+                        || tail[j].2.kind.is_empty_space_padded())
                 {
                     j += 1;
                 }
-                if j < depths.len()
-                    && depths[j].0 == d
-                    && wikidot_row_is_plain_inline_continuation(&depths[j].2)
+                if j < tail.len()
+                    && tail[j].0 == d
+                    && wikidot_row_is_plain_inline_continuation(&tail[j].2)
                 {
-                    let mut cont_elems =
-                        depths.drain((i + 1)..=j).next_back().unwrap().2.elements;
+                    let mut cont_elems = tail.drain(..=j).next_back().unwrap().2.elements;
                     while matches!(cont_elems.last(), Some(Element::LineBreak)) {
                         cont_elems.pop();
                     }
-                    let Some(target) =
-                        wikidot_last_list_or_deflist_item_mut(&mut depths[i].2.elements)
-                    else {
-                        unreachable!("scored list item verified above");
-                    };
                     target.extend(cont_elems);
                     // If an empty `>` row now separates this list from another
                     // native list of the same type (rc300-03), drop the empty
                     // row so merge_adjacent_native_list_rows merges them.
-                    if i + 2 < depths.len()
-                        && depths[i + 1].0 == d
-                        && depths[i + 1].2.kind.is_empty_spaced()
-                        && depths[i + 2].0 == d
+                    if tail.len() > 1
+                        && tail[0].0 == d
+                        && tail[0].2.kind.is_empty_spaced()
+                        && tail[1].0 == d
                         && matches!(
-                            depths[i + 2].2.elements.first(),
+                            tail[1].2.elements.first(),
                             Some(Element::List {
                                 wikidot_explicit_block: false,
                                 ..
                             })
                         )
                     {
-                        depths.remove(i + 1);
+                        tail.remove(0);
                     }
-                    continue;
+                    extended = true;
                 }
+            }
+            depths.extend(tail);
+            if extended {
+                continue;
             }
 
             // 1b: list/deflist followed directly by a row starting with scored [[a_]]
@@ -5314,21 +5312,25 @@ fn split_wikidot_unquoted_scored_anchor_void_block<'t>(
     if !has_unquoted_continuation {
         return false;
     }
-    let Some(anchor_idx) = elements.iter().enumerate().position(|(i, el)| {
-        matches!(el, Element::Anchor { elements, .. } if elements.is_empty())
-            && matches!(elements.get(i + 1), Some(Element::Delayed(_)))
-            && matches!(
-                elements.get(i + 2),
-                Some(Element::HorizontalRule | Element::ClearFloat(_))
-            )
-    }) else {
+    let Some((anchor_idx, anchor_attrs, anchor_target)) =
+        elements.iter().enumerate().find_map(|(i, el)| match el {
+            Element::Anchor {
+                elements: anchor_elements,
+                attributes,
+                target,
+            } if anchor_elements.is_empty()
+                && matches!(elements.get(i + 1), Some(Element::Delayed(_)))
+                && matches!(
+                    elements.get(i + 2),
+                    Some(Element::HorizontalRule | Element::ClearFloat(_))
+                ) =>
+            {
+                Some((i, attributes.clone(), *target))
+            }
+            _ => None,
+        })
+    else {
         return false;
-    };
-    let (anchor_attrs, anchor_target) = match &elements[anchor_idx] {
-        Element::Anchor {
-            attributes, target, ..
-        } => (attributes.clone(), *target),
-        _ => unreachable!(),
     };
     let tail: Vec<Element<'t>> = elements.drain(anchor_idx + 1..).collect();
     for el in tail {
@@ -6351,6 +6353,10 @@ mod coverage_tests {
         append_prose_to_tab_segment(&mut segments, vec![text!("prose")]);
 
         assert!(innermost_blockquote_elements(&mut vec![text!("plain")]).is_none());
+        assert!(
+            innermost_blockquote_elements(&mut vec![paragraph(vec![text!("plain")])])
+                .is_none()
+        );
         let mut nested = vec![bq_container(vec![bq_container(vec![text!("deep")])])];
         let target = innermost_blockquote_elements(&mut nested);
         assert!(target.is_some());
@@ -6439,6 +6445,22 @@ mod coverage_tests {
         };
         let mut elements = vec![list];
         assert!(cleanup_step_up_quoted_ul_close(&mut elements, false));
+
+        let mut elements = vec![Element::List {
+            ltype: ListType::Bullet,
+            attributes: AttributeMap::new(),
+            items: Box::new(vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![
+                    bq_container(vec![text!("q")]),
+                    Element::LineBreak,
+                ]),
+            }]),
+            wikidot_explicit_block: true,
+            wikidot_unclosed: false,
+            wikidot_marker_head_spawn: false,
+        }];
+        assert!(!cleanup_step_up_quoted_ul_close(&mut elements, false));
 
         with_parser_mut("[[ul]]", |parser| {
             let mut depths = Vec::new();
@@ -6756,7 +6778,7 @@ mod helper_coverage_tests {
             vec![text!("nested")],
         ));
 
-        let mut sublist = simple_list(ListType::Bullet, vec![]);
+        let sublist = simple_list(ListType::Bullet, vec![]);
         let mut list = list_element(
             false,
             ListType::Bullet,
@@ -6770,7 +6792,29 @@ mod helper_coverage_tests {
             ListType::Bullet,
             vec![text!("deep")],
         ));
-        let _ = &mut sublist;
+        let mut malformed = list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(text!("malformed")),
+            }],
+        );
+        assert!(!insert_native_list_item(
+            &mut malformed,
+            1,
+            ListType::Bullet,
+            vec![text!("blocked")],
+        ));
+        assert_eq!(
+            malformed,
+            list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::SubList {
+                    element: Box::new(text!("malformed")),
+                }],
+            )
+        );
     }
 
     #[test]
@@ -6833,6 +6877,217 @@ mod helper_coverage_tests {
         assert!(!merge_native_definition_list_rows(
             &mut previous,
             &mut current
+        ));
+    }
+
+    #[test]
+    fn merge_native_list_rows_preserves_rows_when_insertion_invalid() {
+        let mut previous = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(text!("malformed")),
+            }],
+        )]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+        current.indent = previous.indent + 1;
+        let previous_before = previous.elements.clone();
+        let current_before = current.elements.clone();
+        assert!(!merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(previous.elements, previous_before);
+        assert_eq!(current.elements, current_before);
+
+        let mut previous = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![
+                    text!("root"),
+                    list_element(
+                        false,
+                        ListType::Bullet,
+                        vec![ListItem::SubList {
+                            element: Box::new(text!("malformed")),
+                        }],
+                    ),
+                ]),
+            }],
+        )]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("deep")])]);
+        current.indent = previous.indent + 2;
+        let previous_before = previous.elements.clone();
+        let current_before = current.elements.clone();
+        assert!(!merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(previous.elements, previous_before);
+        assert_eq!(current.elements, current_before);
+    }
+
+    #[test]
+    fn merge_native_list_rows_descends_existing_sublists() {
+        let mut previous = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(simple_list(ListType::Bullet, vec![text!("inner")])),
+            }],
+        )]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+        current.indent = previous.indent + 1;
+        assert!(merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(
+            current.elements,
+            vec![list_element(false, ListType::Bullet, Vec::new())]
+        );
+        assert_eq!(
+            previous.elements,
+            vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::SubList {
+                    element: Box::new(list_element(
+                        false,
+                        ListType::Bullet,
+                        vec![
+                            ListItem::Elements {
+                                attributes: AttributeMap::new(),
+                                elements: Box::new(vec![text!("inner")]),
+                            },
+                            ListItem::Elements {
+                                attributes: AttributeMap::new(),
+                                elements: Box::new(vec![text!("next")]),
+                            },
+                        ],
+                    )),
+                }],
+            )]
+        );
+
+        let mut previous =
+            quote_row(vec![list_element(false, ListType::Bullet, Vec::new())]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+        current.indent = previous.indent + 1;
+        assert!(merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(
+            current.elements,
+            vec![list_element(false, ListType::Bullet, Vec::new())]
+        );
+        assert_eq!(
+            previous.elements,
+            vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::SubList {
+                    element: Box::new(
+                        simple_list(ListType::Bullet, vec![text!("next")],)
+                    ),
+                }],
+            )]
+        );
+
+        let mut previous = quote_row(vec![list_element(
+            false,
+            ListType::Bullet,
+            vec![ListItem::Elements {
+                attributes: AttributeMap::new(),
+                elements: Box::new(vec![
+                    text!("root"),
+                    simple_list(ListType::Bullet, vec![text!("inner")]),
+                ]),
+            }],
+        )]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+        current.indent = previous.indent + 1;
+        assert!(merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(
+            previous.elements,
+            vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![
+                        text!("root"),
+                        list_element(
+                            false,
+                            ListType::Bullet,
+                            vec![
+                                ListItem::Elements {
+                                    attributes: AttributeMap::new(),
+                                    elements: Box::new(vec![text!("inner")]),
+                                },
+                                ListItem::Elements {
+                                    attributes: AttributeMap::new(),
+                                    elements: Box::new(vec![text!("next")]),
+                                },
+                            ],
+                        ),
+                    ]),
+                }],
+            )]
+        );
+    }
+
+    #[test]
+    fn merge_native_list_rows_handles_deep_nesting() {
+        let mut previous =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("root")])]);
+        let mut current =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("deep")])]);
+        current.indent = previous.indent + 3;
+        assert!(merge_native_list_rows(&mut previous, &mut current));
+        assert_eq!(
+            current.elements,
+            vec![list_element(false, ListType::Bullet, Vec::new())]
+        );
+        assert_eq!(
+            previous.elements,
+            vec![list_element(
+                false,
+                ListType::Bullet,
+                vec![ListItem::Elements {
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![
+                        text!("root"),
+                        list_element(
+                            false,
+                            ListType::Bullet,
+                            vec![ListItem::SubList {
+                                element: Box::new(list_element(
+                                    false,
+                                    ListType::Bullet,
+                                    vec![ListItem::SubList {
+                                        element: Box::new(simple_list(
+                                            ListType::Bullet,
+                                            vec![text!("deep")],
+                                        )),
+                                    }],
+                                )),
+                            }],
+                        ),
+                    ]),
+                }],
+            )]
+        );
+    }
+
+    #[test]
+    fn merge_native_list_rows_merges_many_rows_into_long_list() {
+        let mut previous =
+            quote_row(vec![simple_list(ListType::Bullet, vec![text!("item")])]);
+        for _ in 0..2_000 {
+            let mut current =
+                quote_row(vec![simple_list(ListType::Bullet, vec![text!("next")])]);
+            assert!(merge_native_list_rows(&mut previous, &mut current));
+        }
+        assert!(matches!(
+            previous.elements.as_slice(),
+            [Element::List { items, .. }] if items.len() == 2_001
         ));
     }
 
@@ -6911,6 +7166,16 @@ mod helper_coverage_tests {
             list_element(true, ListType::Bullet, Vec::new()),
         ]);
         assert!(matches!(unwrapped.first(), Some(Element::Text(_))));
+        let unchanged = unwrap_lead_paragraph_before_tail_explicit_list(vec![
+            text!("lead"),
+            list_element(true, ListType::Bullet, Vec::new()),
+        ]);
+        assert!(matches!(unchanged.first(), Some(Element::Text(_))));
+        let unchanged = unwrap_lead_paragraph_before_tail_explicit_list(vec![
+            paragraph(vec![text!("lead")]),
+            list_element(true, ListType::Bullet, Vec::new()),
+        ]);
+        assert!(matches!(unchanged.first(), Some(Element::Container(_))));
 
         let residual = unwrap_residual_run_paragraphs(vec![
             paragraph(vec![text!(">")]),
@@ -8718,5 +8983,38 @@ mod targeted_blockquote_batch5_tests {
             let tokenization = crate::tokenize(source);
             let _ = crate::parse(&tokenization, &page_info, &settings);
         }
+    }
+
+    #[test]
+    fn blockquote_scored_anchor_void_block_direct() {
+        let anchor = Element::Anchor {
+            elements: Box::new(Vec::new()),
+            attributes: AttributeMap::new(),
+            target: Some(crate::tree::AnchorTarget::Same),
+        };
+        let mut elements = vec![
+            anchor.clone(),
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            Element::HorizontalRule,
+        ];
+        let mut escaped = Vec::new();
+        assert!(split_wikidot_unquoted_scored_anchor_void_block(
+            &mut elements,
+            &mut escaped,
+            "quoted\nplain",
+        ));
+        assert!(matches!(elements.as_slice(), [Element::Anchor { .. }]));
+        assert!(matches!(escaped.as_slice(), [Element::HorizontalRule]));
+
+        let mut elements = vec![
+            anchor,
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            text!("tail"),
+        ];
+        assert!(!split_wikidot_unquoted_scored_anchor_void_block(
+            &mut elements,
+            &mut Vec::new(),
+            "quoted\nplain",
+        ));
     }
 }

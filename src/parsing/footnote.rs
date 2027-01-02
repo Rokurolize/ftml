@@ -247,34 +247,24 @@ fn merge_trailing_one_item_list<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     let mut changed = false;
     for element in original {
         crate::work::record_work(1);
-        let can_merge = matches!(
-            (&element, elements.last()),
+        match (element, elements.last_mut()) {
             (
                 Element::List { items, ltype, .. },
                 Some(Element::List {
                     ltype: previous,
                     wikidot_explicit_block: true,
+                    items: previous_items,
                     ..
-                })
+                }),
             ) if items.len() == 1
-                && ltype == previous
-                && one_item_list_is_quote_residue(items)
-        );
-        if can_merge {
-            let Element::List { items, .. } = element else {
-                unreachable!("element was a one-item list");
-            };
-            let Some(Element::List {
-                items: previous, ..
-            }) = elements.last_mut()
-            else {
-                unreachable!("previous element was a list");
-            };
-            previous.extend(*items);
-            changed = true;
-            continue;
+                && ltype == *previous
+                && one_item_list_is_quote_residue(&items) =>
+            {
+                previous_items.extend(*items);
+                changed = true;
+            }
+            (element, _) => elements.push(element),
         }
-        elements.push(element);
     }
     changed
 }
@@ -401,15 +391,12 @@ pub(crate) fn merge_wikidot_split_inline_marker_paragraphs(
             index += 1;
             continue;
         };
-        if !matches!(elements.get(index + 1), Some(Element::Text(_))) {
+        if let Some(Element::Text(text)) = elements.get_mut(index + 1) {
+            text.to_mut().insert_str(0, &marker);
+            elements.remove(index);
+        } else {
             index += 1;
-            continue;
         }
-        elements.remove(index);
-        let Element::Text(text) = &mut elements[index] else {
-            unreachable!();
-        };
-        text.to_mut().insert_str(0, &marker);
     }
 }
 
@@ -506,7 +493,9 @@ pub(crate) fn repair_wikidot_literal_real_div_geometry(elements: &mut Vec<Elemen
     }
 }
 
-fn marked_blank_footnote_span(element: &Element<'_>) -> Option<bool> {
+fn marked_blank_footnote_span_mut<'a, 't>(
+    element: &'a mut Element<'t>,
+) -> Option<(&'a mut Box<Container<'t>>, bool)> {
     let Element::Container(container) = element else {
         return None;
     };
@@ -519,7 +508,8 @@ fn marked_blank_footnote_span(element: &Element<'_>) -> Option<bool> {
     {
         return None;
     }
-    Some(container.attributes().get().contains_key("id"))
+    let has_id = container.attributes().get().contains_key("id");
+    Some((container, has_id))
 }
 
 fn strip_blank_span_marker(container: &mut Container<'_>) {
@@ -539,11 +529,8 @@ pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>
             let mut remove_positions = Vec::new();
             for (child_index, child) in container.elements_mut().iter_mut().enumerate() {
                 crate::work::record_work(1);
-                let Some(has_id) = marked_blank_footnote_span(child) else {
+                let Some((span, has_id)) = marked_blank_footnote_span_mut(child) else {
                     continue;
-                };
-                let Element::Container(span) = child else {
-                    unreachable!();
                 };
                 strip_blank_span_marker(span);
                 if has_id {
@@ -563,11 +550,7 @@ pub(crate) fn repair_wikidot_blank_footnote_spans(elements: &mut Vec<Element<'_>
             elements.insert(index, span);
             index += 1;
         }
-        let remove_unwrapped = matches!(
-            elements.get(index),
-            Some(element) if marked_blank_footnote_span(element) == Some(false)
-        );
-        if remove_unwrapped {
+        if let Some((_, false)) = marked_blank_footnote_span_mut(&mut elements[index]) {
             elements.remove(index);
             continue;
         }
@@ -819,26 +802,20 @@ fn mark_bare_tail_after_empty_footnote_block(
     if footer_index + 1 >= elements.len() {
         return;
     }
-    let bare_tail = matches!(
-        &elements[footer_index],
+    if let [
         Element::FootnoteBlock {
             wikidot_tail_attached: true,
             ..
-        }
-    ) && matches!(
-        &elements[footer_index + 1],
-        Element::Container(container) if container.ctype() == ContainerType::Paragraph
-    );
-    if !bare_tail {
-        return;
+        },
+        Element::Container(container),
+    ] = &mut elements[footer_index..=footer_index + 1]
+        && container.ctype() == ContainerType::Paragraph
+    {
+        container.attributes_mut().insert(
+            crate::tree::WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER,
+            Cow::Borrowed(""),
+        );
     }
-    let Element::Container(container) = &mut elements[footer_index + 1] else {
-        unreachable!("the marked element was checked as a paragraph");
-    };
-    container.attributes_mut().insert(
-        crate::tree::WIKIDOT_EMPTY_FOOTNOTE_TAIL_BARE_MARKER,
-        Cow::Borrowed(""),
-    );
 }
 
 struct ElementFrame<'t> {
@@ -1131,11 +1108,13 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
     while let Some((element, contains)) = iter.next() {
         crate::work::record_work(1);
         let Element::FootnoteBlock {
+            title,
+            hide,
+            wikidot_wrappers,
             wikidot_inline_prefix,
             wikidot_inline_suffix,
             wikidot_tail_attached,
             wikidot_head_attached,
-            ..
         } = element
         else {
             output.push(element);
@@ -1155,17 +1134,15 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             output.pop();
             output_contains.pop();
             let _ = iter.next();
-            let mut block = element;
-            let Element::FootnoteBlock {
-                wikidot_inline_prefix,
-                wikidot_inline_suffix,
-                ..
-            } = &mut block
-            else {
-                unreachable!();
+            let block = Element::FootnoteBlock {
+                title,
+                hide,
+                wikidot_wrappers,
+                wikidot_inline_prefix: false,
+                wikidot_inline_suffix: false,
+                wikidot_tail_attached,
+                wikidot_head_attached,
             };
-            *wikidot_inline_prefix = false;
-            *wikidot_inline_suffix = false;
             output.push(Element::Container(Box::new(Container::new(
                 ContainerType::Div,
                 vec![block],
@@ -1206,11 +1183,19 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
             output_contains.push(false);
         }
         let prev_is_table = matches!(output.last(), Some(Element::Table(_)));
-        output.push(element);
+        output.push(Element::FootnoteBlock {
+            title,
+            hide,
+            wikidot_wrappers,
+            wikidot_inline_prefix,
+            wikidot_inline_suffix,
+            wikidot_tail_attached,
+            wikidot_head_attached,
+        });
         output_contains.push(true);
         if wikidot_tail_attached
             && prev_is_table
-            && iter.peek().is_some_and(|(next, _)| {
+            && let Some((Element::Container(container), _)) = iter.next_if(|(next, _)| {
                 matches!(
                     next,
                     Element::Container(container)
@@ -1222,9 +1207,6 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
                 )
             })
         {
-            let Some((Element::Container(container), _)) = iter.next() else {
-                unreachable!();
-            };
             output.push(Element::LineBreak);
             output_contains.push(false);
             for child in Vec::<Element<'_>>::from(*container) {
@@ -1235,7 +1217,7 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
         }
         if wikidot_inline_suffix
             && wikidot_tail_attached
-            && iter.peek().is_some_and(|(next, _)| {
+            && let Some((Element::Container(container), _)) = iter.next_if(|(next, _)| {
                 matches!(
                     next,
                     Element::Container(container)
@@ -1243,9 +1225,6 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
                 )
             })
         {
-            let Some((Element::Container(container), _)) = iter.next() else {
-                unreachable!();
-            };
             output.push(Element::LineBreak);
             output_contains.push(false);
             output.push(Element::LineBreak);
@@ -1269,10 +1248,7 @@ fn normalize_block_sequence(elements: &mut Vec<Element<'_>>, contains: &mut Vec<
     *contains = output_contains;
 }
 
-fn is_sole_literal_div_open_paragraph(element: &Element<'_>) -> bool {
-    let Element::Container(container) = element else {
-        return false;
-    };
+fn is_sole_literal_div_open_container(container: &Container<'_>) -> bool {
     if container.ctype() != ContainerType::Paragraph
         || !container.attributes().get().is_empty()
     {
@@ -1293,6 +1269,10 @@ fn is_sole_literal_div_open_paragraph(element: &Element<'_>) -> bool {
         && text.eq_ignore_ascii_case("[[div]]")
 }
 
+fn is_sole_literal_div_open_paragraph(element: &Element<'_>) -> bool {
+    matches!(element, Element::Container(container) if is_sole_literal_div_open_container(container))
+}
+
 fn is_literal_div_close_element(element: &Element<'_>) -> bool {
     match element {
         Element::Text(text) => text.eq_ignore_ascii_case("[[/div]]"),
@@ -1304,40 +1284,58 @@ fn repair_wikidot_inline_div_eref_and_bib<'t>(elements: &mut Vec<Element<'t>>) {
     let mut index = 0;
     while index < elements.len() {
         // #2759 Case 2: [[div]][[eref m1]][[/div]] split across <p>[[div]]</p> + EquationReference + Text("[[/div]]")
-        if is_sole_literal_div_open_paragraph(&elements[index])
-            && matches!(elements.get(index + 1), Some(Element::EquationReference(_)))
-        {
-            let mut take_end = index + 2;
-            while matches!(
-                elements.get(take_end),
-                Some(Element::Text(_) | Element::EquationReference(_))
-            ) {
-                take_end += 1;
+        if matches!(elements.get(index + 1), Some(Element::EquationReference(_))) {
+            let mut slot = Element::LineBreak;
+            std::mem::swap(&mut slot, &mut elements[index]);
+            match slot {
+                Element::Container(mut container)
+                    if is_sole_literal_div_open_container(&container) =>
+                {
+                    let mut take_end = index + 2;
+                    while matches!(
+                        elements.get(take_end),
+                        Some(Element::Text(_) | Element::EquationReference(_))
+                    ) {
+                        take_end += 1;
+                    }
+                    let tail: Vec<_> = elements.drain(index + 1..take_end).collect();
+                    container.elements_mut().extend(tail);
+                    elements[index] = Element::Container(container);
+                    index += 1;
+                    continue;
+                }
+                other => {
+                    elements[index] = other;
+                }
             }
-            let tail: Vec<_> = elements.drain(index + 1..take_end).collect();
-            let Element::Container(container) = &mut elements[index] else {
-                unreachable!();
-            };
-            container.elements_mut().extend(tail);
-            index += 1;
-            continue;
         }
 
         // #2762 Case 3a: <p>[[div]][[bibliography]]<br /></p> before <dl>
-        if matches!(elements.get(index + 1), Some(Element::DefinitionList(_)))
-            && let Element::Container(container) = &elements[index]
-            && container.ctype() == ContainerType::Paragraph
-            && matches!(container.elements().last(), Some(Element::LineBreak))
-            && paragraph_contains_literal_bibliography(container.elements())
-        {
-            let Element::Container(container) = elements.remove(index) else {
-                unreachable!();
-            };
-            let children: Vec<_> = (*container).into();
-            let len = children.len();
-            elements.splice(index..index, children);
-            index += len;
-            continue;
+        if matches!(elements.get(index + 1), Some(Element::DefinitionList(_))) {
+            let mut slot = Element::LineBreak;
+            std::mem::swap(&mut slot, &mut elements[index]);
+            match slot {
+                Element::Container(container)
+                    if container.ctype() == ContainerType::Paragraph
+                        && matches!(
+                            container.elements().last(),
+                            Some(Element::LineBreak)
+                        )
+                        && paragraph_contains_literal_bibliography(
+                            container.elements(),
+                        ) =>
+                {
+                    elements.remove(index);
+                    let children: Vec<_> = (*container).into();
+                    let len = children.len();
+                    elements.splice(index..index, children);
+                    index += len;
+                    continue;
+                }
+                other => {
+                    elements[index] = other;
+                }
+            }
         }
 
         // #2762 Case 3b: </dl> followed by <span><br />[[/bibliography]]</span>
@@ -1389,34 +1387,34 @@ fn span_starts_with_literal_bibliography_close(elements: &[Element<'_>]) -> bool
 
 fn remove_empty_inline_blocks(elements: &mut Vec<Element<'_>>) -> bool {
     let mut output = Vec::with_capacity(elements.len());
-    let mut footnote_after_hyphen = false;
+    let mut pending_hyphen = None;
     let mut removed_any = false;
 
     for mut element in elements.drain(..) {
         crate::work::record_work(1);
         if matches!(element, Element::FootnoteBlock { .. }) {
             removed_any = true;
-            footnote_after_hyphen =
-                matches!(output.last(), Some(Element::Text(text)) if text.ends_with('-'));
+            if pending_hyphen.is_none()
+                && matches!(output.last(), Some(Element::Text(text)) if text.ends_with('-'))
+            {
+                pending_hyphen = output.pop();
+            }
             continue;
         }
 
-        if footnote_after_hyphen {
+        if let Some(Element::Text(mut text)) = pending_hyphen.take() {
             let rest = match &element {
-                Element::Text(text) => text.strip_prefix('-').map(str::to_owned),
+                Element::Text(next) => next.strip_prefix('-').map(str::to_owned),
                 _ => None,
             };
             if let Some(rest) = rest {
-                let Some(Element::Text(text)) = output.last_mut() else {
-                    unreachable!("last element was checked above");
-                };
                 let mut value = text.to_string();
                 value.pop();
                 value.push('\u{2014}');
-                *text = Cow::Owned(value);
+                text = Cow::Owned(value);
                 element = Element::Text(Cow::Owned(rest));
             }
-            footnote_after_hyphen = false;
+            output.push(Element::Text(text));
         }
 
         match &mut element {
@@ -1764,56 +1762,30 @@ fn hoist_list_footnote_block<'t>(
     (first_list, Some((footer, after_elements)))
 }
 
-enum HoistTrim {
-    Pop,
-    TrimSpace,
-    Paragraph,
-    Stop,
-}
-
-fn hoist_trim_kind(element: &Element<'_>) -> HoistTrim {
-    match element {
-        Element::LineBreak => HoistTrim::Pop,
-        Element::Container(container)
-            if container.ctype() == ContainerType::Paragraph =>
-        {
-            HoistTrim::Paragraph
-        }
-        Element::Text(text) if text.chars().all(char::is_whitespace) => HoistTrim::Pop,
-        Element::Text(text) if text.ends_with([' ', '\t']) => HoistTrim::TrimSpace,
-        _ => HoistTrim::Stop,
-    }
-}
-
 fn trim_hoisted_before(elements: &mut Vec<Element<'_>>) {
     loop {
-        let kind = elements
-            .last()
-            .map(hoist_trim_kind)
-            .unwrap_or(HoistTrim::Stop);
-        match kind {
-            HoistTrim::Pop => {
+        match elements.last_mut() {
+            Some(Element::LineBreak) => {
                 elements.pop();
             }
-            HoistTrim::TrimSpace => {
-                let Some(Element::Text(text)) = elements.last_mut() else {
-                    unreachable!("hoist_trim_kind TrimSpace matches Element::Text");
-                };
+            Some(Element::Text(text)) if text.chars().all(char::is_whitespace) => {
+                elements.pop();
+            }
+            Some(Element::Text(text)) if text.ends_with([' ', '\t']) => {
                 let trimmed = text.trim_end_matches([' ', '\t']).to_owned();
                 *text = Cow::Owned(trimmed);
                 break;
             }
-            HoistTrim::Paragraph => {
-                let Some(Element::Container(mut container)) = elements.pop() else {
-                    unreachable!();
-                };
+            Some(Element::Container(container))
+                if container.ctype() == ContainerType::Paragraph =>
+            {
                 trim_hoisted_before(container.elements_mut());
-                if !container.elements().is_empty() {
-                    elements.push(Element::Container(container));
+                if container.elements().is_empty() {
+                    elements.pop();
                 }
                 break;
             }
-            HoistTrim::Stop => break,
+            _ => break,
         }
     }
 }
@@ -2542,26 +2514,18 @@ mod targeted_footnote_helpers_tests {
         ];
         repair_wikidot_blank_footnote_spans(&mut elements);
 
-        assert!(matches!(
-            hoist_trim_kind(&Element::LineBreak),
-            HoistTrim::Pop
-        ));
-        assert!(matches!(
-            hoist_trim_kind(&paragraph(Vec::new())),
-            HoistTrim::Paragraph
-        ));
-        assert!(matches!(
-            hoist_trim_kind(&Element::Text(cow!("  "))),
-            HoistTrim::Pop
-        ));
-        assert!(matches!(
-            hoist_trim_kind(&Element::Text(cow!("x "))),
-            HoistTrim::TrimSpace
-        ));
-        assert!(matches!(
-            hoist_trim_kind(&Element::Text(cow!("x"))),
-            HoistTrim::Stop
-        ));
+        let mut elements = vec![Element::LineBreak];
+        trim_hoisted_before(&mut elements);
+        assert!(elements.is_empty());
+        let mut elements = vec![paragraph(Vec::new())];
+        trim_hoisted_before(&mut elements);
+        assert!(elements.is_empty());
+        let mut elements = vec![Element::Text(cow!("  "))];
+        trim_hoisted_before(&mut elements);
+        assert!(elements.is_empty());
+        let mut elements = vec![Element::Text(cow!("x"))];
+        trim_hoisted_before(&mut elements);
+        assert_eq!(elements, vec![Element::Text(cow!("x"))]);
         let mut elements = vec![Element::Text(cow!("x "))];
         trim_hoisted_before(&mut elements);
         assert_eq!(elements, vec![Element::Text(cow!("x"))]);
@@ -2859,6 +2823,13 @@ mod targeted_footnote_helpers_tests {
         ];
         repair_wikidot_inline_div_eref_and_bib(&mut elements);
         assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            paragraph(vec![Element::Text(cow!("plain"))]),
+            Element::EquationReference(cow!("x")),
+        ];
+        repair_wikidot_inline_div_eref_and_bib(&mut elements);
+        assert_eq!(elements.len(), 2);
 
         let mut paragraph_el = vec![paragraph(vec![Element::Text(cow!(" x "))])];
         trim_hoisted_before(&mut paragraph_el);

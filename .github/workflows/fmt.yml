@@ -23,7 +23,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Fetch the pull-request base for the agent text policy
         run: git fetch --depth=1 origin "+${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}:refs/remotes/ci/pr-base"
@@ -96,8 +98,9 @@ jobs:
 
       - name: Check out Wikijump contract sources
         if: steps.select.outputs.needed == 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: Rokurolize/wikijump
           ref: develop
           path: wikijump
@@ -125,7 +128,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Select verification checks
         id: select
@@ -149,12 +154,12 @@ jobs:
 
       - name: Install mold linker
         if: steps.select.outputs.selected == '1'
-        uses: rui314/setup-mold@v1
+        uses: rui314/setup-mold@994fdadcbca47d3bda98b229de2e82f050bd4bdf # v1
         with:
           mold-version: "3.1.0"
           make-default: false
 
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         if: steps.select.outputs.selected == '1'
 
       - name: Run selected verification checks
@@ -168,8 +173,10 @@ jobs:
     if: github.event_name == 'merge_group' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           cache: false
           components: rustfmt

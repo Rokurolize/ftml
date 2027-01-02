@@ -450,19 +450,16 @@ impl<'r, 't> Parser<'r, 't> {
             if probe.current().span_start() >= pairing_end {
                 break;
             }
-            if probe.current().token == Token::InputEnd
-                || probe.at_hard_body_end_boundary()
+            if probe.at_hard_body_end_boundary()
                 || (probe.discarding_hidden_body() && probe.at_hidden_body_boundary())
                 || (same_line
                     && matches!(
                         probe.current().token,
                         Token::LineBreak | Token::ParagraphBreak
                     ))
+                || probe.step().is_err()
             {
                 return false;
-            }
-            if probe.step().is_err() {
-                unreachable!();
             }
         }
         if probe.current().span_start() != pairing_end
@@ -473,18 +470,9 @@ impl<'r, 't> Parser<'r, 't> {
             return false;
         }
 
-        if probe.step().is_err() {
-            unreachable!();
-        }
-        loop {
-            match probe.current().token {
-                Token::RightBlock | Token::RightLink => break,
-                Token::InputEnd => unreachable!("pairing_end verified closer"),
-                _ => {
-                    if probe.step().is_err() {
-                        unreachable!();
-                    }
-                }
+        while probe.step().is_ok() {
+            if matches!(probe.current().token, Token::RightBlock | Token::RightLink) {
+                break;
             }
         }
         if probe.step().is_err() {

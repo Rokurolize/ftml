@@ -679,32 +679,39 @@ impl BodyEndBoundary {
 }
 
 impl<'r, 't> Parser<'r, 't> {
-    pub(crate) fn at_wikidot_row_absorb_div_close(&self) -> bool {
+    fn wikidot_row_absorb_div_close_probe(&self) -> Option<Parser<'r, 't>> {
         if self.current().token != Token::LeftBlockEnd
             || !self.wikidot_row_absorb_div_close()
         {
-            return false;
+            return None;
         }
         let mut probe = self.clone();
         if probe.step().is_err() {
-            return false;
+            return None;
         }
         let mut name = String::new();
         loop {
             match probe.current().token {
                 Token::RightBlock => break,
                 Token::InputEnd | Token::ParagraphBreak | Token::RightLink => {
-                    return false;
+                    return None;
                 }
                 _ => {
                     name.push_str(probe.current_slice());
                     if probe.step().is_err() {
-                        return false;
+                        return None;
                     }
                 }
             }
         }
-        name.eq_ignore_ascii_case("div")
+        if !name.eq_ignore_ascii_case("div") {
+            return None;
+        }
+        Some(probe)
+    }
+
+    pub(crate) fn at_wikidot_row_absorb_div_close(&self) -> bool {
+        self.wikidot_row_absorb_div_close_probe().is_some()
     }
 
     pub(crate) fn wikidot_row_absorb_stray_break_run(
@@ -728,26 +735,10 @@ impl<'r, 't> Parser<'r, 't> {
                 return None;
             }
         }
-        if !probe.at_wikidot_row_absorb_div_close() {
+        let Some(mut probe) = probe.wikidot_row_absorb_div_close_probe() else {
             return None;
-        }
+        };
         probe.step().ok();
-        loop {
-            match probe.current().token {
-                Token::RightBlock => {
-                    probe.step().ok();
-                    break;
-                }
-                Token::InputEnd | Token::ParagraphBreak | Token::RightLink => {
-                    unreachable!("row-absorb div close already verified RightBlock");
-                }
-                _ => {
-                    if probe.step().is_err() {
-                        unreachable!();
-                    }
-                }
-            }
-        }
         while probe.current().token == Token::Whitespace {
             if probe.step().is_err() {
                 return None;
@@ -780,26 +771,10 @@ impl<'r, 't> Parser<'r, 't> {
         if probe.step().is_err() {
             return false;
         }
-        if !probe.at_wikidot_row_absorb_div_close() {
+        let Some(mut probe) = probe.wikidot_row_absorb_div_close_probe() else {
             return false;
-        }
+        };
         probe.step().ok();
-        loop {
-            match probe.current().token {
-                Token::RightBlock => {
-                    probe.step().ok();
-                    break;
-                }
-                Token::InputEnd | Token::ParagraphBreak | Token::RightLink => {
-                    unreachable!("break row-absorb close already verified RightBlock");
-                }
-                _ => {
-                    if probe.step().is_err() {
-                        unreachable!();
-                    }
-                }
-            }
-        }
         while probe.current().token == Token::LineBreak {
             if probe.step().is_err() {
                 return false;
@@ -905,6 +880,16 @@ mod targeted_body_end_tests {
         parser.step().expect("left block end");
         parser.set_wikidot_row_absorb_div_close(true);
         assert!(!parser.at_wikidot_row_absorb_div_close());
+
+        for source in ["[[/notdiv]]", "[[/div]]]"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlockEnd {
+                parser.step().expect("left block end");
+            }
+            parser.set_wikidot_row_absorb_div_close(true);
+            assert!(!parser.at_wikidot_row_absorb_div_close());
+        }
 
         let base = crate::tokenize("\n");
         let tokenization = base.with_tokens(base.tokens()[..2].to_vec());

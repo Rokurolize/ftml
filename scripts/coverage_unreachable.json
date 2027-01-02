@@ -2269,50 +2269,6 @@
       "flipped numbered list remains first."
     ]
   ],
-  "src/parsing/rule/impls/link_single.rs": [
-    [
-      9682,
-      "wikidot_unlabeled_interwiki",
-      "4d3b52402cac70e5",
-      "collect_comment_elided_keep returns Ok only when one of closes matched."
-    ],
-    [
-      9990,
-      "legacy_anchor_body_has_literalized_opener",
-      "2300e235b8701e61",
-      "find matched ASCII \"[[\" at head_start, so head_start + 2 is a valid boundary."
-    ],
-    [
-      10313,
-      "wikidot_link_from_target",
-      "c5e2b9ece7f947d6",
-      "disposition == LabelOnly and !wikidot_interwiki_path_starts_with_colon(&url) make wikidot_interwiki_url identically equal to interwiki.build_ignore_ascii_case(&url)."
-    ],
-    [
-      10421,
-      "wikidot_link_from_target",
-      "a2ce6f5503a29f00",
-      "Literal disposition already returned InvalidUrl before the later disposition match."
-    ],
-    [
-      10611,
-      "collect_wikidot_target_inner",
-      "9917772a26ed3718",
-      "discard_wikidot_link_target_controls only removes bytes and span length was already checked."
-    ],
-    [
-      11584,
-      "wikidot_target_has_discarded_control_in_scheme_prefix",
-      "300032c14b3928af",
-      "prefix_len <= clean.len() guarantees the loop returns before completing."
-    ],
-    [
-      11610,
-      "wikidot_target_has_discarded_control_inside_scheme_prefix",
-      "9a0331079f969882",
-      "prefix_len <= clean.len() guarantees the loop returns before completing."
-    ]
-  ],
   "src/parsing/rule/impls/link_triple.rs": [
     [
       285,

@@ -1577,11 +1577,11 @@ where
                         {
                             elements.pop();
                             if let Some(last) = counts.last_mut() {
-                                let drop_last = last.0 <= 1;
-                                last.0 = last.0.saturating_sub(1);
-                                counts.truncate(
-                                    counts.len().saturating_sub(usize::from(drop_last)),
-                                );
+                                if last.0 > 1 {
+                                    last.0 -= 1;
+                                } else {
+                                    counts.pop();
+                                }
                             }
                             drop_blank_after_flat_list_collapsible = true;
                         }

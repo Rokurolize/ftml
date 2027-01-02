@@ -915,44 +915,6 @@
       "paragraph_index matched ContainerType::Paragraph immediately above."
     ]
   ],
-  "src/parsing/paragraph/stack/mod.rs": [
-    [
-      1102,
-      "wikidot_run_ends_with_scored_alias",
-      "ef3d8dbdc475c0ca",
-      "rest.last() matched InlineSpanClose so depth >= 1 and hitting 0 returns immediately."
-    ],
-    [
-      1113,
-      "wikidot_run_ends_with_scored_alias",
-      "281e292471a9aeea",
-      "rest.last() matched InlineAnchorClose so depth >= 1 and hitting 0 returns immediately."
-    ],
-    [
-      1458,
-      "wikidot_unmatched_close_has_scored_open_in_finished",
-      "7c62dabdd607ceaf",
-      "rest.last() matched InlineSpanClose so depth >= 1 and hitting 0 returns immediately."
-    ],
-    [
-      1469,
-      "wikidot_unmatched_close_has_scored_open_in_finished",
-      "9388aab132ccfb89",
-      "rest.last() matched InlineAnchorClose so depth >= 1 and hitting 0 returns immediately."
-    ],
-    [
-      1480,
-      "wikidot_unmatched_close_has_scored_open_in_finished",
-      "8dc35e7280b49158",
-      "depth starts >= 1 and every decrement to 0 returns immediately."
-    ],
-    [
-      2161,
-      "push_element",
-      "aab3e3e72df28c98",
-      "The enclosing matches expression requires Math before the mutable destructure."
-    ]
-  ],
   "src/parsing/parser/block_pairs.rs": [
     [
       1262,

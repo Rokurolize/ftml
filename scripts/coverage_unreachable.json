@@ -282,7 +282,7 @@
       3198,
       "repair_wikidot_scheme_star_pass",
       "f98f0b0e01f33f8c",
-      "This guard preserves a cross-pass shape invariant whose proof is not carried by the local type."
+      "The preceding scheme-link predicate selects the current Link without a target; removing the preceding star text shifts that same Link into the current index."
     ],
     [
       4424,

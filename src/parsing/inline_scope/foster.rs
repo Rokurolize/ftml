@@ -60,7 +60,7 @@ pub(super) fn anchor_scope_dead_by_foster(output: &[Element<'_>]) -> bool {
 pub(super) fn foster_sole_explicit_list<'t>(
     element: &mut Element<'t>,
 ) -> Option<Vec<Element<'t>>> {
-    let Element::Container(container) = &element else {
+    let Element::Container(container) = element else {
         return None;
     };
     let ctype = container.ctype();
@@ -82,11 +82,20 @@ pub(super) fn foster_sole_explicit_list<'t>(
     if !saw_list {
         return None;
     }
-    if crossed_list_is_poisoned(element) {
+    let poisoned = container.elements().iter().any(|child| {
+        subtree_contains_native_list(child)
+            || (matches!(
+                child,
+                Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                }
+            ) && (subtree_contains_flow_block(child)
+                || subtree_contains_blank_line_item(child)
+                || subtree_contains_early_pairing_block(child)))
+    });
+    if poisoned {
         let kind = format_kind_of(ctype)?;
-        let Element::Container(container) = element else {
-            unreachable!("foster candidate checked above");
-        };
         let tail_mark = span_list_close_tail_of(container.attributes());
         let children = mem::take(container.elements_mut());
         let mut orphaned = Vec::with_capacity(children.len());
@@ -133,9 +142,6 @@ pub(super) fn foster_sole_explicit_list<'t>(
         output.push(Element::Text(Cow::Borrowed(close_marker)));
         return Some(output);
     }
-    let Element::Container(container) = element else {
-        unreachable!("foster candidate checked above");
-    };
     // Same spanin tail hand-off as for segmented format pairs.
     let tail_mark = span_list_close_tail_of(container.attributes());
     let understrike_tail_mark = understrike_list_close_tail_of(container.attributes());
@@ -183,53 +189,73 @@ pub(super) fn foster_sole_explicit_list<'t>(
     let mut list = children.remove(0);
     if !stops_at_list {
         wrap_explicit_list_items(&mut list, ctype);
-    } else {
-        let Element::List { attributes, .. } = &mut list else {
-            unreachable!();
-        };
-        // The foster applies only when the pair holds nothing but breaks and
-        // the list, so a stopped pair here has no post-list segment: live
-        // retires the enclosing span/size scope right after the item reopen
-        // (the continuation is first-list-only).
-        attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
-    }
-    if let Some(tail_mark) = tail_mark
-        && !matches!(tail_mark, SpanListCloseTail::Fold)
-        && let Element::List { attributes, .. } = &mut list
-    {
-        let marker = match tail_mark {
-            SpanListCloseTail::Break => WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
-            SpanListCloseTail::Bare => WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
-            SpanListCloseTail::Lead => WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER,
-            SpanListCloseTail::Blank => WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER,
-            SpanListCloseTail::Fold => unreachable!("fold skipped above"),
-        };
-        attributes.insert(marker, Cow::Borrowed(""));
-    }
-    if let Some(tail_mark) = understrike_tail_mark
-        && let Element::List { attributes, .. } = &mut list
-    {
-        let marker = match tail_mark {
-            SpanListCloseTail::Break => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
-            SpanListCloseTail::Bare => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
-            SpanListCloseTail::Lead => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
-            SpanListCloseTail::Fold => WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
-            SpanListCloseTail::Blank => {
-                unreachable!("blank tails only stamp the span family")
-            }
-        };
-        attributes.insert(marker, Cow::Borrowed(""));
-    }
-    if span_blank && let Element::List { attributes, .. } = &mut list {
-        attributes.insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, Cow::Borrowed(""));
-    }
-    if understrike_blank && let Element::List { attributes, .. } = &mut list {
-        attributes.insert(
-            WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
-            Cow::Borrowed(""),
-        );
     }
     let post_blank_gap = take_post_blank_gap_mark(&mut list);
+    if let Element::List { attributes, .. } = &mut list {
+        if stops_at_list {
+            // The foster applies only when the pair holds nothing but breaks and
+            // the list, so a stopped pair here has no post-list segment: live
+            // retires the enclosing span/size scope right after the item reopen
+            // (the continuation is first-list-only).
+            attributes.insert(WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER, Cow::Borrowed(""));
+        }
+        match tail_mark {
+            Some(SpanListCloseTail::Break) => {
+                attributes
+                    .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER, Cow::Borrowed(""));
+            }
+            Some(SpanListCloseTail::Bare) => {
+                attributes
+                    .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER, Cow::Borrowed(""));
+            }
+            Some(SpanListCloseTail::Lead) => {
+                attributes
+                    .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_LEAD_MARKER, Cow::Borrowed(""));
+            }
+            Some(SpanListCloseTail::Blank) => {
+                attributes
+                    .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, Cow::Borrowed(""));
+            }
+            Some(SpanListCloseTail::Fold) | None => {}
+        }
+        match understrike_tail_mark {
+            Some(SpanListCloseTail::Break) => {
+                attributes.insert(
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
+                    Cow::Borrowed(""),
+                );
+            }
+            Some(SpanListCloseTail::Bare) => {
+                attributes.insert(
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
+                    Cow::Borrowed(""),
+                );
+            }
+            Some(SpanListCloseTail::Lead) => {
+                attributes.insert(
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
+                    Cow::Borrowed(""),
+                );
+            }
+            Some(SpanListCloseTail::Fold) => {
+                attributes.insert(
+                    WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
+                    Cow::Borrowed(""),
+                );
+            }
+            Some(SpanListCloseTail::Blank) | None => {}
+        }
+        if span_blank {
+            attributes
+                .insert(WIKIDOT_SPAN_LIST_CLOSE_TAIL_BLANK_MARKER, Cow::Borrowed(""));
+        }
+        if understrike_blank {
+            attributes.insert(
+                WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER,
+                Cow::Borrowed(""),
+            );
+        }
+    }
     output.push(list);
     if post_blank_gap {
         output.push(Element::Container(Box::new(Container::new(
@@ -398,5 +424,53 @@ mod targeted_foster_tests {
                 .get()
                 .contains_key(WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER)
         );
+    }
+
+    #[test]
+    fn foster_unpoisoned_lists_stamp_break_and_understrike_tails() {
+        for (ctype, marker) in [
+            (
+                ContainerType::Italics,
+                WIKIDOT_SPAN_LIST_CLOSE_TAIL_BARE_MARKER,
+            ),
+            (
+                ContainerType::Italics,
+                WIKIDOT_SPAN_LIST_CLOSE_TAIL_BREAK_MARKER,
+            ),
+            (
+                ContainerType::Underline,
+                WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER,
+            ),
+            (
+                ContainerType::Underline,
+                WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER,
+            ),
+            (
+                ContainerType::Underline,
+                WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER,
+            ),
+            (
+                ContainerType::Underline,
+                WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER,
+            ),
+        ] {
+            let mut attributes = AttributeMap::new();
+            attributes.insert(marker, Cow::Borrowed(""));
+            let mut element = format_element(
+                ctype,
+                attributes,
+                vec![list(vec![item(vec![text!("body")])])],
+            );
+
+            let output = foster_sole_explicit_list(&mut element)
+                .expect("unpoisoned foster candidate was not rewritten");
+
+            assert!(
+                test_list_attributes(&output[0])
+                    .unwrap()
+                    .get()
+                    .contains_key(marker)
+            );
+        }
     }
 }

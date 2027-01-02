@@ -310,6 +310,12 @@ pub(crate) struct ParserFunctionCandidate {
     pub(crate) kind: ParserFunctionKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConditionalKind {
+    If,
+    IfExpr,
+}
+
 #[derive(Debug)]
 struct FlatConditionalParts {
     end: usize,
@@ -490,9 +496,15 @@ fn scan_replacements(
         };
         let resolution = match candidate.kind {
             ParserFunctionKind::If | ParserFunctionKind::IfExpr => {
+                let kind = if candidate.kind == ParserFunctionKind::If {
+                    ConditionalKind::If
+                } else {
+                    ConditionalKind::IfExpr
+                };
                 resolve_conditional_candidate(
                     input,
-                    candidate,
+                    candidate.body_start,
+                    kind,
                     options,
                     truncated_utf8_marker,
                     literal_regions,
@@ -651,7 +663,8 @@ pub(crate) fn classify_candidate(
 
 fn resolve_conditional_candidate(
     input: FunctionSource<'_>,
-    candidate: ParserFunctionCandidate,
+    body_start: usize,
+    kind: ConditionalKind,
     options: WikidotParserFunctionOptions,
     truncated_utf8_marker: char,
     literal_regions: &LiteralRegionIndex,
@@ -661,7 +674,7 @@ fn resolve_conditional_candidate(
     let source = input.syntax;
     let flat_parts = match find_flat_conditional_parts(
         source,
-        candidate.body_start,
+        body_start,
         literal_regions,
         scan_budget,
     ) {
@@ -679,7 +692,7 @@ fn resolve_conditional_candidate(
     if !crossing_link_candidate {
         match contains_wikidot_double_bracket_link(
             source,
-            candidate.body_start,
+            body_start,
             flat_parts.end - 2,
             scan_budget,
         ) {
@@ -692,7 +705,7 @@ fn resolve_conditional_candidate(
     let parts = if crossing_link_candidate {
         match find_conditional_parts_indexed(
             source,
-            candidate.body_start,
+            body_start,
             literal_regions,
             delimiter_index,
             scan_budget,
@@ -709,9 +722,7 @@ fn resolve_conditional_candidate(
         ConditionalParts {
             end: flat_parts.end,
             condition: flat_parts.condition,
-            when_true: flat_parts
-                .when_true
-                .unwrap_or(candidate.body_start..candidate.body_start),
+            when_true: flat_parts.when_true.unwrap_or(body_start..body_start),
             when_true_at_close: flat_parts.when_true_at_close,
             when_false: flat_parts.when_false,
             when_false_at_close: flat_parts.when_false_at_close,
@@ -719,29 +730,27 @@ fn resolve_conditional_candidate(
     };
 
     let raw_condition = &input.values[parts.condition.clone()];
-    let truth = match candidate.kind {
-        ParserFunctionKind::If => {
+    let truth = match kind {
+        ConditionalKind::If => {
             if !has_branches {
                 return ScanResult::Found((parts.end, FunctionValue::empty()));
             }
             Ok(simple_condition(raw_condition))
         }
-        ParserFunctionKind::IfExpr => {
+        ConditionalKind::IfExpr => {
             let raw_expr = if has_branches {
                 raw_condition
             } else {
-                &input.values[candidate.body_start..parts.end - 2]
+                &input.values[body_start..parts.end - 2]
             };
             match evaluate_ifexpr_condition(raw_expr, options, truncated_utf8_marker) {
                 Some(result) => result,
                 None => return ScanResult::NotFound,
             }
         }
-        _ => unreachable!("only conditionals reach conditional resolution"),
     };
 
-    if crossing_link
-        && (candidate.kind != ParserFunctionKind::IfExpr || !matches!(&truth, Ok(false)))
+    if crossing_link && (kind != ConditionalKind::IfExpr || !matches!(&truth, Ok(false)))
     {
         return ScanResult::NotFound;
     }
@@ -2295,10 +2304,6 @@ mod targeted_parser_function_edge_tests {
         let close = source.find("]]").unwrap();
         let literal = LiteralRegionIndex::for_parser_functions(source);
         let delimiter = WikidotDelimiterIndex::new(source, &literal);
-        let candidate = ParserFunctionCandidate {
-            body_start,
-            kind: ParserFunctionKind::If,
-        };
         let mut scan = ConditionalScanBudget {
             remaining: close - body_start + 1,
         };
@@ -2308,7 +2313,8 @@ mod targeted_parser_function_edge_tests {
                 values: source,
                 provenance: None,
             },
-            candidate,
+            body_start,
+            ConditionalKind::If,
             options,
             '\u{fffd}',
             &literal,
@@ -2321,10 +2327,6 @@ mod targeted_parser_function_edge_tests {
         let close = crossing.find("]]").unwrap();
         let literal = LiteralRegionIndex::for_parser_functions(crossing);
         let delimiter = WikidotDelimiterIndex::new(crossing, &literal);
-        let candidate = ParserFunctionCandidate {
-            body_start,
-            kind: ParserFunctionKind::If,
-        };
         let mut scan = ConditionalScanBudget {
             remaining: close - body_start + 1,
         };
@@ -2334,7 +2336,8 @@ mod targeted_parser_function_edge_tests {
                 values: crossing,
                 provenance: None,
             },
-            candidate,
+            body_start,
+            ConditionalKind::If,
             options,
             '\u{fffd}',
             &literal,
@@ -2349,10 +2352,6 @@ mod targeted_parser_function_edge_tests {
         let source = "[[#ifexpr () 1 | yes | no]]";
         let literal = LiteralRegionIndex::for_parser_functions(source);
         let delimiter = WikidotDelimiterIndex::new(source, &literal);
-        let candidate = ParserFunctionCandidate {
-            body_start: "[[#ifexpr ".len(),
-            kind: ParserFunctionKind::IfExpr,
-        };
         let mut scan = ConditionalScanBudget::new(source.len());
         let result = resolve_conditional_candidate(
             FunctionSource {
@@ -2360,7 +2359,8 @@ mod targeted_parser_function_edge_tests {
                 values: source,
                 provenance: None,
             },
-            candidate,
+            "[[#ifexpr ".len(),
+            ConditionalKind::IfExpr,
             WikidotParserFunctionOptions::default(),
             '\u{fffd}',
             &literal,

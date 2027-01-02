@@ -135,8 +135,15 @@ pub(super) fn render_embed_override(
     true
 }
 
+enum LegacyEmbed<'a> {
+    Youtube(&'a str),
+    Vimeo(&'a str),
+    GithubGist(&'a str, &'a str),
+    GitlabSnippet(&'a str),
+}
+
 pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
-    match embed {
+    let legacy = match embed {
         Embed::Candidate(candidate) => {
             let output = resolve_embed_candidate(ctx, candidate);
             match candidate.fallback {
@@ -157,8 +164,11 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
             resolve_serialized_iframe(ctx, url, html).render(ctx, false);
             return;
         }
-        _ => {}
-    }
+        Embed::Youtube { video_id } => LegacyEmbed::Youtube(video_id),
+        Embed::Vimeo { video_id } => LegacyEmbed::Vimeo(video_id),
+        Embed::GithubGist { username, hash } => LegacyEmbed::GithubGist(username, hash),
+        Embed::GitlabSnippet { snippet_id } => LegacyEmbed::GitlabSnippet(snippet_id),
+    };
 
     let outcome = ctx
         .resource_policy()
@@ -172,8 +182,8 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
         .attr(attr!(
             "class" => "wj-embed",
         ))
-        .inner(|ctx| match embed {
-            Embed::Youtube { video_id } => {
+        .inner(|ctx| match legacy {
+            LegacyEmbed::Youtube(video_id) => {
                 let url = format!("https://www.youtube.com/embed/{video_id}");
 
                 ctx.html().iframe().attr(attr!(
@@ -186,7 +196,7 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
                 ));
             }
 
-            Embed::Vimeo { video_id } => {
+            LegacyEmbed::Vimeo(video_id) => {
                 let url = format!("https://player.vimeo.com/video/{video_id}");
 
                 ctx.html().iframe().attr(attr!(
@@ -197,18 +207,17 @@ pub fn render_embed(ctx: &mut HtmlContext, embed: &Embed) {
                 ));
             }
 
-            Embed::GithubGist { username, hash } => {
+            LegacyEmbed::GithubGist(username, hash) => {
                 let url = format!("https://gist.github.com/{username}/{hash}.js");
 
                 ctx.html().script().attr(attr!("src" => &url));
             }
 
-            Embed::GitlabSnippet { snippet_id } => {
+            LegacyEmbed::GitlabSnippet(snippet_id) => {
                 let url = format!("https://gitlab.com/-/snippets/{snippet_id}.js");
 
                 ctx.html().script().attr(attr!("src" => &url));
             }
-            _ => unreachable!(),
         });
 }
 

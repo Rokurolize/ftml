@@ -65,17 +65,17 @@ pub(super) fn try_parse_wikidot_nested_empty_inline_div<'r, 't>(
     ))))
 }
 
-fn wikidot_parse_standalone_empty_inline_at(
-    line: &str,
+fn wikidot_parse_standalone_empty_inline_at<'t>(
+    line: &'t str,
     pos: usize,
-) -> Option<(usize, bool)> {
+) -> Option<(SourceCursor<'t>, bool)> {
     let rest = line.get(pos..)?;
     let cursor = SourceCursor::new(line, pos)?;
     if cursor.starts_with_ci("@<>@") {
-        return Some((pos + 4, false));
+        return Some((SourceCursor::new(line, pos + 4)?, false));
     }
     if cursor.starts_with_ci("@@@@") {
-        return Some((pos + 4, false));
+        return Some((SourceCursor::new(line, pos + 4)?, false));
     }
     let close_tag = if cursor.starts_with_ci("[[span")
         && matches!(rest.as_bytes().get(6), Some(b']' | b' ' | b'\t' | b'_'))
@@ -96,7 +96,10 @@ fn wikidot_parse_standalone_empty_inline_at(
     loop {
         let inner = SourceCursor::new(line, next)?;
         if inner.starts_with_ci(close_tag) {
-            return Some((next + close_tag.len(), internal_ws));
+            return Some((
+                SourceCursor::new(line, next + close_tag.len())?,
+                internal_ws,
+            ));
         }
         let mut ws_cursor = SourceCursor::new(line, next)?;
         if ws_cursor.skip_inline_ws() > 0 {
@@ -106,7 +109,7 @@ fn wikidot_parse_standalone_empty_inline_at(
         }
         let (unit_end, unit_ws) = wikidot_parse_standalone_empty_inline_at(line, next)?;
         internal_ws |= unit_ws;
-        next = unit_end;
+        next = unit_end.pos();
     }
 }
 
@@ -120,20 +123,17 @@ fn wikidot_line_has_spaced_empty_inlines(line: &str) -> bool {
     let mut saw_space_between = false;
     let mut last_had_internal_ws = false;
     while !cursor.is_eof() {
-        let Some((next, internal_ws)) =
+        let Some((next_cursor, internal_ws)) =
             wikidot_parse_standalone_empty_inline_at(line, cursor.pos())
         else {
             return false;
         };
         count += 1;
         last_had_internal_ws = internal_ws;
-        let Some(mut next_cursor) = SourceCursor::new(line, next) else {
-            unreachable!();
-        };
-        if next_cursor.skip_inline_ws() > 0 && !next_cursor.is_eof() {
+        cursor = next_cursor;
+        if cursor.skip_inline_ws() > 0 && !cursor.is_eof() {
             saw_space_between = true;
         }
-        cursor = next_cursor;
     }
     // REFCORR351 (live captures h01): two or more empty inlines keep the
     // paragraph when a space sits between them or inside the last one; a
@@ -296,6 +296,7 @@ mod targeted_empty_inline_tests {
         assert!(!wikidot_line_has_spaced_empty_inlines("   "));
         assert!(!wikidot_line_has_spaced_empty_inlines("text"));
         assert!(wikidot_line_has_spaced_empty_inlines("@@@@ @@@@"));
+        assert!(wikidot_line_has_spaced_empty_inlines("@<>@ @@@@"));
         assert!(!wikidot_line_has_spaced_empty_inlines("@@@@"));
         assert!(!wikidot_div_preserves_spaced_empty_inline_paragraph("   "));
         assert!(wikidot_div_preserves_spaced_empty_inline_paragraph(

@@ -902,9 +902,7 @@ pub(super) fn try_consume_wikidot_crossed_ol_sibling_li<'r, 't>(
     loop {
         let mut next_probe = probe.clone();
         while next_probe.current().token == Token::LineBreak {
-            if next_probe.step().is_err() {
-                unreachable!("note probe step on LineBreak before InputEnd");
-            }
+            next_probe.step_to_remaining(0);
         }
         if !consume_wikidot_li_open_head(&mut next_probe) {
             break;

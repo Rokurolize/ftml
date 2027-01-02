@@ -50,8 +50,6 @@ fn try_consume_fn<'r, 't>(
             success_elements(text!("\u{0bb}"))
         }
 
-        Token::Quote => Err(parser.make_err(ParseErrorKind::RuleFailed)),
-
-        _ => unreachable!(),
+        _ => Err(parser.make_err(ParseErrorKind::RuleFailed)),
     }
 }

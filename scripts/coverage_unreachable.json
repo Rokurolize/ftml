@@ -1,20 +1,4 @@
 {
-  "src/delayed/seam.rs": [
-    [
-      228,
-      "flush_group",
-      "caad02c55b73d5dd",
-      "rewrite_elements pushes only text or classified suppressions. The suppression arm continues before the text destructure."
-    ]
-  ],
-  "src/parsing/collect/consume.rs": [
-    [
-      483,
-      "collapse_post_list_break_pair",
-      "e28b960b438555ab",
-      "Inside if matches!(&elements[index], Element::List { wikidot_explicit_block: true, .. })."
-    ]
-  ],
   "src/parsing/inline_format.rs": [
     [
       1161,
@@ -193,14 +177,6 @@
       "Inside Element::List arm."
     ]
   ],
-  "src/parsing/paragraph/explicit_list.rs": [
-    [
-      119,
-      "wikidot_unscored_explicit_list_bare_lead_at_boundary",
-      "20fc7dfdf6429aa8",
-      "Preceding guard returns false unless before.ends_with('\\n')."
-    ]
-  ],
   "src/parsing/parser/block_pairs.rs": [
     [
       4284,
@@ -213,22 +189,6 @@
       "measure_table_inner",
       "98f8fac8bd6c0452",
       "scan_table_block_depth ensures body_open_end_byte <= close_table_byte."
-    ]
-  ],
-  "src/parsing/rule/impls/block/argument_value.rs": [
-    [
-      175,
-      "quote_ends_block_argument",
-      "39c7d1e972bbfa09",
-      "InputEnd sentinel guarantees step() succeeds on Whitespace or LeftComment tokens."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/div/empty_inline.rs": [
-    [
-      133,
-      "wikidot_line_has_spaced_empty_inlines",
-      "ce0c3e9afd2619d2",
-      "wikidot_parse_standalone_empty_inline_at only returns ASCII end offsets."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
@@ -387,30 +347,6 @@
       "splice_dissolved_formation_run",
       "bbde0681f28ecd56",
       "spliceable required every item in items to match ListItem::Elements."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/module/modules/css.rs": [
-    [
-      180,
-      "parse_with_wikidot_boundary",
-      "08563d81ba34c734",
-      "Inside WikidotNestedModuleKind::NonEmptyInner, get_body_text(&BLOCK_MODULE) already matched an inner closer so wikidot_css_module_boundary returns Some(Unclosed) or Some(Closed)."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/note.rs": [
-    [
-      906,
-      "try_consume_wikidot_crossed_ol_sibling_li",
-      "b99e6f81c898d3fb",
-      "Loop condition requires Token::LineBreak (!= Token::InputEnd), so probe.step() cannot fail."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/span.rs": [
-    [
-      510,
-      "parse_fn",
-      "8a39f0f7c4996545",
-      "success_elements_with_paragraph_safety delegates to success_value, which always returns Ok."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/table/mod.rs": [
@@ -619,84 +555,12 @@
       "mono_index is selected only from an empty-attribute Monospace container containing the hash pair."
     ]
   ],
-  "src/parsing/rule/impls/double_angle.rs": [
-    [
-      55,
-      "try_consume_fn",
-      "de7cc2698714fccf",
-      "The token mapping assigns RULE_DOUBLE_ANGLE only to LeftDoubleAngle and Quote."
-    ]
-  ],
-  "src/parsing/rule/impls/line_break.rs": [
-    [
-      136,
-      "try_fuse_own_line_attempt",
-      "3bba7c6698b4797d",
-      "A successful own-line rule that leaves the pointer unchanged consumes no token; a token stream always has InputEnd after the current bullet or numbered item, so the fallback step cannot fail."
-    ]
-  ],
-  "src/parsing/rule/impls/link_triple.rs": [
-    [
-      285,
-      "try_consume_link",
-      "3087a09e6c53103d",
-      "The target collectors stop on RightLink, Pipe or the legacy TableColumn. Invalid terminators return an error."
-    ]
-  ],
-  "src/parsing/rule/impls/monospace.rs": [
-    [
-      341,
-      "unform_strike_ate_close",
-      "912fc5f47948f529",
-      "elements.last() just matched Some(Element::Container(_)) without mutation."
-    ]
-  ],
   "src/parsing/rule/impls/table.rs": [
     [
       3479,
       "try_consume_fn",
       "9d3b2d9d03f59d31",
       "The initial table match admits this legacy swallow path, and every successful table join preserves the single Table item."
-    ]
-  ],
-  "src/preproc/parser_functions/mod.rs": [
-    [
-      709,
-      "resolve_conditional_candidate",
-      "e6921dfb139ec23a",
-      "The only caller dispatches If and IfExpr here and sends Expr to its own resolver."
-    ]
-  ],
-  "src/render/html/element/bibliography.rs": [
-    [
-      481,
-      "bibliography_merge_into",
-      "1ba8ba4c23aab3ae",
-      "shared matches BibliographyScopeWrapper (Container or Color only) on both elements."
-    ]
-  ],
-  "src/render/html/element/embed.rs": [
-    [
-      209,
-      "render_embed",
-      "c1adc90477f3544f",
-      "The Candidate and Iframe branches emit and return before the inner match."
-    ]
-  ],
-  "src/render/html/element/footnotes.rs": [
-    [
-      399,
-      "render_wikidot_footnote_tier",
-      "a0ec566f79284cb3",
-      "Inside while loop guarding matches!(contents[index], Element::Text(_))."
-    ]
-  ],
-  "src/tree/mod.rs": [
-    [
-      1211,
-      "wikidot_footnote_tiers",
-      "a9974998700eab9c",
-      "frame_index came from list_positions filtered by matches!(element, Element::List { .. })."
     ]
   ]
 }

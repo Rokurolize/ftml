@@ -337,19 +337,50 @@ fn bibliography_merge_into<'t>(
     next: Element<'t>,
     wrappers: &[BibliographyScopeWrapper<'t>],
 ) -> bool {
-    let shared = wrappers.iter().any(|wrapper| {
-        bibliography_element_matches_wrapper(previous, wrapper)
-            && bibliography_element_matches_wrapper(&next, wrapper)
-    });
-    if !shared {
-        return false;
-    }
     match (previous, next) {
         (Element::Container(previous), Element::Container(next)) => {
+            let shared = wrappers.iter().any(|wrapper| {
+                matches!(
+                    wrapper,
+                    BibliographyScopeWrapper::Container { ctype, attributes }
+                        if previous.ctype() == *ctype
+                            && previous.attributes() == attributes
+                            && next.ctype() == *ctype
+                            && next.attributes() == attributes
+                )
+            });
+            if !shared {
+                return false;
+            }
             previous.elements_mut().extend(Vec::from(*next));
             true
         }
         (Element::Color(prev_color), Element::Color(next_color)) => {
+            let shared = {
+                let ColorElement {
+                    color: prev_color_value,
+                    background: prev_background,
+                    ..
+                } = prev_color.as_ref();
+                let ColorElement {
+                    color: next_color_value,
+                    background: next_background,
+                    ..
+                } = next_color.as_ref();
+                wrappers.iter().any(|wrapper| {
+                    matches!(
+                        wrapper,
+                        BibliographyScopeWrapper::Color { color, background }
+                            if color == prev_color_value
+                                && background == prev_background
+                                && color == next_color_value
+                                && background == next_background
+                    )
+                })
+            };
+            if !shared {
+                return false;
+            }
             let ColorElement {
                 elements: previous_elements,
                 ..
@@ -361,7 +392,7 @@ fn bibliography_merge_into<'t>(
             previous_elements.extend(next_elements);
             true
         }
-        _ => unreachable!(),
+        _ => false,
     }
 }
 
@@ -883,6 +914,50 @@ mod targeted_tests {
         let mut left = bibliography_build_wrapper(&color_wrapper, vec![text!("a")]);
         let right = bibliography_build_wrapper(&color_wrapper, vec![text!("b")]);
         assert!(bibliography_merge_into(&mut left, right, &[color_wrapper],));
+    }
+
+    #[test]
+    fn bibliography_merge_rejects_unshared_container_and_color_wrappers() {
+        let attributes = AttributeMap::new();
+        let mut previous = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("a")],
+            attributes.clone(),
+        )));
+        let next = Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("b")],
+            attributes.clone(),
+        )));
+        assert!(!bibliography_merge_into(
+            &mut previous,
+            next,
+            &[BibliographyScopeWrapper::Container {
+                ctype: ContainerType::Span,
+                attributes: attributes.clone(),
+            }],
+        ));
+
+        let mut previous = Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text!("a")],
+            attributes: attributes.clone(),
+        }));
+        let next = Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: vec![text!("b")],
+            attributes,
+        }));
+        assert!(!bibliography_merge_into(
+            &mut previous,
+            next,
+            &[BibliographyScopeWrapper::Color {
+                color: cow!("blue"),
+                background: false,
+            }],
+        ));
     }
 
     #[test]

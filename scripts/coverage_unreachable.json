@@ -2909,50 +2909,6 @@
       "The token mapping assigns RULE_DOUBLE_ANGLE only to LeftDoubleAngle and Quote."
     ]
   ],
-  "src/parsing/rule/impls/header.rs": [
-    [
-      258,
-      "consume_header_once",
-      "c1298429e0336e05",
-      "The header collection creates a single heading container before the three consumers inspect it."
-    ],
-    [
-      277,
-      "consume_header_once",
-      "97b4243ce7ac2367",
-      "Line 255 already guarded Elements::Single(Element::Container(_)) via unreachable!."
-    ],
-    [
-      379,
-      "consume_header_once",
-      "2457e07f695e80a5",
-      "Line 255 already guarded Elements::Single(Element::Container(_)) via unreachable!."
-    ],
-    [
-      497,
-      "collect_wikidot_replacement_merged_heading",
-      "a2cfadc54af9a332",
-      "The header collection creates a single heading container before the three consumers inspect it."
-    ],
-    [
-      546,
-      "collect_wikidot_replacement_merged_heading",
-      "2da83cff8c48c622",
-      "collect_container always returns Elements::Single(Element::Container(_))."
-    ],
-    [
-      508,
-      "collect_wikidot_heading_with_barriers",
-      "3fd38975b39767bc",
-      "collect_container always returns Elements::Single(Element::Container(_))."
-    ],
-    [
-      1003,
-      "wikidot_literal_heading",
-      "3944327811cbdfcd",
-      "The header collection creates a single heading container before the three consumers inspect it."
-    ]
-  ],
   "src/parsing/rule/impls/inline_delimiter.rs": [
     [
       383,
@@ -3231,30 +3187,6 @@
       "try_consume_strikethrough",
       "a070cd1704bf5461",
       "vertical_control_literal_span slices source bounded by closing Token::DoubleDash."
-    ],
-    [
-      393,
-      "try_consume_strikethrough",
-      "59857d5bd8bf1eff",
-      "collect_container always returns Elements::Single(Element::Container(...))."
-    ],
-    [
-      479,
-      "try_consume_wikidot_strike_across_scored_list",
-      "79e7241948a24023",
-      "collect_container always returns Elements::Single for open strike."
-    ],
-    [
-      545,
-      "try_consume_wikidot_strike_across_scored_list",
-      "20237c555d10473f",
-      "collect_container always returns Elements::Single for close strike."
-    ],
-    [
-      549,
-      "try_consume_wikidot_strike_across_scored_list",
-      "b96f870e5efdf19f",
-      "Lines 520-523 already matched Elements::Single(Element::List)."
     ]
   ],
   "src/parsing/rule/impls/table.rs": [

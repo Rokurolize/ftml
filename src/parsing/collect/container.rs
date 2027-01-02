@@ -22,14 +22,14 @@ use super::prelude::*;
 use crate::parsing::collect::collect_consume;
 use crate::tree::{AttributeMap, Container, ContainerType, Element};
 
-pub fn collect_container<'r, 't>(
+pub fn collect_container_boxed<'r, 't>(
     parser: &mut Parser<'r, 't>,
     rule: Rule,
     container_type: ContainerType,
     closes: &[ParseCondition],
     invalids: &[ParseCondition],
     kind: Option<ParseErrorKind>,
-) -> ParseResult<'r, 't, Elements<'t>> {
+) -> ParseResult<'r, 't, Box<Container<'t>>> {
     let quote_cursor =
         QuoteBodyCursorInstallation::install_for_container(parser, container_type);
     let preserve_empty_lists = parser.settings().layout.legacy()
@@ -77,12 +77,36 @@ pub fn collect_container<'r, 't>(
     let split_close_leftover = collection.split_close_leftover.clone();
     let (elements, errors, paragraph_safe) = collection.into();
 
-    let container = Container::new(container_type, elements, AttributeMap::new());
-    let element = Element::Container(Box::new(container));
+    let container = Box::new(Container::new(
+        container_type,
+        elements,
+        AttributeMap::new(),
+    ));
     let safe = paragraph_safe && container_type.paragraph_safe();
-    let mut success = ParseSuccess::new(Elements::Single(element), errors, safe);
+    let mut success = ParseSuccess::new(container, errors, safe);
     success.split_close_leftover = split_close_leftover;
     Ok(success)
+}
+
+pub fn collect_container<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    rule: Rule,
+    container_type: ContainerType,
+    closes: &[ParseCondition],
+    invalids: &[ParseCondition],
+    kind: Option<ParseErrorKind>,
+) -> ParseResult<'r, 't, Elements<'t>> {
+    let mut success =
+        collect_container_boxed(parser, rule, container_type, closes, invalids, kind)?;
+    let split_close_leftover = success.split_close_leftover.take();
+    let (container, errors, safe) = success.into();
+    let mut wrapped = ParseSuccess::new(
+        Elements::Single(Element::Container(container)),
+        errors,
+        safe,
+    );
+    wrapped.split_close_leftover = split_close_leftover;
+    Ok(wrapped)
 }
 
 pub(crate) struct QuoteBodyCursorInstallation {

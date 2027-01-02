@@ -1576,13 +1576,7 @@ where
                             || parser.current().token == Token::ParagraphBreak
                         {
                             elements.pop();
-                            if let Some(last) = counts.last_mut() {
-                                if last.0 > 1 {
-                                    last.0 -= 1;
-                                } else {
-                                    counts.pop();
-                                }
-                            }
+                            drop_flat_list_collapsible_blank_tail(&mut counts);
                             drop_blank_after_flat_list_collapsible = true;
                         }
                     }
@@ -2684,6 +2678,16 @@ fn paragraph_split_batch<'t>(
     Some(counts)
 }
 
+fn drop_flat_list_collapsible_blank_tail(counts: &mut Vec<ParagraphSplitEntry>) {
+    if let Some(last) = counts.last_mut() {
+        if last.0 > 1 {
+            last.0 -= 1;
+        } else {
+            counts.pop();
+        }
+    }
+}
+
 pub(crate) fn batch_is_seam_bounded(elements: &[Element]) -> bool {
     elements.iter().any(|element| {
         matches!(element, Element::Delayed(delayed) if delayed.is_typography_boundary())
@@ -3258,6 +3262,19 @@ mod targeted_tests {
         assert!(
             paragraph_split_batch(&Elements::Single(text!("a")), Some(entries)).is_none()
         );
+    }
+
+    #[test]
+    fn flat_list_collapsible_blank_tail_adjusts_both_split_counts() {
+        let mut multi_element_tail =
+            vec![(2, false, crate::parsing::ParagraphSplitKind::Paragraph)];
+        drop_flat_list_collapsible_blank_tail(&mut multi_element_tail);
+        assert_eq!(multi_element_tail[0].0, 1);
+
+        let mut singleton_tail =
+            vec![(1, false, crate::parsing::ParagraphSplitKind::Paragraph)];
+        drop_flat_list_collapsible_blank_tail(&mut singleton_tail);
+        assert!(singleton_tail.is_empty());
     }
 
     #[test]

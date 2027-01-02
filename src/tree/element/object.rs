@@ -838,6 +838,10 @@ impl<'t> Element<'t> {
         }
     }
 
+    pub(crate) fn is_block_module(&self) -> bool {
+        matches!(self, Element::Module(module) if !module.is_inline_host_fragment())
+    }
+
     /// Deep-clones the object, making it an owned version.
     ///
     /// Note that `.to_owned()` on `Cow` just copies the pointer,

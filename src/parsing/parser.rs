@@ -3753,6 +3753,19 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
+    pub(crate) fn current_host_fragment(
+        &self,
+    ) -> Option<crate::tree::HostFragment<'static>> {
+        match self.current.token {
+            Token::RuntimeText => self
+                .delayed_markers
+                .get(&self.current.span_start())
+                .and_then(DelayedMarker::host_fragment)
+                .cloned(),
+            _ => None,
+        }
+    }
+
     #[inline]
     pub(crate) fn generated_for(
         &self,

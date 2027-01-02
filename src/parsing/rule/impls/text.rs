@@ -41,6 +41,9 @@ fn try_consume_fn<'r, 't>(
             crate::delayed::DelayedElement::discarded_control_boundary(),
         ));
     }
+    if let Some(fragment) = parser.current_host_fragment() {
+        return ok!(fragment.into_element());
+    }
     if *token == Token::RuntimeText {
         return ok!(Element::Delayed(
             crate::delayed::DelayedElement::runtime_text(slice),

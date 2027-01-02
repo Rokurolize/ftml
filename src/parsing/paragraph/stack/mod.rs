@@ -1068,8 +1068,8 @@ impl<'t> ParagraphStack<'t> {
             | Element::Html { .. }
             | Element::TableOfContents { .. }
             | Element::FootnoteBlock { .. }
-            | Element::Module(_)
             | Element::ClearFloat(_) => true,
+            Element::Module(module) => !module.is_inline_host_fragment(),
             Element::Image(image) if image.alignment.is_some() => true,
             Element::Partial(PartialElement::WikidotBlockOpen(
                 WikidotBlockShell::Div { .. },
@@ -2441,7 +2441,8 @@ impl<'t> ParagraphStack<'t> {
             && (matches!(
                 &element,
                 Element::Delayed(delayed) if delayed.is_suppression_seam()
-            ) || matches!(&element, Element::Module(_) | Element::Style(_))
+            ) || matches!(&element, Element::Style(_))
+                || element.is_block_module()
                 || matches!(
                     &element,
                     Element::Container(container)
@@ -2469,7 +2470,7 @@ impl<'t> ParagraphStack<'t> {
         // separators before other blocks (a rule, an inner div) and between
         // two bare prose runs stay.
         if self.wikidot
-            && matches!(&element, Element::Module(_) | Element::Style(_))
+            && (matches!(&element, Element::Style(_)) || element.is_block_module())
             && self.current.is_empty()
             && self.current_run.pending_unwrapped_separator
             && matches!(
@@ -2958,10 +2959,9 @@ impl<'t> ParagraphStack<'t> {
             if self.wikidot
                 && self.current.is_empty()
                 && matches!(element, Element::Footnote(_))
-                && matches!(
-                    self.finished.last(),
-                    Some(Element::Style(_) | Element::Module(_))
-                )
+                && self.finished.last().is_some_and(|last| {
+                    matches!(last, Element::Style(_)) || last.is_block_module()
+                })
             {
                 self.mark_next_unwrapped_after_block();
             }
@@ -4485,6 +4485,7 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::{HostFragment, Module};
 
     #[test]
     fn last_line_pipe_scan_ignores_terminal_linebreak() {
@@ -4775,6 +4776,19 @@ mod tests {
         let mut plain = Element::LineBreak;
         ParagraphStack::wikidot_normalize_nested_anchor_heading_list(&mut plain);
         assert_eq!(plain, Element::LineBreak);
+    }
+
+    #[test]
+    fn post_list_blank_swallower_distinguishes_host_fragment_placement() {
+        let block = Element::Module(Box::new(Module::host_fragment(
+            HostFragment::block("figure", "[[figure]]"),
+        )));
+        let inline = Element::Module(Box::new(Module::host_fragment(
+            HostFragment::inline("timer", "[[timer]]"),
+        )));
+
+        assert!(ParagraphStack::wikidot_post_list_blank_swallower(&block));
+        assert!(!ParagraphStack::wikidot_post_list_blank_swallower(&inline));
     }
 
     #[test]

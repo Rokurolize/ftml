@@ -62,6 +62,10 @@ pub struct HostFragment<'t> {
 }
 
 impl<'t> HostFragment<'t> {
+    pub(crate) fn is_inline_placement(&self) -> bool {
+        self.placement == HostFragmentPlacement::Inline
+    }
+
     /// Creates a paragraph-safe fragment.
     pub fn inline(
         name: impl Into<Cow<'t, str>>,
@@ -603,6 +607,10 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
 ];
 
 impl<'t> Module<'t> {
+    pub(crate) fn is_inline_host_fragment(&self) -> bool {
+        matches!(self, Module::HostFragment(fragment) if fragment.is_inline_placement())
+    }
+
     /// Wraps a trusted host fragment in the module variant used by the renderers.
     pub fn host_fragment(fragment: HostFragment<'t>) -> Self {
         Self::HostFragment(fragment)

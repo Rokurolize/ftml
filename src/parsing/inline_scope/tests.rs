@@ -616,3 +616,87 @@ fn deep_scope_sibling_merge_dispatches_color_wrappers() {
         Element::Color(color) if color.elements == vec![text!("left"), text!("right")]
     ));
 }
+
+#[test]
+fn module_scope_paragraph_split_keeps_inline_host_fragments_inside() {
+    use crate::tree::{HostFragment, Module};
+
+    let inline_host = || {
+        Element::Module(Box::new(Module::host_fragment(HostFragment::inline(
+            "timer",
+            "[[timer]]",
+        ))))
+    };
+    let span_with = |element| {
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![element],
+            AttributeMap::new(),
+        )))
+    };
+    let paragraph = |children| {
+        Element::Container(Box::new(Container::new(
+            ContainerType::Paragraph,
+            children,
+            AttributeMap::new(),
+        )))
+    };
+
+    let mut elements = vec![paragraph(vec![span_with(inline_host())])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 1);
+    assert!(matches!(
+        &elements[0],
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph
+    ));
+
+    let mut elements = vec![paragraph(vec![text!("before"), span_with(inline_host())])];
+    split_module_scope_paragraphs(&mut elements);
+    assert_eq!(elements.len(), 1);
+    assert!(matches!(
+        &elements[0],
+        Element::Container(container)
+            if container.ctype() == ContainerType::Paragraph
+                && container.elements().len() == 2
+    ));
+
+    let block_host = Element::Module(Box::new(Module::host_fragment(
+        HostFragment::block("figure", "[[figure]]"),
+    )));
+    let mut elements = vec![paragraph(vec![span_with(block_host)])];
+    split_module_scope_paragraphs(&mut elements);
+    assert!(matches!(
+        &elements[0],
+        Element::Container(container) if container.ctype() == ContainerType::Span
+    ));
+
+    let mut elements = vec![paragraph(vec![span_with(Element::Module(Box::new(
+        Module::rate(),
+    )))])];
+    split_module_scope_paragraphs(&mut elements);
+    assert!(matches!(
+        &elements[0],
+        Element::Container(container) if container.ctype() == ContainerType::Span
+    ));
+}
+
+#[test]
+fn block_segment_distinguishes_host_fragment_placement() {
+    use crate::tree::{HostFragment, Module};
+
+    let inline_host = Element::Module(Box::new(Module::host_fragment(
+        HostFragment::inline("timer", "[[timer]]"),
+    )));
+    let block_host = Element::Module(Box::new(Module::host_fragment(
+        HostFragment::block("figure", "[[figure]]"),
+    )));
+    let ordinary = Element::Module(Box::new(Module::rate()));
+
+    assert!(!parent_is_block_segment(&inline_host));
+    assert!(!is_block_boundary(&inline_host));
+    assert!(parent_is_block_segment(&block_host));
+    assert!(is_block_boundary(&block_host));
+    assert!(parent_is_block_segment(&ordinary));
+    assert!(is_block_boundary(&ordinary));
+}

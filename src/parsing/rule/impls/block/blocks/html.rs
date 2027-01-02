@@ -827,18 +827,18 @@ mod targeted_html_extra_tests {
         let mut segments = Vec::new();
         let mut cursor = 0;
         for range in ranges {
-            segments.extend(
-                (cursor < range.start).then(|| {
-                    InputSegment::text(cursor..range.start, TextOrigin::Authored)
-                }),
-            );
+            if cursor < range.start {
+                let authored =
+                    InputSegment::text(cursor..range.start, TextOrigin::Authored);
+                segments.push(authored);
+            }
             segments.push(InputSegment::text(range.clone(), TextOrigin::RuntimeScalar));
             cursor = range.end;
         }
-        segments.extend(
-            (cursor < source.len())
-                .then(|| InputSegment::text(cursor..source.len(), TextOrigin::Authored)),
-        );
+        if cursor < source.len() {
+            let authored = InputSegment::text(cursor..source.len(), TextOrigin::Authored);
+            segments.push(authored);
+        }
         crate::tokenizer::tokenize_delayed_segments(source, &segments)
     }
 
@@ -861,10 +861,13 @@ mod targeted_html_extra_tests {
             }
             let mut found = None;
             element.visit_child_slices(|children| {
-                found = found.or_else(|| find_html_element(children));
+                if found.is_none() {
+                    found = find_html_element(children);
+                }
             });
-            let Some(found) = found else { continue };
-            return Some(found);
+            if found.is_some() {
+                return found;
+            }
         }
         None
     }

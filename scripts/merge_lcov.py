@@ -332,7 +332,52 @@ def apply_unreachable_sites(merged, root, manifest):
     return excluded
 
 
-def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path("."), unreachable=None):
+CLOSING_DELIMITER_LINE = re.compile(r"[}),;]*[})][}),;]*")
+EMPTY_OPEN_SUFFIXES = ("{", "(", "[", "=>")
+
+
+def _previous_code_line(source, line_no):
+    for idx in range(line_no - 2, -1, -1):
+        stripped = source[idx].strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        return stripped
+    return None
+
+
+def strip_closing_delimiter_lines(merged, root):
+    root = Path(root).resolve()
+    root_posix = root.as_posix()
+    excluded = 0
+    for raw_path, record in merged.items():
+        rel = _relative_posix(raw_path, root_posix)
+        if not rel.endswith(".rs"):
+            continue
+        source_path = root / rel
+        if not source_path.is_file():
+            continue
+        source = source_path.read_text(encoding="utf-8").split("\n")
+        for line_no in list(record.da_hits):
+            if line_no < 1 or line_no > len(source):
+                continue
+            if not CLOSING_DELIMITER_LINE.fullmatch(source[line_no - 1].strip()):
+                continue
+            prev = _previous_code_line(source, line_no)
+            if prev is None or prev.endswith(EMPTY_OPEN_SUFFIXES):
+                continue
+            del record.da_hits[line_no]
+            excluded += 1
+    return excluded
+
+
+def merge_files(
+    inputs,
+    output=None,
+    cobertura_out=None,
+    repo_root=Path("."),
+    unreachable=None,
+    strip_closing_delimiters=False,
+):
     if output is None and cobertura_out is None:
         raise ValueError("at least one of --output or --cobertura-out is required")
     merged = {}
@@ -344,6 +389,9 @@ def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path("."), un
         manifest = json.loads(Path(unreachable).read_text(encoding="utf-8"))
         count = apply_unreachable_sites(merged, repo_root, manifest)
         print(f"merge_lcov: excluded {count} reviewed unreachable guards")
+    if strip_closing_delimiters:
+        count = strip_closing_delimiter_lines(merged, repo_root)
+        print(f"merge_lcov: excluded {count} closing-delimiter line(s)")
     if output is not None:
         Path(output).write_text(format_lcov(merged), encoding="utf-8")
     if cobertura_out is not None:
@@ -354,6 +402,7 @@ def merge_files(inputs, output=None, cobertura_out=None, repo_root=Path("."), un
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Merge shard LCOV reports and optionally emit Cobertura XML.")
     parser.add_argument("--unreachable", type=Path)
+    parser.add_argument("--strip-closing-delimiters", action="store_true")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cobertura-out", type=Path)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
@@ -363,7 +412,14 @@ def main(argv=None):
         print("merge_lcov: at least one of --output or --cobertura-out is required", file=sys.stderr)
         return 1
     try:
-        merged = merge_files(args.inputs, args.output, args.cobertura_out, args.repo_root, args.unreachable)
+        merged = merge_files(
+            args.inputs,
+            args.output,
+            args.cobertura_out,
+            args.repo_root,
+            args.unreachable,
+            args.strip_closing_delimiters,
+        )
     except (OSError, ValueError) as error:
         print(f"merge_lcov: {error}", file=sys.stderr)
         return 1

@@ -1665,40 +1665,16 @@
   ],
   "src/parsing/rule/impls/block/blocks/table/mod.rs": [
     [
-      1713,
+      1718,
       "try_recover_legacy_table_flat_to_first_close",
-      "32ec7c51d386081c",
-      "Every non-InputEnd token strictly advances span.start in flat table recovery."
-    ],
-    [
-      1722,
-      "try_recover_legacy_table_flat_to_first_close",
-      "e2ed0f00810d840f",
+      "e56cdee2b6943bec",
       "first_close_start came from find_ignore_ascii_case(raw_body, [[/table]]) and matched span.start."
     ],
     [
-      1889,
-      "consume_legacy_paired_elements_until",
-      "17a35b180c88e853",
-      "Every non-InputEnd token strictly advances span.start in paired table body."
-    ],
-    [
-      2724,
-      "try_parse_table_with_list_line_close",
-      "d602e161e7f0836c",
-      "last_row_end is only set after rows.push."
-    ],
-    [
-      2879,
+      2869,
       "parse_row",
       "bf70b6ab22546e4f",
       "row_pair matched WikidotBlockKind::Row, so get_end_block() at closer_byte is always row."
-    ],
-    [
-      3072,
-      "cross_relocate_div_break",
-      "e39f763e5b8cf477",
-      "element came from filter_map matching Element::List."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/table/post_table.rs": [

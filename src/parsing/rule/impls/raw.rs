@@ -223,12 +223,8 @@ fn wikidot_bof_scored_anchor_leading_empty_raw(
     opener_start: usize,
     run_end: usize,
 ) -> bool {
-    let Some(before) = source.get(..opener_start) else {
-        return false;
-    };
-    let Some(after) = source.get(run_end..) else {
-        return false;
-    };
+    let before = &source[..opener_start];
+    let after = &source[run_end..];
     let ws_len = after
         .bytes()
         .take_while(|&b| matches!(b, b' ' | b'\t'))
@@ -459,32 +455,6 @@ fn try_consume_fn<'r, 't>(
 
         trace!("Received token '{}' inside raw", token.name());
 
-        if ending_token == Token::Raw
-            && matches!(token, Token::Url | Token::UrlStar)
-            && generated.is_empty()
-            && !crossed_break
-            && parser.current_generated().is_none()
-            && let Some(relative_close) = parser.current_slice().find("@@")
-        {
-            let url_slice = parser.current_slice();
-            let prefix = parser.full_text().slice_partial(start, parser.current());
-            let body = format!("{prefix}{}", &url_slice[..relative_close]);
-            let mut tail = &url_slice[relative_close + 2..];
-            while let Some(stripped) = tail.strip_prefix("@@") {
-                tail = stripped;
-            }
-            parser.step()?;
-            let element = Element::Raw(Cow::Owned(body));
-            if tail.is_empty() {
-                return finish_double_at_raw(parser, element);
-            }
-            let mut elements = vec![element];
-            elements.extend(super::rawold::wikidot_rawold_tail_elements(parser, tail));
-            return ok!(Elements::Multiple(elements));
-        }
-
-        // The tokenizer emits a `>` run as one token, so an angle raw closed
-        // by its last `>` never produces a RightRaw token.
         let trailing = parser
             .look_ahead(0)
             .filter(|trailing| parser.generated_for(trailing).is_none())
@@ -497,9 +467,10 @@ fn try_consume_fn<'r, 't>(
             && matches!(trailing, Some((Token::Other, "@") | (Token::Raw, "@@")))
         {
             let quote = parser.current();
-            let Some(quote_head) = parser.token_slice(quote).strip_suffix('>') else {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            };
+            let quote_head = parser
+                .token_slice(quote)
+                .strip_suffix('>')
+                .expect("quote token ends with >");
             let content_range = start.span_start()..quote.span_end() - 1;
             let slice = parser.full_text().slice_partial(start, quote);
             let content = format!("{slice}{quote_head}");
@@ -862,6 +833,7 @@ mod tests {
 
     #[test]
     fn left_raw_decodes_wikidot_universal_escaping_entities() {
+        assert_eq!(decode_wikidot_angle_raw_entities("&#xD;"), "\r");
         with_raw_elements("@<&copy; &#252; &#8212; &#x2014;>@", |result| {
             assert_eq!(
                 result.unwrap(),
@@ -1572,12 +1544,33 @@ line2@@ @<span style="white-space: pre-wrap;">span&gt;x&lt;/span</span>@</p>"#,
 mod targeted_tests {
     use super::*;
     use crate::data::PageInfo;
+    use crate::delayed::{InputSegment, TextOrigin};
     use crate::layout::Layout;
     use crate::parsing::{ExtractedToken, Parser, Token};
     use crate::settings::{WikitextMode, WikitextSettings};
 
     fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         ExtractedToken::new(kind, slice, span)
+    }
+
+    fn step_to_span_start(parser: &mut Parser<'_, '_>, span_start: usize) {
+        while parser.current().span_start() < span_start {
+            parser.step().unwrap();
+        }
+        assert_eq!(parser.current().span_start(), span_start);
+    }
+
+    fn runtime_text_tokenization(
+        source: &str,
+        range: std::ops::Range<usize>,
+    ) -> crate::tokenizer::Tokenization<'_> {
+        crate::tokenizer::tokenize_delayed_segments(
+            source,
+            &[
+                InputSegment::text(0..range.start, TextOrigin::Authored),
+                InputSegment::text(range, TextOrigin::RuntimeScalar),
+            ],
+        )
     }
 
     #[test]
@@ -1652,5 +1645,154 @@ mod targeted_tests {
         let mut parser = Parser::new(&custom, &page_info, &settings);
         let result = try_consume_fn(&mut parser).map(|success| success.item);
         assert!(result.is_ok());
+    }
+
+    fn with_native_raw_elements<R>(
+        input: &str,
+        assert_result: impl FnOnce(Result<Elements<'_>, ParseError>) -> R,
+    ) -> R {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tokenization = crate::tokenize(input);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let result = parser
+            .step()
+            .and_then(|_| try_consume_fn(&mut parser))
+            .map(|success| success.item);
+
+        assert_result(result)
+    }
+
+    #[test]
+    fn wikidot_control_raw_sibling_line_end_checks_crlf_and_rejects_text() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "@<&#9;>@ @<&#10;>@\r\n\r\nnext";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span_start() < 8 {
+            parser.step().unwrap();
+        }
+        let line_end = wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0);
+        assert_eq!(line_end, Some(source.find("\r\n").unwrap()));
+
+        let source = "@<&#9;>@ @<&#10;>@\nnext";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span_start() < 8 {
+            parser.step().unwrap();
+        }
+        assert_eq!(
+            wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0),
+            None
+        );
+
+        let source = "@<&#9;>@ @<text>@\n\nnext";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().span_start() < 8 {
+            parser.step().unwrap();
+        }
+        assert_eq!(
+            wikidot_control_ws_angle_raw_spaced_siblings_line_end(&parser, 0),
+            None
+        );
+    }
+
+    #[test]
+    fn wikidot_anchor_raw_probe_rejects_nonempty_anchor_head() {
+        let source = "[[a_name]]\n@<>@ tail";
+        let opener_start = source.find("@<>@").unwrap();
+        assert!(!wikidot_bof_scored_anchor_leading_empty_raw(
+            source,
+            opener_start,
+            opener_start + 4,
+        ));
+    }
+
+    #[test]
+    fn wikidot_literal_text_discards_the_internal_control_sentinel() {
+        assert_eq!(
+            wikidot_literal_text("a\u{001f}b"),
+            Element::Text(Cow::Owned("ab".to_owned())),
+        );
+    }
+
+    #[test]
+    fn native_raw_closers_preserve_url_tail_and_angle_content() {
+        with_native_raw_elements("@@https://example.com@@@@", |result| {
+            assert_eq!(
+                result.unwrap(),
+                Elements::Multiple(vec![raw!("https://example.com"), text!("@@")]),
+            );
+        });
+        with_native_raw_elements("@<x>@@", |result| {
+            assert_eq!(
+                result.unwrap(),
+                Elements::Multiple(vec![raw!("x"), text!("@")]),
+            );
+        });
+    }
+
+    #[test]
+    fn crossed_break_residue_preserves_an_empty_result() {
+        assert_eq!(
+            fold_crossed_break_at_residue(Elements::None),
+            Elements::None
+        );
+    }
+
+    #[test]
+    fn finish_double_at_raw_checks_generated_tails_and_scan_errors() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+
+        let source = "@@x@@y";
+        let tokenization = runtime_text_tokenization(source, 5..6);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        step_to_span_start(&mut parser, 5);
+        assert_eq!(
+            finish_double_at_raw(&mut parser, raw!("x")).unwrap().item,
+            Elements::Single(raw!("x")),
+        );
+
+        let source = "@@x@@@@tail";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        step_to_span_start(&mut parser, 5);
+        let exhausted = crate::work::with_limits(None, Some(0), || {
+            assert_eq!(
+                finish_double_at_raw(&mut parser, raw!("x")).unwrap().item,
+                Elements::Multiple(vec![raw!("x"), text!("@@")]),
+            );
+        });
+        assert_eq!(exhausted, Err(crate::work::Exhaustion::WorkBudgetExceeded));
+
+        let source = "@@x@@@@tail";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        step_to_span_start(&mut parser, 5);
+        let exhausted = crate::work::with_limits(None, Some(1), || {
+            assert_eq!(
+                finish_double_at_raw(&mut parser, raw!("x")).unwrap().item,
+                Elements::Multiple(vec![raw!("x"), text!("@@")]),
+            );
+        });
+        assert_eq!(exhausted, Err(crate::work::Exhaustion::WorkBudgetExceeded));
+
+        let source = "@@x@@@@y@@z";
+        let tokenization = runtime_text_tokenization(source, 5..7);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        step_to_span_start(&mut parser, 5);
+        assert!(finish_double_at_raw(&mut parser, raw!("x")).is_ok());
+
+        let source = "@@x@@@@y@@z";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        step_to_span_start(&mut parser, 5);
+        let exhausted = crate::work::with_limits(None, Some(3), || {
+            assert!(finish_double_at_raw(&mut parser, raw!("x")).is_ok());
+        });
+        assert_eq!(exhausted, Err(crate::work::Exhaustion::WorkBudgetExceeded));
     }
 }

@@ -5124,10 +5124,7 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
         match result {
             Ok(mut success) => {
                 let tails = parser.footnote_row_tails_flat();
-                if !tails.is_empty() {
-                    success.item.extend(tails);
-                    success.paragraph_safe = false;
-                }
+                append_footnote_row_tails(&mut success, tails);
                 Ok(success)
             }
             error => error,
@@ -5167,6 +5164,16 @@ fn parse_internal_with_recursion_limit_and_user_info<'r, 't>(
         has_footnote_block,
         bibliographies,
         wikidot_row_suffix,
+    }
+}
+
+fn append_footnote_row_tails<'r, 't>(
+    success: &mut ParseSuccess<'r, 't, Vec<Element<'t>>>,
+    tails: Vec<Element<'t>>,
+) {
+    if !tails.is_empty() {
+        success.item.extend(tails);
+        success.paragraph_safe = false;
     }
 }
 
@@ -5678,13 +5685,11 @@ fn unwrap_wikidot_literal_blockquote_before_explicit_ul<'t>(
                 crate::tree::ListItem::SubList { .. } => false,
             })
         );
-        if is_literal_head && before_explicit_ul {
-            let Element::Container(container) =
-                std::mem::replace(&mut elements[index], Element::LineBreak)
-            else {
-                unreachable!();
-            };
-            let children: Vec<Element<'t>> = Vec::from(*container);
+        if let Element::Container(container) = &elements[index]
+            && is_literal_head
+            && before_explicit_ul
+        {
+            let children = container.elements().to_vec();
             let count = children.len();
             elements.splice(index..index + 1, children).for_each(drop);
             index += count;
@@ -7378,6 +7383,31 @@ mod deflist_span_tests {
         let body = wikidot_native_item_loose_explicit_body(&attributed).expect("body");
         assert!(body.attributed);
         assert!(body.single_item);
+    }
+
+    #[test]
+    fn scored_loose_head_truncates_the_nested_native_item() {
+        let source = "[[ol_]]A\n\nB";
+        let mut elements = native_holding(vec![inner_list_element(
+            vec![elements_item(
+                vec![
+                    Element::Text(Cow::Borrowed(&source[7..8])),
+                    Element::LineBreak,
+                    Element::Text(Cow::Borrowed(&source[10..11])),
+                ],
+                true,
+            )],
+            AttributeMap::new(),
+        )]);
+
+        hoist_wikidot_native_item_loose_explicit_list(&mut elements, source);
+
+        assert_eq!(first_inner_item_len(&elements), 1);
+        assert_eq!(elements[1], Element::Text(Cow::Borrowed("B")));
+        assert!(matches!(
+            elements.get(2),
+            Some(Element::List { items, .. }) if items.is_empty()
+        ));
     }
 
     #[test]
@@ -9429,6 +9459,136 @@ mod runtime_text_rewrite_regressions {
             rewritten.delayed_markers().get(&3),
             Some(crate::tokenizer::DelayedMarker::RuntimeLiteral(range))
                 if range == &(3..4)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod missed_closer_coverage_tests {
+    use super::*;
+    use crate::data::PageRef;
+    use crate::parsing::ExtractedToken;
+
+    fn marked_container(
+        ctype: ContainerType,
+        elements: Vec<Element<'static>>,
+    ) -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(
+            crate::tree::WIKIDOT_CELL_INDENTED_CLOSER_BREAK_MARKER,
+            Cow::Borrowed(""),
+        );
+        Element::Container(Box::new(crate::tree::Container::new(
+            ctype, elements, attributes,
+        )))
+    }
+
+    fn include(elements: Vec<Element<'static>>) -> Element<'static> {
+        Element::Include(Box::new(crate::tree::IncludeElement {
+            paragraph_safe: false,
+            variables: crate::tree::VariableMap::new(),
+            location: PageRef::page_only("included-page"),
+            elements,
+        }))
+    }
+
+    fn sole_css_block() -> Element<'static> {
+        Element::Container(Box::new(crate::tree::Container::new(
+            ContainerType::Div,
+            vec![Element::Module(Box::new(Module::Css {
+                arguments: Vec::new(),
+                body: Cow::Borrowed(".x{}"),
+                is_scss: false,
+            }))],
+            AttributeMap::new(),
+        )))
+    }
+
+    #[test]
+    fn bracket_iftags_head_skips_source_whitespace() {
+        let tokens = [ExtractedToken::new(Token::LeftBlock, "[[", 0..2)];
+        assert!(bracket_run_iftags_head_may_start(&tokens, 0, "[[  iftags"));
+    }
+
+    #[test]
+    fn footnote_row_tails_extend_non_block_successes() {
+        let mut success = ParseSuccess::new(
+            vec![Element::Text(Cow::Borrowed("body"))],
+            Vec::new(),
+            true,
+        );
+        append_footnote_row_tails(
+            &mut success,
+            vec![Element::Text(Cow::Borrowed("tail"))],
+        );
+        assert_eq!(
+            success.item,
+            vec![
+                Element::Text(Cow::Borrowed("body")),
+                Element::Text(Cow::Borrowed("tail")),
+            ]
+        );
+        assert!(!success.paragraph_safe);
+    }
+
+    #[test]
+    fn marked_cell_closer_breaks_are_materialized_in_paragraphs_divs_and_includes() {
+        let mut elements = vec![
+            marked_container(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("paragraph"))],
+            ),
+            marked_container(
+                ContainerType::Div,
+                vec![Element::Text(Cow::Borrowed("block"))],
+            ),
+            include(vec![marked_container(
+                ContainerType::Paragraph,
+                vec![Element::Text(Cow::Borrowed("included"))],
+            )]),
+        ];
+
+        apply_wikidot_cell_indented_closer_breaks(&mut elements);
+
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container)
+                if container.elements().last() == Some(&Element::LineBreak)
+        ));
+        assert_eq!(elements[2], Element::LineBreak);
+        assert!(matches!(
+            &elements[3],
+            Element::Include(include)
+                if matches!(
+                    include.elements.as_slice(),
+                    [Element::Container(container)]
+                        if container.elements().last() == Some(&Element::LineBreak)
+                )
+        ));
+    }
+
+    #[test]
+    fn sole_css_break_restoration_reaches_include_children() {
+        let mut elements = vec![sole_css_block(), Element::Text(Cow::Borrowed("after"))];
+
+        restore_wikidot_sole_style_block_trailing_break(&mut elements);
+
+        assert_eq!(elements[1], Element::LineBreak);
+
+        let mut elements = vec![include(vec![
+            sole_css_block(),
+            Element::Text(Cow::Borrowed("included after")),
+        ])];
+
+        restore_wikidot_sole_style_block_trailing_break(&mut elements);
+
+        assert!(matches!(
+            &elements[0],
+            Element::Include(include)
+                if matches!(
+                    include.elements.as_slice(),
+                    [_, Element::LineBreak, Element::Text(text)] if text == "included after"
+                )
         ));
     }
 }

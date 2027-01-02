@@ -407,19 +407,19 @@ impl<'r, 't> Parser<'r, 't> {
             && self.wikidot_pair_goes_flat(&pair)
     }
 
-    pub(crate) fn wikidot_footnote_at_enclosing_closer(&self) -> bool {
+    pub(crate) fn wikidot_footnote_at_enclosing_closer(
+        &self,
+    ) -> Option<std::borrow::Cow<'t, str>> {
         if !self.in_footnote() || !self.settings().layout.legacy() {
-            return false;
+            return None;
         }
         if self.current().token != Token::LeftBlockEnd {
-            return false;
+            return None;
         }
         let start = self.current().span_start();
         let mut probe = self.clone();
-        let Ok(name) = probe.get_end_block() else {
-            return false;
-        };
-        wikidot_footnote_yields_enclosing_closer(self, start, &name)
+        let name = probe.get_end_block().ok()?;
+        wikidot_footnote_yields_enclosing_closer(self, start, &name).then_some(name)
     }
 
     fn at_body_end_boundary_in(&self, ancestors_only: bool, hard_only: bool) -> bool {

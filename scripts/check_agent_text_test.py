@@ -105,11 +105,13 @@ class AgentTextTest(unittest.TestCase):
             "    // keep going",
             "    .into_iter()",
             "    .for_each(|row| row.retain(|value| !value.trim().is_empty()));",
+            "let _ = ((a == b).then(|| step()));",
         ])
         violations = lint_change_set([], bad)
         self.assertEqual([(v["line"], v["message"].split(" to ")[0]) for v in violations], [
             (1, "do not rewrite an `if` into `let _ = (...).then(...)`"),
             (3, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (11, "do not rewrite an `if` into `let _ = (...).then(...)`"),
             (5, "do not chain `.transpose()?.map(|_| ())`"),
             (7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"),
         ])
@@ -162,6 +164,25 @@ class AgentTextTest(unittest.TestCase):
                 {"kind": "context", "line": '"#;', "number": 7},
             ]]}]
             self.assertEqual(lint_change_set([], interior, root=Path(directory)), [])
+
+            ordinary = Path(directory) / "src/ordinary.rs"
+            ordinary.write_text(
+                'fn sample() {\n'
+                '    let text = "line 0\n'
+                'line 1\n'
+                'line 2\n'
+                'line 3\n'
+                'rows.last_mut().into_iter().for_each(|r| r.clear());\n'
+                '";\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            ordinary_interior = [{"path": "src/ordinary.rs", "hunks": [[
+                {"kind": "context", "line": "line 3", "number": 5},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 6},
+                {"kind": "context", "line": '";', "number": 7},
+            ]]}]
+            self.assertEqual(lint_change_set([], ordinary_interior, root=Path(directory)), [])
 
 
 if __name__ == "__main__":

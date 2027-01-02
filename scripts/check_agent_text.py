@@ -180,6 +180,8 @@ def _raw_string_hashes(line, index):
 def strip_rust_comments_and_literals(line, state):
     in_block_comment = state["block_comment"]
     raw_hashes = state["raw_hashes"]
+    in_string = state["in_string"]
+    string_escaped = state["string_escaped"]
     out = []
     index = 0
     while index < len(line):
@@ -202,6 +204,16 @@ def strip_rust_comments_and_literals(line, state):
             index = pos + len(closer)
             raw_hashes = None
             continue
+        if in_string:
+            if string_escaped:
+                string_escaped = False
+            elif ch == "\\":
+                string_escaped = True
+            elif ch == '"':
+                in_string = False
+                out.append('""')
+            index += 1
+            continue
         if ch == "/" and nxt == "/":
             break
         if ch == "/" and nxt == "*":
@@ -214,18 +226,9 @@ def strip_rust_comments_and_literals(line, state):
             index = after_opener
             continue
         if ch == '"':
+            in_string = True
+            string_escaped = False
             index += 1
-            escaped = False
-            while index < len(line):
-                inner = line[index]
-                index += 1
-                if escaped:
-                    escaped = False
-                elif inner == "\\":
-                    escaped = True
-                elif inner == '"':
-                    break
-            out.append('""')
             continue
         if ch == "'":
             if nxt == "\\":
@@ -242,26 +245,32 @@ def strip_rust_comments_and_literals(line, state):
         index += 1
     state["block_comment"] = in_block_comment
     state["raw_hashes"] = raw_hashes
+    state["in_string"] = in_string
+    state["string_escaped"] = string_escaped and in_string
     return "".join(out)
 
 
 def find_let_discard_then_end(stream, start):
-    depth = 0
+    stack = []
+    prev_non_ws = ""
     index = start
     while index < len(stream):
         ch = stream[index]
         if ch in "({[":
-            depth += 1
+            is_grouping = ch == "(" and prev_non_ws in ("", "(") and all(stack)
+            stack.append(is_grouping)
         elif ch in ")}]":
-            depth -= 1
-            if depth < 0:
+            if not stack:
                 return None
-        elif ch == ";" and depth == 0:
+            stack.pop()
+        elif ch == ";" and not stack:
             return None
-        elif ch == "." and depth == 0:
+        elif ch == "." and all(stack):
             match = THEN_CALL_PATTERN.match(stream, index)
             if match:
                 return match.end()
+        if not ch.isspace():
+            prev_non_ws = ch
         index += 1
     return None
 
@@ -273,8 +282,12 @@ def first_added_line(spans, start, end):
     return None
 
 
+def _new_lexical_state():
+    return {"block_comment": False, "raw_hashes": None, "in_string": False, "string_escaped": False}
+
+
 def _lexical_state_before(source_lines, line_number):
-    state = {"block_comment": False, "raw_hashes": None}
+    state = _new_lexical_state()
     for line in source_lines[:max(0, line_number - 1)]:
         strip_rust_comments_and_literals(line, state)
     return state
@@ -299,7 +312,7 @@ def coverage_dodge_violations(file_entry, root=None):
         state = (
             _lexical_state_before(source_lines, hunk[0]["number"])
             if source_lines is not None and hunk
-            else {"block_comment": False, "raw_hashes": None}
+            else _new_lexical_state()
         )
         for row in hunk:
             cleaned = strip_rust_comments_and_literals(row["line"], state)

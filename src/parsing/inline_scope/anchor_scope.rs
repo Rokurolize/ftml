@@ -105,12 +105,7 @@ pub(super) fn collapse_empty_anchor_multiplicity<'t>(elements: &mut Vec<Element<
             }
             if closes > 0 {
                 let mut iter = items.into_iter();
-                for _ in 0..i {
-                    let Some(item) = iter.next() else {
-                        unreachable!();
-                    };
-                    output.push(item);
-                }
+                output.extend(iter.by_ref().take(i));
                 for _ in i..close_scan {
                     let _ = iter.next();
                 }
@@ -424,87 +419,86 @@ pub(super) fn split_scored_anchor_after_blank_anchor<'t>(
 ) {
     let mut index = 0;
     while index < elements.len() {
-        let split_points = match &elements[index] {
+        let element = mem::replace(&mut elements[index], Element::LineBreak);
+        let mut container = match element {
             Element::Container(container)
                 if container.ctype() == ContainerType::Paragraph =>
             {
-                let mut points = Vec::new();
-                let mut anchor_scored_stack: Vec<bool> = Vec::new();
-                let mut span_scored_stack: Vec<bool> = Vec::new();
-                let mut prev_unscored_anchor_close = false;
-                let mut prev_unscored_span_close = false;
-                let mut prev_unscored_span_blank: Option<usize> = None;
-                for (pos, item) in container.elements().iter().enumerate() {
-                    match item {
-                        Element::Partial(PartialElement::InlineAnchorOpen(
-                            attributes,
-                            _,
-                        )) => {
-                            let scored = attributes
-                                .get()
-                                .contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE);
-                            let after_blank = attributes.get().contains_key(
-                                WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
-                            );
-                            if scored && after_blank && prev_unscored_anchor_close {
-                                points.push((pos, None));
-                            }
-                            anchor_scored_stack.push(scored);
-                            prev_unscored_anchor_close = false;
-                            prev_unscored_span_close = false;
-                            prev_unscored_span_blank = None;
+                container
+            }
+            element => {
+                elements[index] = element;
+                index += 1;
+                continue;
+            }
+        };
+        let split_points = {
+            let mut points = Vec::new();
+            let mut anchor_scored_stack: Vec<bool> = Vec::new();
+            let mut span_scored_stack: Vec<bool> = Vec::new();
+            let mut prev_unscored_anchor_close = false;
+            let mut prev_unscored_span_close = false;
+            let mut prev_unscored_span_blank: Option<usize> = None;
+            for (pos, item) in container.elements().iter().enumerate() {
+                match item {
+                    Element::Partial(PartialElement::InlineAnchorOpen(attributes, _)) => {
+                        let scored = attributes
+                            .get()
+                            .contains_key(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE);
+                        let after_blank = attributes.get().contains_key(
+                            WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
+                        );
+                        if scored && after_blank && prev_unscored_anchor_close {
+                            points.push((pos, None));
                         }
-                        Element::Partial(PartialElement::InlineAnchorClose(_)) => {
-                            let closed_scored =
-                                anchor_scored_stack.pop().unwrap_or(false);
-                            prev_unscored_anchor_close = !closed_scored;
-                            prev_unscored_span_close = false;
-                            prev_unscored_span_blank = None;
+                        anchor_scored_stack.push(scored);
+                        prev_unscored_anchor_close = false;
+                        prev_unscored_span_close = false;
+                        prev_unscored_span_blank = None;
+                    }
+                    Element::Partial(PartialElement::InlineAnchorClose(_)) => {
+                        let closed_scored = anchor_scored_stack.pop().unwrap_or(false);
+                        prev_unscored_anchor_close = !closed_scored;
+                        prev_unscored_span_close = false;
+                        prev_unscored_span_blank = None;
+                    }
+                    Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                        let scored =
+                            attributes.get().contains_key("data-ftml-score-span");
+                        if scored && prev_unscored_span_blank.is_some() {
+                            points.push((pos, prev_unscored_span_blank));
                         }
-                        Element::Partial(PartialElement::InlineSpanOpen(
-                            attributes,
-                            ..,
-                        )) => {
-                            let scored =
-                                attributes.get().contains_key("data-ftml-score-span");
-                            if scored && prev_unscored_span_blank.is_some() {
-                                points.push((pos, prev_unscored_span_blank));
-                            }
-                            span_scored_stack.push(scored);
-                            prev_unscored_anchor_close = false;
-                            prev_unscored_span_close = false;
-                            prev_unscored_span_blank = None;
-                        }
-                        Element::Partial(PartialElement::InlineSpanClose(_)) => {
-                            let closed_scored = span_scored_stack.pop().unwrap_or(false);
-                            prev_unscored_span_close = !closed_scored;
-                            prev_unscored_span_blank = None;
-                            prev_unscored_anchor_close = false;
-                        }
-                        Element::Text(text) if text == "\n\n" => {
-                            if prev_unscored_span_close {
-                                prev_unscored_span_blank = Some(pos);
-                            }
-                        }
-                        Element::Text(text) if text.trim().is_empty() => {}
-                        _ => {
-                            prev_unscored_anchor_close = false;
-                            prev_unscored_span_close = false;
-                            prev_unscored_span_blank = None;
+                        span_scored_stack.push(scored);
+                        prev_unscored_anchor_close = false;
+                        prev_unscored_span_close = false;
+                        prev_unscored_span_blank = None;
+                    }
+                    Element::Partial(PartialElement::InlineSpanClose(_)) => {
+                        let closed_scored = span_scored_stack.pop().unwrap_or(false);
+                        prev_unscored_span_close = !closed_scored;
+                        prev_unscored_span_blank = None;
+                        prev_unscored_anchor_close = false;
+                    }
+                    Element::Text(text) if text == "\n\n" => {
+                        if prev_unscored_span_close {
+                            prev_unscored_span_blank = Some(pos);
                         }
                     }
+                    Element::Text(text) if text.trim().is_empty() => {}
+                    _ => {
+                        prev_unscored_anchor_close = false;
+                        prev_unscored_span_close = false;
+                        prev_unscored_span_blank = None;
+                    }
                 }
-                points
             }
-            _ => Vec::new(),
+            points
         };
         if split_points.is_empty() {
+            elements[index] = Element::Container(container);
             index += 1;
             continue;
         }
-        let Element::Container(mut container) = elements.remove(index) else {
-            unreachable!();
-        };
         let attributes = container.attributes().clone();
         let mut remaining = mem::take(container.elements_mut());
         let mut chunks = Vec::with_capacity(split_points.len() + 1);
@@ -528,7 +522,7 @@ pub(super) fn split_scored_anchor_after_blank_anchor<'t>(
         ))));
         chunks.reverse();
         let width = chunks.len();
-        elements.splice(index..index, chunks);
+        elements.splice(index..=index, chunks);
         index += width;
     }
 }
@@ -556,30 +550,30 @@ pub(super) fn top_up_crossing_anchor_color_breaks<'t>(output: &mut [Element<'t>]
 pub(super) fn strip_anchor_containers(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index < elements.len() {
-        if matches!(elements[index], Element::Anchor { .. }) {
-            let Element::Anchor {
+        match mem::replace(&mut elements[index], Element::LineBreak) {
+            Element::Anchor {
                 elements: mut inner,
                 ..
-            } = mem::replace(&mut elements[index], Element::LineBreak)
-            else {
-                unreachable!()
-            };
-            strip_anchor_containers(&mut inner);
-            let count = inner.len();
-            elements.splice(index..=index, *inner);
-            index += count;
-        } else {
-            match &mut elements[index] {
-                Element::Container(container) => {
-                    strip_anchor_containers(container.elements_mut());
-                }
-                Element::Color(color) => {
-                    let ColorElement { elements, .. } = color.as_mut();
-                    strip_anchor_containers(elements)
-                }
-                _ => {}
+            } => {
+                strip_anchor_containers(&mut inner);
+                let count = inner.len();
+                elements.splice(index..=index, *inner);
+                index += count;
             }
-            index += 1;
+            mut other => {
+                match &mut other {
+                    Element::Container(container) => {
+                        strip_anchor_containers(container.elements_mut());
+                    }
+                    Element::Color(color) => {
+                        let ColorElement { elements, .. } = color.as_mut();
+                        strip_anchor_containers(elements)
+                    }
+                    _ => {}
+                }
+                elements[index] = other;
+                index += 1;
+            }
         }
     }
 }
@@ -1152,24 +1146,21 @@ pub(super) fn fix_crossing_anchor_breaks<'t>(
         return false;
     }
     const TARGET: usize = 3;
-    let Some(index) = children[anchor + 1..].iter().rposition(|element| {
-        matches!(
-            element,
-            Element::Container(container)
-                if matches!(container.ctype(), ContainerType::Span | ContainerType::Size)
-                    && closer_literal_end_index(container.elements()).is_some()
-        )
-    }) else {
+    let Some((container, literal_end)) =
+        children[anchor + 1..].iter_mut().rev().find_map(|element| {
+            let Element::Container(container) = element else {
+                return None;
+            };
+            if !matches!(container.ctype(), ContainerType::Span | ContainerType::Size) {
+                return None;
+            }
+            closer_literal_end_index(container.elements())
+                .map(|literal_end| (container, literal_end))
+        })
+    else {
         return false;
     };
-    let index = anchor + 1 + index;
-    let Element::Container(container) = &mut children[index] else {
-        unreachable!();
-    };
     let elements = container.elements_mut();
-    let Some(literal_end) = closer_literal_end_index(elements) else {
-        unreachable!();
-    };
     let mut breaks = 0usize;
     for element in &elements[literal_end..] {
         match element {
@@ -1342,6 +1333,65 @@ mod targeted_anchor_scope_tests {
     }
 
     #[test]
+    fn split_scored_anchor_after_unscored_anchor_replaces_the_paragraph() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_SCORE_ANCHOR_ATTRIBUTE, Cow::Borrowed(""));
+        attributes.insert(
+            WIKIDOT_SCORE_ANCHOR_AFTER_ANCHOR_BLANK_ATTRIBUTE,
+            Cow::Borrowed(""),
+        );
+        let mut elements = vec![paragraph(vec![
+            anchor_open(),
+            anchor_close(),
+            Element::Partial(PartialElement::InlineAnchorOpen(attributes, None)),
+            text!("body"),
+        ])];
+
+        split_scored_anchor_after_blank_anchor(&mut elements);
+
+        assert_eq!(elements.len(), 2);
+        assert!(elements.iter().all(|element| {
+            matches!(element, Element::Container(container) if container.ctype() == ContainerType::Paragraph)
+        }));
+    }
+
+    #[test]
+    fn split_scored_span_after_unscored_span_blank() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("data-ftml-score-span", Cow::Borrowed(""));
+        let mut elements = vec![paragraph(vec![
+            Element::Partial(PartialElement::InlineSpanOpen(
+                AttributeMap::new(),
+                Box::new(cow!("")),
+                false,
+            )),
+            Element::Partial(PartialElement::InlineSpanClose(Box::new(cow!(
+                "[[/span]]"
+            )))),
+            text!("\n\n"),
+            Element::Partial(PartialElement::InlineSpanOpen(
+                attributes,
+                Box::new(cow!("")),
+                false,
+            )),
+            text!("body"),
+        ])];
+
+        split_scored_anchor_after_blank_anchor(&mut elements);
+
+        assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn split_scored_anchor_after_blank_anchor_keeps_non_container_elements() {
+        let mut elements = vec![Element::HorizontalRule];
+
+        split_scored_anchor_after_blank_anchor(&mut elements);
+
+        assert_eq!(elements, vec![Element::HorizontalRule]);
+    }
+
+    #[test]
     fn strip_anchor_containers_recurses_through_color() {
         let mut elements = vec![Element::Color(Box::new(ColorElement {
             color: cow!("red"),
@@ -1352,6 +1402,18 @@ mod targeted_anchor_scope_tests {
         strip_anchor_containers(&mut elements);
         let elements = test_color_elements(&elements[0]).unwrap();
         assert_eq!(elements, &[text!("inner")]);
+    }
+
+    #[test]
+    fn strip_anchor_containers_recurses_through_containers() {
+        let mut elements = vec![paragraph(vec![anchor(vec![text!("inner")])])];
+
+        strip_anchor_containers(&mut elements);
+
+        assert_eq!(
+            test_container(&elements[0]).unwrap().elements(),
+            &[text!("inner")]
+        );
     }
 
     #[test]
@@ -1416,6 +1478,18 @@ mod targeted_anchor_scope_tests {
         assert!(fix_crossing_anchor_breaks(&mut children, 1, false));
         let container = test_container(&children[2]).unwrap();
         assert_eq!(container.elements().len(), 4);
+    }
+
+    #[test]
+    fn fix_crossing_anchor_breaks_skips_non_matching_following_elements() {
+        let mut children = vec![
+            anchor(vec![text!("open")]),
+            text!("after"),
+            Element::HorizontalRule,
+            paragraph(vec![text!("not a span closer")]),
+        ];
+
+        assert!(!fix_crossing_anchor_breaks(&mut children, 1, false));
     }
 
     #[test]

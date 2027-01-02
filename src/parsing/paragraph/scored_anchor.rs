@@ -453,25 +453,17 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 }
                 continue;
             }
-            let continues_definition = match (elements.get(i), elements.get(i + 1)) {
-                (Some(Element::DefinitionList(items)), Some(Element::Container(p)))
-                    if p.ctype() == ContainerType::Paragraph =>
-                {
-                    items.last().is_some_and(|last| {
-                        ends_with_wikidot_scored_anchor(&last.value_elements)
-                    })
-                }
-                _ => false,
-            };
-            if continues_definition {
-                if let Element::Container(mut p) = elements.remove(i + 1) {
-                    if let Some(Element::DefinitionList(items)) = elements.get_mut(i)
-                        && let Some(last) = items.last_mut()
-                    {
-                        last.value_elements.extend(std::mem::take(p.elements_mut()));
-                    }
-                    continue;
-                }
+            let (head, tail) = elements.split_at_mut(i + 1);
+            if let Some(Element::DefinitionList(items)) = head.last_mut()
+                && let Some(last) = items.last_mut()
+                && ends_with_wikidot_scored_anchor(&last.value_elements)
+                && let Some(Element::Container(p)) = tail.first_mut()
+                && p.ctype() == ContainerType::Paragraph
+            {
+                let continuation = std::mem::take(p.elements_mut());
+                last.value_elements.extend(continuation);
+                elements.remove(i + 1);
+                continue;
             }
         }
 
@@ -507,62 +499,38 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 }
                 continue;
             }
-            let continues_list = match (elements.get(i), elements.get(i + 1)) {
-                (
+            let (head, tail) = elements.split_at_mut(i + 1);
+            if let Some(Element::List {
+                ltype,
+                items,
+                wikidot_explicit_block: false,
+                ..
+            }) = head.last_mut()
+                && let Some(crate::tree::ListItem::Elements {
+                    elements: li_elems, ..
+                }) = items.last_mut()
+                && ends_with_wikidot_scored_anchor(li_elems)
+                && let Some(Element::Container(p)) = tail.first_mut()
+                && p.ctype() == ContainerType::Paragraph
+            {
+                let continuation = std::mem::take(p.elements_mut());
+                li_elems.extend(continuation);
+                let next_items = match tail.get_mut(1) {
                     Some(Element::List {
-                        items,
+                        ltype: next_type,
+                        items: next_items,
                         wikidot_explicit_block: false,
                         ..
-                    }),
-                    Some(Element::Container(p)),
-                ) if p.ctype() == ContainerType::Paragraph => {
-                    items.last().is_some_and(|item| match item {
-                        crate::tree::ListItem::Elements { elements, .. } => {
-                            ends_with_wikidot_scored_anchor(elements)
-                        }
-                        _ => false,
-                    })
+                    }) if *next_type == *ltype => Some(std::mem::take(next_items)),
+                    _ => None,
+                };
+                if let Some(next_items) = next_items {
+                    items.extend(*next_items);
+                    elements.drain(i + 1..=i + 2);
+                } else {
+                    elements.remove(i + 1);
                 }
-                _ => false,
-            };
-            if continues_list {
-                if let Element::Container(mut p) = elements.remove(i + 1) {
-                    let continuation = std::mem::take(p.elements_mut());
-                    let same_type_next_items =
-                        match (elements.get(i), elements.get(i + 1)) {
-                            (
-                                Some(Element::List {
-                                    ltype,
-                                    wikidot_explicit_block: false,
-                                    ..
-                                }),
-                                Some(Element::List {
-                                    ltype: next_type,
-                                    wikidot_explicit_block: false,
-                                    ..
-                                }),
-                            ) if ltype == next_type => Some(i + 1),
-                            _ => None,
-                        };
-                    let mut next_items = None;
-                    if let Some(next_i) = same_type_next_items
-                        && let Element::List { items, .. } = elements.remove(next_i)
-                    {
-                        next_items = Some(items);
-                    }
-                    if let Some(Element::List { items, .. }) = elements.get_mut(i)
-                        && let Some(crate::tree::ListItem::Elements {
-                            elements: li_elems,
-                            ..
-                        }) = items.last_mut()
-                    {
-                        li_elems.extend(continuation);
-                        if let Some(next_items) = next_items {
-                            items.extend(*next_items);
-                        }
-                    }
-                    continue;
-                }
+                continue;
             }
         }
 
@@ -2229,7 +2197,9 @@ pub(crate) fn wikidot_scored_alias_open_here<'r, 't>(parser: &Parser<'r, 't>) ->
         return false;
     }
     let source = parser.full_text().inner();
-    let head = &source[parser.current().span_end().min(source.len())..];
+    let Some(head) = source.get(parser.current().span_end()..) else {
+        return false;
+    };
     let name_end = head
         .find(|character: char| character.is_whitespace() || character == ']')
         .unwrap_or(head.len());
@@ -2339,7 +2309,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
 ) -> Option<usize> {
     let source = parser.full_text().inner();
     let start = parser.current().span_start();
-    if !source[..start].ends_with("]]") {
+    if !source.get(..start)?.ends_with("]]") {
         return None;
     }
     let tokens = std::iter::once(parser.current()).chain(parser.remaining().iter());
@@ -2365,7 +2335,7 @@ pub(super) fn wikidot_scored_close_joins_late_line(
         | Token::TableColumnCenter
         | Token::TableColumnTitle => true,
         Token::LeftBlock => {
-            let head = &source[first.span_end()..];
+            let head = source.get(first.span_end()..)?;
             let name_end = head
                 .find(|c: char| c.is_whitespace() || c == ']')
                 .unwrap_or(head.len());
@@ -2387,12 +2357,14 @@ pub(super) fn wikidot_tail_stray_closer_line<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> Option<usize> {
     let source = parser.full_text().inner();
-    let start = parser.current().span_start().min(source.len());
-    let line_start = source[..start].rfind('\n').map_or(0, |offset| offset + 1);
-    let line_end = source[start..]
+    let start = parser.current().span_start();
+    let prefix = source.get(..start)?;
+    let suffix = source.get(start..)?;
+    let line_start = prefix.rfind('\n').map_or(0, |offset| offset + 1);
+    let line_end = suffix
         .find('\n')
         .map_or(source.len(), |offset| start + offset);
-    let raw = &source[line_start..line_end];
+    let raw = source.get(line_start..line_end)?;
     let line = raw.trim_matches([' ', '\t']);
     let inner = line
         .strip_prefix("[[/")
@@ -2835,7 +2807,7 @@ mod tests {
     fn blockquote_joins_nonmatching_tail_scales_linearly() {
         use std::time::{Duration, Instant};
 
-        let elapsed = |len| -> (Duration, usize) {
+        let elapsed = |len: usize| -> (Duration, usize) {
             let mut best = None;
             let mut final_len = 0;
             for _ in 0..3 {
@@ -3657,6 +3629,32 @@ mod tests {
         )]);
         let parser = Parser::new(&custom, &page_info, &legacy);
         assert!(wikidot_scored_close_joins_late_line(&parser).is_none());
+    }
+
+    #[test]
+    fn crossed_numbered_quote_marks_repair_and_recurses_into_inner_quote() {
+        let crossed_quote = || {
+            container(
+                ContainerType::Blockquote,
+                vec![native_list(
+                    ListType::Numbered,
+                    vec![list_item(vec![scored_open(), anchor_close()])],
+                )],
+            )
+        };
+        let mut elements = vec![text!("lead"), crossed_quote()];
+        mark_wikidot_quote_list_repairs(&mut elements, false);
+        assert!(matches!(
+            &elements[1],
+            Element::Container(container)
+                if container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_QUOTE_LIST_REPAIR_MARKER)
+        ));
+
+        let nested = container(ContainerType::Blockquote, vec![crossed_quote()]);
+        assert!(wikidot_crossed_numbered_quote(&nested));
     }
 
     #[test]

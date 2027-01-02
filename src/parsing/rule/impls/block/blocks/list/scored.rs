@@ -611,19 +611,15 @@ pub(super) fn wikidot_li_after_table_line_para(elements: &[Element<'_>]) -> bool
 }
 
 pub(super) fn unwrap_wikidot_scored_li_paragraphs<'t>(elements: &mut Vec<Element<'t>>) {
-    let Some(Element::Container(container)) = elements.last() else {
-        return;
-    };
-    if container.ctype() != ContainerType::Paragraph {
-        return;
+    if let Some(Element::Container(container)) = elements.last()
+        && container.ctype() == ContainerType::Paragraph
+        && let Some(Element::Container(container)) = elements.pop()
+    {
+        let mut tail = Vec::from(*container);
+        neutralize_wikidot_unmatched_double_dash(elements);
+        neutralize_wikidot_unmatched_double_dash(&mut tail);
+        elements.extend(tail);
     }
-    let Some(Element::Container(container)) = elements.pop() else {
-        unreachable!();
-    };
-    let mut tail = Vec::from(*container);
-    neutralize_wikidot_unmatched_double_dash(elements);
-    neutralize_wikidot_unmatched_double_dash(&mut tail);
-    elements.extend(tail);
 }
 
 pub(super) fn wikidot_after_scored_close_has_blank_pipe(after: &str) -> bool {
@@ -717,10 +713,7 @@ pub(super) fn reconcile_wikidot_nested_scored_literal_li_close<'t>(
                                 item_elements,
                             );
                         }
-                        if !strip_first_literal_li_close(item_elements) {
-                            unreachable!();
-                        }
-                        if surplus_close {
+                        if strip_first_literal_li_close(item_elements) && surplus_close {
                             stripped_surplus = true;
                         }
                         break;
@@ -893,16 +886,16 @@ pub(super) fn wikidot_after_scored_close_has_trailing_prose(after: &str) -> bool
 }
 
 pub(super) fn wikidot_after_scored_close_has_blank_line_prose(after: &str) -> bool {
-    if !wikidot_has_blank_line_then_content(after) {
-        return false;
-    }
     let rest = after.trim_start_matches([' ', '\t']);
     let Some(rest) = rest
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))
     else {
-        unreachable!();
+        return false;
     };
+    if !wikidot_has_blank_line_then_content(after) {
+        return false;
+    }
     let mut offset = 0usize;
     for line in rest.split('\n') {
         let line_end = offset + line.len();
@@ -1116,16 +1109,16 @@ pub(super) fn wikidot_li_trailing_text_is_unformed_scored_head(
 pub(super) fn wikidot_after_scored_close_has_footnote_blank_content(
     after_close: &str,
 ) -> bool {
-    if !wikidot_has_blank_line_then_content(after_close) {
-        return false;
-    }
     let rest = after_close.trim_start_matches([' ', '\t']);
     let Some(rest) = rest
         .strip_prefix("\r\n")
         .or_else(|| rest.strip_prefix('\n'))
     else {
-        unreachable!();
+        return false;
     };
+    if !wikidot_has_blank_line_then_content(after_close) {
+        return false;
+    }
     let mut offset = 0usize;
     for line in rest.split('\n') {
         let trimmed = line.trim_matches([' ', '\t', '\r']);
@@ -1685,6 +1678,10 @@ mod scored_deflist_tests {
 
     #[test]
     fn scored_blank_line_helpers_return_false_for_trimmed_empty_lines() {
+        assert!(!wikidot_after_scored_close_has_blank_line_prose("x"));
+        assert!(!wikidot_after_scored_close_has_footnote_blank_content("x"));
+        assert!(!wikidot_after_scored_close_has_blank_line_prose("\n"));
+        assert!(!wikidot_after_scored_close_has_footnote_blank_content("\n"));
         assert!(!wikidot_after_scored_close_has_blank_line_prose("\n\n\r"));
         assert!(!wikidot_after_scored_close_has_footnote_blank_content(
             "\n\n\r"

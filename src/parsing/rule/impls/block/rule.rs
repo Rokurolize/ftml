@@ -127,17 +127,17 @@ fn wikidot_label_opens_attributed_block(
     if head.contains(['\n', '\r']) {
         return false;
     }
-    head.match_indices("[[").any(|(open, _)| {
-        let Some(candidate) = head.get(open + 2..) else {
-            unreachable!();
-        };
-        let Some((name, attributes)) = candidate.split_once(char::is_whitespace) else {
-            return false;
-        };
-        attributes.contains('=')
-            && get_block_rule_with_name_for_layout(name, parser.settings().layout)
-                .is_some()
-    })
+    head.match_indices("[[")
+        .filter_map(|(open, _)| head.get(open + 2..))
+        .any(|candidate| {
+            let Some((name, attributes)) = candidate.split_once(char::is_whitespace)
+            else {
+                return false;
+            };
+            attributes.contains('=')
+                && get_block_rule_with_name_for_layout(name, parser.settings().layout)
+                    .is_some()
+        })
 }
 
 fn wikidot_label_has_complete_footnote<'r, 't>(parser: &Parser<'r, 't>) -> bool {
@@ -442,11 +442,8 @@ fn wikidot_double_bracket_interwiki<'r, 't>(
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::ParagraphBreak),
     ];
-    let (field, last) =
+    let (field, _) =
         collect_comment_elided_keep(&mut attempt, &closes, &invalids, None, None).ok()?;
-    if last.token != Token::RightBlock {
-        unreachable!();
-    }
     let url = crate::parsing::discard_wikidot_controls(field.into_cow());
     if url.is_empty() {
         return None;
@@ -631,12 +628,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
 
     if result {
         if quote_body {
-            match parser.prepare_quote_body_line()? {
-                QuoteBodyLineStatus::Prepared => {}
-                QuoteBodyLineStatus::Inactive | QuoteBodyLineStatus::Boundary => {
-                    unreachable!();
-                }
-            }
+            parser.prepare_quote_body_line()?;
         }
         let flag_star = parser.current().token == Token::LeftBlockStar;
         let mut success = parse_block(parser, flag_star)?;
@@ -663,11 +655,7 @@ fn block_skip<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elemen
                 0
             };
             if leading_breaks > 0 {
-                let mut elements = match success.item {
-                    Elements::Multiple(elements) => elements,
-                    Elements::Single(element) => vec![element],
-                    Elements::None => unreachable!(),
-                };
+                let mut elements = success.item.into_iter().collect::<Vec<_>>();
                 for _ in 0..leading_breaks {
                     elements.insert(0, Element::LineBreak);
                 }

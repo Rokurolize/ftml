@@ -41,32 +41,6 @@
       "rewrite_elements pushes only text or classified suppressions. The suppression arm continues before the text destructure."
     ]
   ],
-  "src/parsing/body_end.rs": [
-    [
-      717,
-      "wikidot_row_absorb_stray_break_run",
-      "c1c8767f9bbc1273",
-      "at_wikidot_row_absorb_div_close already verified RightBlock."
-    ],
-    [
-      721,
-      "wikidot_row_absorb_stray_break_run",
-      "24d2109f44a351ec",
-      "probe.step() is in a match arm where Token::InputEnd returns None."
-    ],
-    [
-      772,
-      "wikidot_row_absorb_break_before_closer_line",
-      "428e46dd6cdad748",
-      "at_wikidot_row_absorb_div_close already verified RightBlock."
-    ],
-    [
-      776,
-      "wikidot_row_absorb_break_before_closer_line",
-      "e072afabb020680f",
-      "probe.step() is in a match arm where Token::InputEnd returns false."
-    ]
-  ],
   "src/parsing/collect/consume.rs": [
     [
       483,
@@ -965,32 +939,6 @@
       "gallery closes only accepts RightBlock."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/iftags.rs": [
-    [
-      465,
-      "skip_discarded_iftags_segment",
-      "d1cdcee63eca725e",
-      "Preceding guard returned false when probe.current().token == Token::InputEnd."
-    ],
-    [
-      477,
-      "skip_discarded_iftags_segment",
-      "76e43061964ccee8",
-      "Preceding check ensured probe.current().token == Token::LeftBlockEnd."
-    ],
-    [
-      482,
-      "skip_discarded_iftags_segment",
-      "6a3b056453d45251",
-      "lazy_iftags_end_head_end (src/parsing/rule/impls/block/parser.rs:274-301) requires LeftBlockEnd, Identifier(\"iftags\"), and RightBlock | RightLink before returning Some(pairing_end)."
-    ],
-    [
-      485,
-      "skip_discarded_iftags_segment",
-      "7c24fb5677c70253",
-      "In _ arm of match where Token::InputEnd returns false."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
     [
       823,
@@ -1147,32 +1095,6 @@
       "splice_dissolved_formation_run",
       "bbde0681f28ecd56",
       "spliceable required every item in items to match ListItem::Elements."
-    ]
-  ],
-  "src/parsing/rule/impls/block/blocks/list/scored.rs": [
-    [
-      621,
-      "unwrap_wikidot_scored_li_paragraphs",
-      "4ee29a1b4ad275a8",
-      "elements.last() matched Some(Element::Container(_)) without mutation before pop()."
-    ],
-    [
-      721,
-      "reconcile_wikidot_nested_scored_literal_li_close",
-      "a8782ac7d54f5b39",
-      "strip_wikidot_blank_breaks_in_literal_li_prefix only removes LineBreak/LineBreaks, never Text."
-    ],
-    [
-      903,
-      "wikidot_after_scored_close_has_blank_line_prose",
-      "f53b4149d82bd114",
-      "Preceding wikidot_has_blank_line_then_content(after) checked the identical prefix."
-    ],
-    [
-      1129,
-      "wikidot_after_scored_close_has_footnote_blank_content",
-      "f7a00ea9846cc251",
-      "Preceding wikidot_has_blank_line_then_content(after) checked the identical prefix."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/math.rs": [
@@ -1441,32 +1363,6 @@
       "scan_unquoted_close_shallow_lines",
       "7b29ddd68d9848b1",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
-    ]
-  ],
-  "src/parsing/rule/impls/block/rule.rs": [
-    [
-      131,
-      "wikidot_label_opens_attributed_block",
-      "cc21fec303a19cc3",
-      "head.match_indices(\"[[\") guarantees open + 2 <= head.len() on ASCII delimiter."
-    ],
-    [
-      415,
-      "wikidot_double_bracket_interwiki",
-      "43b87761bb35f966",
-      "collect_comment_elided_keep stopped at closes = [Token::RightBlock]."
-    ],
-    [
-      586,
-      "block_skip",
-      "69de54dd0d8f1e5d",
-      "evaluate_fn rolled back state where prepare_quote_body_line already returned Prepared."
-    ],
-    [
-      618,
-      "block_skip",
-      "ccaf0ed3f4f1577f",
-      "All elements_open_* predicates return false for Elements::None when leading_breaks > 0."
     ]
   ],
   "src/parsing/rule/impls/center.rs": [

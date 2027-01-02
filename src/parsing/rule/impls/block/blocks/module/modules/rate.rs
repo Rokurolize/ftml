@@ -161,7 +161,11 @@ mod tests {
             ),
             "{tree:?}"
         );
-        let output = crate::render::html::HtmlRender.render(&tree, &page_info, &wikidot);
-        assert!(output.body.contains("after form"), "{}", output.body);
+        #[cfg(feature = "html")]
+        {
+            let output =
+                crate::render::html::HtmlRender.render(&tree, &page_info, &wikidot);
+            assert!(output.body.contains("after form"), "{}", output.body);
+        }
     }
 }

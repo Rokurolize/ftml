@@ -9554,8 +9554,6 @@ mod crossed_pipe_follower_tests {
 
     #[test]
     fn crossed_pipe_follower_keeps_footnote_registries() {
-        use crate::render::{Render, html::HtmlRender};
-
         let page_info = PageInfo::dummy();
         let settings = settings();
         // The spliced native list is parsed by a candidate parser; its
@@ -9566,12 +9564,16 @@ mod crossed_pipe_follower_tests {
         let tokenization = crate::tokenize(&source);
         let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
         assert_eq!(tree.footnotes.len(), 3, "{source}");
-        let html = HtmlRender.render(&tree, &page_info, &settings).body;
-        for id in ["footnote-1", "footnote-2", "footnote-3"] {
-            assert!(html.contains(id), "{id}: {html}");
+        #[cfg(feature = "html")]
+        {
+            use crate::render::{Render, html::HtmlRender};
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            for id in ["footnote-1", "footnote-2", "footnote-3"] {
+                assert!(html.contains(id), "{id}: {html}");
+            }
+            assert!(!html.contains("footnote-4"), "{html}");
+            assert_eq!(html.matches("id=\"footnoteref-2\"").count(), 1, "{html}");
         }
-        assert!(!html.contains("footnote-4"), "{html}");
-        assert_eq!(html.matches("id=\"footnoteref-2\"").count(), 1, "{html}");
     }
 
     fn base_li_flags() -> LiSegmentFlags {

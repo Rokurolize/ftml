@@ -21,21 +21,28 @@ use super::*;
 use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::preproc::WikidotZeroOperatorPolicy;
+#[cfg(feature = "html")]
+use crate::render::html::HtmlRender;
 use crate::render::{
     ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver,
-    Render, ResourcePolicyResolver, UserInfoResolver, html::HtmlRender,
+    Render, ResourcePolicyResolver, UserInfoResolver,
 };
 use crate::settings::{WikitextMode, WikitextSettings};
 use crate::tree::{Module, SyntaxTree};
 
+#[cfg(feature = "html")]
 #[path = "tests/controls/tests.rs"]
 mod controls;
+#[cfg(feature = "html")]
 #[path = "tests/linear_and_crossing/tests.rs"]
 mod linear_and_crossing;
+#[cfg(feature = "html")]
 #[path = "tests/opaque_blocks/tests.rs"]
 mod opaque_blocks;
+#[cfg(feature = "html")]
 #[path = "tests/parser_boundaries/tests.rs"]
 mod parser_boundaries;
+#[cfg(feature = "html")]
 #[path = "tests/raw_spans/tests.rs"]
 mod raw_spans;
 
@@ -92,6 +99,7 @@ impl ModuleRenderer for ConditionalModuleHandle {
 
 impl ResourcePolicyResolver for ConditionalModuleHandle {}
 
+#[cfg(feature = "html")]
 fn render_test_html(
     tree: &SyntaxTree<'_>,
     info: &PageInfo<'_>,
@@ -123,6 +131,7 @@ pub(super) fn resolve(source: &ComposedSource) -> ComposedSource {
     output
 }
 
+#[cfg(feature = "html")]
 pub(super) fn parse_tree_raw<'a>(
     source: &ComposedSource,
     layout: Layout,
@@ -149,6 +158,7 @@ where
     (lowered, text, tree, plain, html)
 }
 
+#[cfg(feature = "html")]
 pub(super) fn parse_and_render_raw(
     source: &ComposedSource,
     layout: Layout,
@@ -171,6 +181,7 @@ pub(super) fn parse_and_render_raw(
     (lowered, text, plain, html)
 }
 
+#[cfg(feature = "html")]
 pub(super) fn parse_and_render(
     source: &ComposedSource,
     layout: Layout,

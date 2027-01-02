@@ -7387,7 +7387,6 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    #[rustfmt::skip]
     fn get_native_blockquote_body_text_with_runtime_text_ranges(
         &mut self,
         block_rule: &BlockRule,
@@ -7397,7 +7396,11 @@ impl<'r, 't> Parser<'r, 't> {
         if close_scan.current().token == Token::LineBreak {
             close_scan.step()?;
         }
-        let has_close = close_scan.has_native_blockquote_body_end_with_mode(block_rule, required_depth, true);
+        let has_close = close_scan.has_native_blockquote_body_end_with_mode(
+            block_rule,
+            required_depth,
+            true,
+        );
         if !has_close {
             return Err(self.make_err(ParseErrorKind::RuleFailed));
         }
@@ -7417,7 +7420,9 @@ impl<'r, 't> Parser<'r, 't> {
                 return Err(self.make_err(ParseErrorKind::EndOfInput));
             }
 
-            let (content_start, absolute_depth, mut scan) = self.scan_absolute_quote_prefix(required_depth).ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))?;
+            let (content_start, absolute_depth, mut scan) = self
+                .scan_absolute_quote_prefix(required_depth)
+                .ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))?;
             scan.set_quote_body_cursor(outer_prepared.quote_body_cursor());
 
             while !token_is_body_boundary(scan.current().token) {
@@ -19132,6 +19137,94 @@ mod residual_batch4_tests {
                 "{source:?}"
             );
         }
+    }
+
+    #[test]
+    fn native_blockquote_body_text_covers_non_linebreak_entry_and_runtime_trim() {
+        use crate::delayed::{InputSegment, TextOrigin};
+
+        let (page_info, settings) = page_settings(Layout::Wikijump);
+
+        // Start directly on the quoted body line (not on the head's LineBreak).
+        let value = "漢字<img src=x onerror=alert(1)>";
+        let source = format!("[[html]]\n> {value}\n> second line\n> [[/html]]");
+        let value_start = source.find(value).expect("runtime value");
+        let value_end = value_start + value.len();
+        let tokenization = crate::tokenizer::tokenize_delayed_segments(
+            &source,
+            &[
+                InputSegment::text(0..value_start, TextOrigin::Authored),
+                InputSegment::text(value_start..value_end, TextOrigin::RuntimeScalar),
+                InputSegment::text(value_end..source.len(), TextOrigin::Authored),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("html head");
+        }
+        parser.step().expect("enter quoted line");
+        assert_ne!(parser.current().token, Token::LineBreak);
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        let (body, ranges) = parser
+            .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+            .expect("dequoted html body from quote line");
+        assert_eq!(body, format!("{value}\nsecond line"));
+        assert_eq!(ranges, vec![0..value.len()]);
+
+        // Authored-only body closing on a standalone quote line skips range clamping.
+        let authored_source = "[[html]]\n> plain line\n> [[/html]]";
+        let authored_tokens = crate::tokenize(authored_source);
+        let mut parser = Parser::new(&authored_tokens, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("html head");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        let (body, ranges) = parser
+            .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+            .expect("authored dequoted html body");
+        assert_eq!(body, "plain line");
+        assert!(ranges.is_empty());
+
+        // Non-matching closer inside the quoted body leaves the scan running.
+        let foreign_closer_source = "[[html]]\n> [[/div]]\n> [[/html]]";
+        let foreign_tokens = crate::tokenize(foreign_closer_source);
+        let mut parser = Parser::new(&foreign_tokens, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("html head");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        let (body, ranges) = parser
+            .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+            .expect("foreign closer ignored inside html body");
+        assert_eq!(body, "[[/div]]");
+        assert!(ranges.is_empty());
+
+        // Pre-prepared cursor on an unquoted line with a cached close candidate
+        // fails absolute quote-prefix extraction with EndOfInput.
+        let unquoted_source = "[[html]]\nplain\n> [[/html]]";
+        let unquoted_tokens = crate::tokenize(unquoted_source);
+        let mut parser = Parser::new(&unquoted_tokens, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("html head");
+        }
+        parser.step().expect("enter unquoted line");
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor_at_current_line(1);
+        let body_line_start = parser.current().span_start();
+        parser.cache_native_quote_scan(
+            &BLOCK_HTML,
+            1,
+            true,
+            &[body_line_start],
+            QuoteScanOutcome::HasCandidateClose,
+        );
+        let err = parser
+            .get_native_blockquote_body_text_with_runtime_text_ranges(&BLOCK_HTML, 1)
+            .expect_err("unquoted line cannot yield quote prefix");
+        assert_eq!(err.kind(), ParseErrorKind::EndOfInput);
     }
 
     #[test]

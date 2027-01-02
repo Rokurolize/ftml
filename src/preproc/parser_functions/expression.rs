@@ -1905,6 +1905,11 @@ mod targeted_expression_tests {
             Value::Number(2.0),
             Value::Number(1.0),
         ));
+        assert!(compare_values(
+            ComparisonOperator::LessEqual,
+            Value::Number(1.0),
+            Value::Number(2.0),
+        ));
         assert_eq!(format_number(1.0), "1");
     }
 }

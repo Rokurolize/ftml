@@ -599,7 +599,10 @@ fn is_single_line_scored_inline(body: &str, allow_div: bool) -> bool {
     if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
         return false;
     }
-    if !trimmed[after_open..].contains("]]") {
+    if !trimmed
+        .get(after_open..)
+        .is_some_and(|body| body.contains("]]"))
+    {
         return false;
     }
     bytes.len() >= close_tag.len()
@@ -2514,6 +2517,9 @@ fn pipes_before_list_closer(source: &str, pipe: usize) -> bool {
         .map(|offset| pipe + offset)
         .unwrap_or(source.len());
     let line = &source[pipe..line_end];
+    let Some(opener) = line.find("[[") else {
+        return false;
+    };
     let lower = line.to_ascii_lowercase();
     let name = if lower.contains("[[ul]]") || lower.contains("[[ul ") {
         "ul"
@@ -2522,9 +2528,7 @@ fn pipes_before_list_closer(source: &str, pipe: usize) -> bool {
     } else {
         return false;
     };
-    let Some(opener) = line.find("[[").map(|offset| pipe + offset) else {
-        return false;
-    };
+    let opener = pipe + opener;
     let Some(opener_end) = source[opener..]
         .find("]]")
         .map(|offset| opener + offset + 2)
@@ -5621,6 +5625,8 @@ mod coverage_tests {
     fn row_block_and_suffix_helpers_cover_branches() {
         let single = Elements::Single(text!("x"));
         assert!(simple_table_row_block_interior(single).is_err());
+        let plain_multiple = Elements::Multiple(vec![text!("x"), text!("y")]);
+        assert!(simple_table_row_block_interior(plain_multiple).is_err());
 
         let container = Element::Container(Box::new(Container::new(
             ContainerType::Note,
@@ -5629,7 +5635,7 @@ mod coverage_tests {
         )));
         let multiple = Elements::Multiple(vec![text!("pre"), container]);
         let interior = simple_table_row_block_interior(multiple).unwrap();
-        assert_eq!(interior.len(), 2);
+        assert_eq!(interior, vec![text!("pre"), text!("note")]);
 
         assert_eq!(
             simple_row_block_cut(&Elements::Single(collapsible())),

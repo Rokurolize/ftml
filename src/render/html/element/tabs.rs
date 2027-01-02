@@ -824,15 +824,13 @@ fn nested_tabview_lift<'a, 't>(
         .map(|index| index + 1)
         .unwrap_or(0);
     let panels = &later[..panels_len];
-    let trailing_tail = later
-        .get(panels_len)
-        .and_then(|item| match item {
-            TabViewItem::Content(elements) => {
-                Some(row_tail_elements(wikidot_tabview_row_tail_run(elements)))
-            }
-            TabViewItem::Tab(_) | TabViewItem::Remote(_) => None,
-        })
-        .filter(|elements| !elements.is_empty());
+    let trailing_tail = match later.get(panels_len) {
+        Some(TabViewItem::Content(elements)) => {
+            let elements = row_tail_elements(wikidot_tabview_row_tail_run(elements));
+            (!elements.is_empty()).then_some(elements)
+        }
+        _ => None,
+    };
     let literals = wikidot_tabview_stray_split(tail_elements)
         .map(|(_, post_start)| &tail_elements[post_start..])
         .filter(|rest| !rest.is_empty());
@@ -2323,6 +2321,44 @@ mod tests {
                 Container::new(ContainerType::Div, vec![text!("tail")], attributes),
             ))])];
         assert!(nested_tabview_lift(&wrapper_items).is_none());
+
+        let cut_tab = TabViewItem::Tab(Tab {
+            label: cow!("cut"),
+            elements: Vec::new(),
+            wikidot_label_spans: Vec::new(),
+            wikidot_row_cut: Some(WikidotRowCut::Collapsible),
+        });
+        let tail =
+            || TabViewItem::Content(vec![text!("||"), text!("[[/tab]]"), text!("after")]);
+        let lift_items = vec![
+            cut_tab.clone(),
+            TabViewItem::Content(vec![text!("[[/tab]]")]),
+            tail(),
+            tab_item("panel", vec![text!("panel")]),
+            TabViewItem::Content(vec![text!("after panels")]),
+        ];
+        assert!(matches!(
+            nested_tabview_lift(&lift_items),
+            Some(NestedTabviewLift::PanelsToNavset {
+                tail_after_navset: Some(_),
+                literals: Some(_),
+                ..
+            })
+        ));
+        let lift_without_trailing_tail = vec![
+            cut_tab,
+            TabViewItem::Content(vec![text!("[[/tab]]")]),
+            tail(),
+            tab_item("panel", vec![text!("panel")]),
+        ];
+        assert!(matches!(
+            nested_tabview_lift(&lift_without_trailing_tail),
+            Some(NestedTabviewLift::PanelsToNavset {
+                tail_after_navset: None,
+                literals: Some(_),
+                ..
+            })
+        ));
 
         let elements = [text!("a")];
         let break_point = WikidotTabviewBreak {

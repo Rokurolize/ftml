@@ -1385,6 +1385,14 @@
       "The center rule constructs a single paragraph before these layout-specific adjustments."
     ]
   ],
+  "src/parsing/rule/impls/color.rs": [
+    [
+      697,
+      "split_swallowed_mono_close",
+      "cea51e8c5e357227",
+      "mono_index is selected only from an empty-attribute Monospace container containing the hash pair."
+    ]
+  ],
   "src/parsing/rule/impls/comment.rs": [
     [
       295,
@@ -1463,6 +1471,14 @@
       "unform_strike_ate_close",
       "912fc5f47948f529",
       "elements.last() just matched Some(Element::Container(_)) without mutation."
+    ]
+  ],
+  "src/parsing/rule/impls/table.rs": [
+    [
+      3479,
+      "try_consume_fn",
+      "9d3b2d9d03f59d31",
+      "The initial table match admits this legacy swallow path, and every successful table join preserves the single Table item."
     ]
   ],
   "src/parsing/rule/impls/strikethrough.rs": [

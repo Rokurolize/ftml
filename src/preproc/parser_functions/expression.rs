@@ -168,9 +168,6 @@ pub(super) fn evaluate(
                     Err(
                         ExpressionError::MissingOperand | ExpressionError::EmptyParens,
                     ) => Err(ExpressionError::TooFewParameters(operator, 2, 0)),
-                    Err(ExpressionError::Invalid) => {
-                        unreachable!("lexical pre-check prevents Invalid after operator")
-                    }
                     Err(error) => Err(error),
                 };
             }
@@ -182,9 +179,6 @@ pub(super) fn evaluate(
                 return Err(ExpressionError::MisplacedComma);
             }
             return Err(ExpressionError::SyntaxNear(tail));
-        }
-        Err(ExpressionError::Invalid) => {
-            unreachable!("lexical pre-check prevents Invalid in evaluate")
         }
         Err(error) => return Err(error),
     };
@@ -378,9 +372,16 @@ impl ExpressionParser<'_> {
 
     fn parse_comparison(&mut self) -> Result<Value, ExpressionError> {
         let mut left = self.parse_additive()?;
-        while let Some(operator) = [">=", "<=", "==", "!=", ">", "<"]
-            .into_iter()
-            .find(|operator| self.consume(operator))
+        while let Some((operator, comparison)) = [
+            (">=", ComparisonOperator::GreaterEqual),
+            ("<=", ComparisonOperator::LessEqual),
+            ("==", ComparisonOperator::Equal),
+            ("!=", ComparisonOperator::NotEqual),
+            (">", ComparisonOperator::Greater),
+            ("<", ComparisonOperator::Less),
+        ]
+        .into_iter()
+        .find(|(operator, _)| self.consume(operator))
         {
             self.operation()?;
             self.value_stack.push(left);
@@ -388,7 +389,7 @@ impl ExpressionParser<'_> {
             let Some(lhs) = self.value_stack.pop() else {
                 return Err(ExpressionError::TooFewParameters(operator, 2, 1));
             };
-            left = Value::Boolean(compare_values(operator, lhs, right));
+            left = Value::Boolean(compare_values(comparison, lhs, right));
         }
         Ok(left)
     }
@@ -886,32 +887,40 @@ fn loose_ordering(left: Value, right: Value) -> Ordering {
         .unwrap_or(Ordering::Equal)
 }
 
-fn compare_values(operator: &str, left: Value, right: Value) -> bool {
+#[derive(Clone, Copy, Debug)]
+enum ComparisonOperator {
+    GreaterEqual,
+    LessEqual,
+    Equal,
+    NotEqual,
+    Greater,
+    Less,
+}
+
+fn compare_values(operator: ComparisonOperator, left: Value, right: Value) -> bool {
     if matches!(left, Value::Boolean(_) | Value::Null)
         || matches!(right, Value::Boolean(_) | Value::Null)
     {
         let left = u8::from(truthy(left));
         let right = u8::from(truthy(right));
         return match operator {
-            ">=" => left >= right,
-            "<=" => left <= right,
-            "==" => left == right,
-            "!=" => left != right,
-            ">" => left > right,
-            "<" => left < right,
-            _ => unreachable!("comparison operator comes from fixed list"),
+            ComparisonOperator::GreaterEqual => left >= right,
+            ComparisonOperator::LessEqual => left <= right,
+            ComparisonOperator::Equal => left == right,
+            ComparisonOperator::NotEqual => left != right,
+            ComparisonOperator::Greater => left > right,
+            ComparisonOperator::Less => left < right,
         };
     }
     let left = left.number();
     let right = right.number();
     match operator {
-        ">=" => left >= right,
-        "<=" => left <= right,
-        "==" => left == right,
-        "!=" => left != right,
-        ">" => left > right,
-        "<" => left < right,
-        _ => unreachable!("comparison operator comes from fixed list"),
+        ComparisonOperator::GreaterEqual => left >= right,
+        ComparisonOperator::LessEqual => left <= right,
+        ComparisonOperator::Equal => left == right,
+        ComparisonOperator::NotEqual => left != right,
+        ComparisonOperator::Greater => left > right,
+        ComparisonOperator::Less => left < right,
     }
 }
 
@@ -1753,15 +1762,35 @@ mod targeted_expression_tests {
         assert_eq!(format_value(Value::Boolean(true)), "true");
         assert_eq!(format_value(Value::Null), "");
         assert!(compare_values(
-            ">=",
+            ComparisonOperator::GreaterEqual,
             Value::Boolean(true),
             Value::Boolean(false)
         ));
-        assert!(compare_values("<=", Value::Null, Value::Number(0.0)));
-        assert!(compare_values("==", Value::Number(1.0), Value::Number(1.0)));
-        assert!(compare_values("!=", Value::Number(1.0), Value::Number(2.0)));
-        assert!(compare_values(">", Value::Number(2.0), Value::Number(1.0)));
-        assert!(compare_values("<", Value::Number(1.0), Value::Number(2.0)));
+        assert!(compare_values(
+            ComparisonOperator::LessEqual,
+            Value::Null,
+            Value::Number(0.0)
+        ));
+        assert!(compare_values(
+            ComparisonOperator::Equal,
+            Value::Number(1.0),
+            Value::Number(1.0)
+        ));
+        assert!(compare_values(
+            ComparisonOperator::NotEqual,
+            Value::Number(1.0),
+            Value::Number(2.0)
+        ));
+        assert!(compare_values(
+            ComparisonOperator::Greater,
+            Value::Number(2.0),
+            Value::Number(1.0)
+        ));
+        assert!(compare_values(
+            ComparisonOperator::Less,
+            Value::Number(1.0),
+            Value::Number(2.0)
+        ));
         assert_eq!(leading_identifier(""), None);
         assert_eq!(leading_identifier("_x"), Some("_x"));
         assert!(leading_number(".5"));
@@ -1871,7 +1900,16 @@ mod targeted_expression_tests {
 
     #[test]
     fn numeric_compare_and_integer_formatting_edges() {
-        assert!(compare_values(">=", Value::Number(2.0), Value::Number(1.0),));
+        assert!(compare_values(
+            ComparisonOperator::GreaterEqual,
+            Value::Number(2.0),
+            Value::Number(1.0),
+        ));
+        assert!(compare_values(
+            ComparisonOperator::LessEqual,
+            Value::Number(1.0),
+            Value::Number(2.0),
+        ));
         assert_eq!(format_number(1.0), "1");
     }
 }

@@ -694,18 +694,20 @@ fn split_swallowed_mono_close<'t>(
         )
     })?;
     let Element::Container(mono) = elements.remove(mono_index) else {
-        unreachable!("split search requires a monospace container");
+        unreachable!()
     };
     let children: Vec<Element<'t>> = (*mono).into();
-    let hash_at = children
-        .iter()
-        .position(|child| matches!(child, Element::Text(text) if text.contains("##")))?;
-    let Element::Text(hash_text) = &children[hash_at] else {
-        unreachable!("split search requires hash text");
-    };
+    let (hash_at, hash_text) =
+        children
+            .iter()
+            .enumerate()
+            .find_map(|(index, child)| match child {
+                Element::Text(text) if text.contains("##") => Some((index, text)),
+                _ => None,
+            })?;
     let hash_offset = hash_text.find("##")?;
     let (before, after) = hash_text.split_at(hash_offset);
-    let after = &after["##".len()..];
+    let after = after.get("##".len()..)?;
     let mut pre: Vec<Element<'t>> = children[..hash_at].to_vec();
     if !before.is_empty() {
         pre.push(Element::Text(Cow::Owned(before.to_owned())));
@@ -736,28 +738,23 @@ fn split_swallowed_mono_close<'t>(
 }
 
 fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
-    let mut path: Vec<usize> = Vec::new();
-    let mut here: &[Element<'t>] = elements;
-    loop {
-        let Some(last) = here.last() else {
-            return false;
-        };
-        match last {
-            Element::Container(container)
-                if container.ctype() == ContainerType::Strikethrough
-                    && container.attributes().get().is_empty() =>
-            {
-                let ate = matches!(
-                    container.elements().last(),
-                    Some(Element::Text(text)) if text.as_ref() == "##",
-                );
-                if !ate {
-                    return false;
-                }
-                break;
-            }
-            Element::Container(container)
-                if container.attributes().get().is_empty()
+    fn descend<'t>(here: &mut Vec<Element<'t>>) -> bool {
+        match here.pop() {
+            Some(Element::Container(mut container)) => {
+                let attributes_empty = container.attributes().get().is_empty();
+                if attributes_empty
+                    && container.ctype() == ContainerType::Strikethrough
+                    && matches!(
+                        container.elements().last(),
+                        Some(Element::Text(text)) if text.as_ref() == "##",
+                    )
+                {
+                    let mut children: Vec<Element<'t>> = (*container).into();
+                    children.pop();
+                    here.push(text!("--"));
+                    here.extend(children);
+                    true
+                } else if attributes_empty
                     && matches!(
                         container.ctype(),
                         ContainerType::Bold
@@ -766,29 +763,24 @@ fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                             | ContainerType::Subscript
                             | ContainerType::Superscript
                             | ContainerType::Monospace,
-                    ) =>
-            {
-                path.push(here.len() - 1);
-                here = container.elements();
+                    )
+                {
+                    let changed = descend(container.elements_mut());
+                    here.push(Element::Container(container));
+                    changed
+                } else {
+                    here.push(Element::Container(container));
+                    false
+                }
             }
-            _ => return false,
+            Some(element) => {
+                here.push(element);
+                false
+            }
+            None => false,
         }
     }
-    let mut slot: &mut Vec<Element<'t>> = elements;
-    for index in path {
-        let Element::Container(container) = &mut slot[index] else {
-            unreachable!();
-        };
-        slot = container.elements_mut();
-    }
-    let Some(Element::Container(strike)) = slot.pop() else {
-        unreachable!();
-    };
-    let mut children: Vec<Element<'t>> = (*strike).into();
-    children.pop();
-    slot.push(text!("--"));
-    slot.extend(children);
-    true
+    descend(elements)
 }
 
 fn wikidot_color_body_vanishes(text: &str) -> bool {
@@ -1311,6 +1303,12 @@ mod targeted_color_tests {
             let tail = split_swallowed_mono_close(&mut elements);
             assert!(tail.is_some(), "{input}");
         }
+        let mut elements = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Monospace,
+            vec![text!("prefix"), text!("a##b")],
+            AttributeMap::new(),
+        )))];
+        assert!(split_swallowed_mono_close(&mut elements).is_some());
 
         let tokenization = crate::tokenize("**##").with_tokens(vec![
             tok(Token::Bold, "**", 0..2),
@@ -1326,6 +1324,42 @@ mod targeted_color_tests {
         ]);
         let parser = Parser::new(&tokenization, &page_info, &settings);
         assert!(!has_crossed_bold_close(&parser));
+    }
+
+    #[test]
+    fn unform_strike_ate_close_handles_direct_nested_and_unchanged_shapes() {
+        let strike = || {
+            Element::Container(Box::new(Container::new(
+                ContainerType::Strikethrough,
+                vec![text!("before"), text!("##")],
+                AttributeMap::new(),
+            )))
+        };
+        let mut direct = vec![strike()];
+        assert!(unform_strike_ate_close(&mut direct));
+        assert_eq!(direct, vec![text!("--"), text!("before")]);
+
+        let mut nested = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Bold,
+            vec![text!("outer"), strike()],
+            AttributeMap::new(),
+        )))];
+        assert!(unform_strike_ate_close(&mut nested));
+        assert!(matches!(
+            &nested[0],
+            Element::Container(container)
+                if container.elements() == [text!("outer"), text!("--"), text!("before")]
+        ));
+
+        let mut no_close = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Strikethrough,
+            vec![text!("before")],
+            AttributeMap::new(),
+        )))];
+        assert!(!unform_strike_ate_close(&mut no_close));
+        let mut plain = vec![text!("unchanged")];
+        assert!(!unform_strike_ate_close(&mut plain));
+        assert_eq!(plain, vec![text!("unchanged")]);
     }
 }
 

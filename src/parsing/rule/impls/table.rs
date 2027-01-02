@@ -599,7 +599,10 @@ fn is_single_line_scored_inline(body: &str, allow_div: bool) -> bool {
     if !matches!(bytes.get(after_open), Some(b']' | b' ' | b'\t')) {
         return false;
     }
-    if !trimmed[after_open..].contains("]]") {
+    if !trimmed
+        .get(after_open..)
+        .is_some_and(|body| body.contains("]]"))
+    {
         return false;
     }
     bytes.len() >= close_tag.len()
@@ -1786,32 +1789,37 @@ fn finish_simple_table_then<'r, 't>(
 fn simple_table_row_block_interior<'t>(
     elements: Elements<'t>,
 ) -> Result<Vec<Element<'t>>, Box<Elements<'t>>> {
-    fn is_row_block(element: &Element<'_>) -> bool {
+    fn row_block_interior<'t>(
+        element: Element<'t>,
+    ) -> Result<Vec<Element<'t>>, Element<'t>> {
         match element {
-            Element::Container(container) => container.ctype() == ContainerType::Note,
-            Element::Collapsible(_) => true,
-            _ => false,
-        }
-    }
-    fn interior<'t>(element: Element<'t>) -> Vec<Element<'t>> {
-        match element {
-            Element::Container(container) => (*container).into(),
-            Element::Collapsible(collapsible) => collapsible.elements,
-            _ => unreachable!("is_row_block only matches Container or Collapsible"),
+            Element::Container(container) if container.ctype() == ContainerType::Note => {
+                Ok((*container).into())
+            }
+            Element::Collapsible(collapsible) => Ok(collapsible.elements),
+            other => Err(other),
         }
     }
     match elements {
-        Elements::Single(element) if is_row_block(&element) => Ok(interior(element)),
-        Elements::Multiple(items) if items.iter().any(is_row_block) => {
+        Elements::Single(element) => row_block_interior(element)
+            .map_err(|element| Box::new(Elements::Single(element))),
+        Elements::Multiple(items) => {
             let mut out = Vec::new();
+            let mut saw_row_block = false;
             for element in items {
-                if is_row_block(&element) {
-                    out.extend(interior(element));
-                } else {
-                    out.push(element);
+                match row_block_interior(element) {
+                    Ok(interior) => {
+                        saw_row_block = true;
+                        out.extend(interior);
+                    }
+                    Err(element) => out.push(element),
                 }
             }
-            Ok(out)
+            if saw_row_block {
+                Ok(out)
+            } else {
+                Err(Box::new(Elements::Multiple(out)))
+            }
         }
         other => Err(Box::new(other)),
     }
@@ -2143,13 +2151,10 @@ pub(crate) fn wikidot_simple_table_markers_are_literal(
     if table_token_start > text.len() {
         return false;
     }
-    let line_start = text[..table_token_start]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    if line_start == 0 {
+    let Some(first_newline) = text[..table_token_start].rfind('\n') else {
         return false;
-    }
+    };
+    let line_start = first_newline + 1;
     let line_end = text[table_token_start..]
         .find(['\r', '\n'])
         .map(|offset| table_token_start + offset)
@@ -2168,18 +2173,14 @@ pub(crate) fn wikidot_simple_table_markers_are_literal(
     {
         return true;
     }
-    let mut cursor = line_start;
+    let mut prev_newline = Some(first_newline);
     let mut skipped_blank = false;
-    while cursor > 0 {
-        let prev_nl = cursor - 1;
-        if text.as_bytes()[prev_nl] != b'\n' {
-            unreachable!();
-        }
-        let prev_line_start = text[..prev_nl]
+    while let Some(newline) = prev_newline {
+        let prev_line_start = text[..newline]
             .rfind('\n')
             .map(|index| index + 1)
             .unwrap_or(0);
-        let prev_raw = &text[prev_line_start..prev_nl];
+        let prev_raw = &text[prev_line_start..newline];
         let prev_no_cr = prev_raw.strip_suffix('\r').unwrap_or(prev_raw);
         let prev_has_trailing_ws =
             prev_no_cr.ends_with(' ') || prev_no_cr.ends_with('\t');
@@ -2187,7 +2188,7 @@ pub(crate) fn wikidot_simple_table_markers_are_literal(
             split_wikidot_quote_prefix(prev_no_cr.trim_start().trim_end());
         if prev_line.is_empty() {
             skipped_blank = true;
-            cursor = prev_line_start;
+            prev_newline = text[..newline].rfind('\n');
             continue;
         }
         if prev_quote_depth != line_quote_depth {
@@ -2195,7 +2196,7 @@ pub(crate) fn wikidot_simple_table_markers_are_literal(
         }
         let lower = prev_line.to_ascii_lowercase();
         let closes_scored_anchor =
-            wikidot_prev_line_closes_scored_anchor(text, prev_nl, prev_line);
+            wikidot_prev_line_closes_scored_anchor(text, newline, prev_line);
         if closes_scored_anchor
             && !skipped_blank
             && !prev_has_trailing_ws
@@ -2516,6 +2517,9 @@ fn pipes_before_list_closer(source: &str, pipe: usize) -> bool {
         .map(|offset| pipe + offset)
         .unwrap_or(source.len());
     let line = &source[pipe..line_end];
+    let Some(opener) = line.find("[[") else {
+        return false;
+    };
     let lower = line.to_ascii_lowercase();
     let name = if lower.contains("[[ul]]") || lower.contains("[[ul ") {
         "ul"
@@ -2524,9 +2528,7 @@ fn pipes_before_list_closer(source: &str, pipe: usize) -> bool {
     } else {
         return false;
     };
-    let Some(opener) = line.find("[[").map(|offset| pipe + offset) else {
-        unreachable!();
-    };
+    let opener = pipe + opener;
     let Some(opener_end) = source[opener..]
         .find("]]")
         .map(|offset| opener + offset + 2)
@@ -3474,7 +3476,7 @@ fn try_consume_fn<'r, 't>(
             if unclosed_levels > 0 {
                 let (mut table_item, errors, flag) = success.into();
                 let Elements::Single(Element::Table(ref mut table)) = table_item else {
-                    unreachable!("success.item verified as Element::Table at entry");
+                    unreachable!();
                 };
                 table.attributes.insert(
                     crate::tree::WIKIDOT_UNCLOSED_BLOCKQUOTE_MARKER,
@@ -5623,6 +5625,8 @@ mod coverage_tests {
     fn row_block_and_suffix_helpers_cover_branches() {
         let single = Elements::Single(text!("x"));
         assert!(simple_table_row_block_interior(single).is_err());
+        let plain_multiple = Elements::Multiple(vec![text!("x"), text!("y")]);
+        assert!(simple_table_row_block_interior(plain_multiple).is_err());
 
         let container = Element::Container(Box::new(Container::new(
             ContainerType::Note,
@@ -5631,7 +5635,7 @@ mod coverage_tests {
         )));
         let multiple = Elements::Multiple(vec![text!("pre"), container]);
         let interior = simple_table_row_block_interior(multiple).unwrap();
-        assert_eq!(interior.len(), 2);
+        assert_eq!(interior, vec![text!("pre"), text!("note")]);
 
         assert_eq!(
             simple_row_block_cut(&Elements::Single(collapsible())),

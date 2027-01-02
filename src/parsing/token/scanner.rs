@@ -971,14 +971,7 @@ fn scan_repeated_symbol(bytes: &[u8], start: usize) -> Option<(Token, usize)> {
             }
         }
         b'>' => Some((Token::Quote, scan_same(bytes, start, b'>'))),
-        b'+' => {
-            let plus_end = scan_plus_heading(bytes, start);
-            if plus_end > start {
-                Some((Token::Heading, plus_end))
-            } else {
-                unreachable!()
-            }
-        }
+        b'+' => Some((Token::Heading, scan_plus_heading(bytes, start))),
         _ => None,
     }
 }
@@ -987,10 +980,6 @@ fn scan_plus_heading(bytes: &[u8], start: usize) -> usize {
     let mut end = start;
     while end < bytes.len() && bytes[end] == b'+' && end - start < 6 {
         end += 1;
-    }
-
-    if end == start {
-        unreachable!();
     }
 
     if bytes.get(end) == Some(&b'*') && bytes.get(end + 1) != Some(&b'*') {

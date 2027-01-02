@@ -413,9 +413,6 @@ fn find_css_selector(text: &str, pos: usize) -> Option<CustomHit> {
             });
         }
         search = next_boundary(text, found.start() + 1);
-        if search >= text.len() {
-            unreachable!();
-        }
     }
 }
 
@@ -896,16 +893,11 @@ fn tokenize(compiled: &CompiledLang, table: &HlLang, text: &str) -> Vec<RawToken
                 emit(last_inner, pos, endpos);
             }
             emit(last_delim, endpos, endpos + endlen);
-            match stack.pop() {
-                Some(frame) => {
-                    state = frame.state;
-                    last_delim = frame.last_delim;
-                    last_inner = frame.last_inner;
-                    end = frame.end;
-                }
-                None => {
-                    unreachable!("syntax stack non-empty on region end");
-                }
+            if let Some(frame) = stack.pop() {
+                state = frame.state;
+                last_delim = frame.last_delim;
+                last_inner = frame.last_inner;
+                end = frame.end;
             }
             pos = endpos + endlen;
         } else {

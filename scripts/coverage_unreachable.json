@@ -1,18 +1,4 @@
 {
-  "crates/ftml-render/src/highlight.rs": [
-    [
-      426,
-      "find_css_selector",
-      "63a18b10b7709187",
-      "ASCII regex match at EOF satisfies both guard1 and guard2 and returns Some above."
-    ],
-    [
-      896,
-      "tokenize",
-      "d28bcb612cc7b752",
-      "syntax stack is non-empty on region end."
-    ]
-  ],
   "src/delayed/seam.rs": [
     [
       228,
@@ -27,20 +13,6 @@
       "collapse_post_list_break_pair",
       "e28b960b438555ab",
       "Inside if matches!(&elements[index], Element::List { wikidot_explicit_block: true, .. })."
-    ]
-  ],
-  "src/parsing/consume.rs": [
-    [
-      886,
-      "wikidot_flat_close_kind_at_byte",
-      "072bc77a8c48a8fa",
-      "emits_flat only allows Div, Collapsible, Note, and Align."
-    ],
-    [
-      3375,
-      "try_consume_pending_iftags_end_swallow",
-      "c1046fbde9cae0be",
-      "has_pending_iftags_end_swallow(position) returned true and probe stepping does not mutate pending state."
     ]
   ],
   "src/parsing/inline_format.rs": [
@@ -383,20 +355,6 @@
       "wikidot_unscored_explicit_list_bare_lead_at_boundary",
       "20fc7dfdf6429aa8",
       "Preceding guard returns false unless before.ends_with('\\n')."
-    ]
-  ],
-  "src/parsing/paragraph/stack/explicit_pre.rs": [
-    [
-      229,
-      "wikidot_dissolve_explicit_pre_candidate",
-      "ba1befdd113091db",
-      "paragraph_index matched ContainerType::Paragraph immediately above."
-    ],
-    [
-      336,
-      "wikidot_dissolve_empty_list_pre_candidate",
-      "3e9c3c9c972c12c4",
-      "paragraph_index matched ContainerType::Paragraph immediately above."
     ]
   ],
   "src/parsing/parser/block_pairs.rs": [
@@ -825,20 +783,6 @@
       "The token mapping assigns RULE_DOUBLE_ANGLE only to LeftDoubleAngle and Quote."
     ]
   ],
-  "src/parsing/rule/impls/inline_delimiter.rs": [
-    [
-      383,
-      "paragraph_break_after_list_close",
-      "808d4eeca404d9be",
-      "cursor >= 3 and cursor <= index <= tokens.len() verified above."
-    ],
-    [
-      1330,
-      "validate_and_clean_inline_format",
-      "9f885e4984b1e93c",
-      "hoisted_trailing_space is only set inside Elements::Single(Container) without variant change."
-    ]
-  ],
   "src/parsing/rule/impls/line_break.rs": [
     [
       136,
@@ -871,82 +815,12 @@
       "The initial table match admits this legacy swallow path, and every successful table join preserves the single Table item."
     ]
   ],
-  "src/parsing/rule/impls/strikethrough.rs": [
-    [
-      321,
-      "try_consume_strikethrough",
-      "0b6e5763beaec009",
-      "vertical_control_literal_span slices source bounded by opening Token::DoubleDash."
-    ],
-    [
-      314,
-      "try_consume_strikethrough",
-      "a070cd1704bf5461",
-      "vertical_control_literal_span slices source bounded by closing Token::DoubleDash."
-    ]
-  ],
-  "src/parsing/token/scanner.rs": [
-    [
-      712,
-      "scan_repeated_symbol",
-      "c1aa902b0672c92e",
-      "bytes[start] matched b'+', so scan_plus_heading always advances past start."
-    ],
-    [
-      726,
-      "scan_plus_heading",
-      "630a88a37b58eedb",
-      "Sole caller verified bytes[start] == b'+'."
-    ]
-  ],
-  "src/preproc/comments.rs": [
-    [
-      869,
-      "line_start_break_drop",
-      "1ce4e4b910647f78",
-      "line_start > 0 guarantees bytes[line_start - 1] == b'\\n', so breaks >= 1."
-    ],
-    [
-      1216,
-      "module_head_comment_starts",
-      "d07f23540d159938",
-      "at advances only past ASCII space or tab, so source.get(at..) is always Some."
-    ]
-  ],
   "src/preproc/parser_functions/mod.rs": [
     [
       709,
       "resolve_conditional_candidate",
       "e6921dfb139ec23a",
       "The only caller dispatches If and IfExpr here and sends Expr to its own resolver."
-    ]
-  ],
-  "src/preproc/typography.rs": [
-    [
-      403,
-      "substitute_wikidot_smart_quotes",
-      "96a1c6b9c912584e",
-      "Unique sentinels are preserved by substitute_wikidot_smart_quotes_flat."
-    ],
-    [
-      1163,
-      "replace_native_quotes",
-      "f455393a5d4f314a",
-      "All three native quote constants passed by the sole caller are RegexSurround replacers."
-    ]
-  ],
-  "src/preproc/whitespace.rs": [
-    [
-      2498,
-      "double_tabs_after_wikidot_math_closer_lines",
-      "fb7ce365b5c88827",
-      "apply_ws_only requires suffix.is_some_and(...)."
-    ],
-    [
-      2513,
-      "double_tabs_after_wikidot_math_closer_lines",
-      "b4484ad10ccab875",
-      "apply_leading_tab_block requires suffix.is_some_and(...)."
     ]
   ],
   "src/render/html/element/bibliography.rs": [

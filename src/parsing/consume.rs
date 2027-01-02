@@ -820,6 +820,27 @@ fn wikidot_pipe_suffix_spaced(source: &str, closer_byte: usize) -> bool {
         })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlatCloseBlock {
+    Div,
+    Collapsible,
+    Note,
+    Align,
+}
+
+fn flat_close_block_kind(kind: WikidotBlockKind) -> Option<FlatCloseBlock> {
+    match kind {
+        WikidotBlockKind::Div => Some(FlatCloseBlock::Div),
+        WikidotBlockKind::Collapsible => Some(FlatCloseBlock::Collapsible),
+        WikidotBlockKind::Note => Some(FlatCloseBlock::Note),
+        WikidotBlockKind::AlignCenter
+        | WikidotBlockKind::AlignRight
+        | WikidotBlockKind::AlignLeft
+        | WikidotBlockKind::AlignJustify => Some(FlatCloseBlock::Align),
+        _ => None,
+    }
+}
+
 pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     parser: &Parser<'r, 't>,
     closer_byte: usize,
@@ -828,6 +849,7 @@ pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
         return None;
     }
     let pair = parser.wikidot_block_pair_at_closer_byte(closer_byte)?;
+    let flat = flat_close_block_kind(pair.kind)?;
     if !parser.wikidot_pair_goes_flat(&pair) {
         return None;
     }
@@ -844,8 +866,8 @@ pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
     // keeps the body's trailing break (u-second-frame probe).
     let keep_trailing_break =
         parser.wikidot_li_cross_tail_terminator() == Some(closer_byte);
-    Some(match pair.kind {
-        WikidotBlockKind::Div => WikidotBlockCloseKind::Div {
+    Some(match flat {
+        FlatCloseBlock::Div => WikidotBlockCloseKind::Div {
             head: crate::tree::byte_index_u32(pair.head_byte),
             scored: pair.scored,
             keep_trailing_break,
@@ -864,16 +886,13 @@ pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
                     closer_byte,
                 ),
         },
-        WikidotBlockKind::Collapsible => WikidotBlockCloseKind::Collapsible {
+        FlatCloseBlock::Collapsible => WikidotBlockCloseKind::Collapsible {
             head: crate::tree::byte_index_u32(pair.head_byte),
         },
-        WikidotBlockKind::Note => WikidotBlockCloseKind::Note {
+        FlatCloseBlock::Note => WikidotBlockCloseKind::Note {
             head: crate::tree::byte_index_u32(pair.head_byte),
         },
-        WikidotBlockKind::AlignCenter
-        | WikidotBlockKind::AlignRight
-        | WikidotBlockKind::AlignLeft
-        | WikidotBlockKind::AlignJustify => WikidotBlockCloseKind::Align {
+        FlatCloseBlock::Align => WikidotBlockCloseKind::Align {
             head: crate::tree::byte_index_u32(pair.head_byte),
             crossed_blockquote: wikidot_flat_align_crossed_blockquote(
                 parser.full_text().inner(),
@@ -883,7 +902,6 @@ pub(crate) fn wikidot_flat_close_kind_at_byte<'r, 't>(
             crossed_li_tail: parser
                 .wikidot_li_paired_close_between(pair.head_byte, closer_byte),
         },
-        _ => unreachable!("emits_flat only allows Div, Collapsible, Note, and Align"),
     })
 }
 
@@ -3371,9 +3389,7 @@ fn try_consume_pending_iftags_end_swallow<'r, 't>(
     }
     let mut probe = parser.clone();
     let fused = step_over_wikidot_designated_end(&mut probe)?;
-    if !parser.take_pending_iftags_end_swallow(position) {
-        unreachable!()
-    }
+    parser.take_pending_iftags_end_swallow(position);
     step_over_wikidot_designated_end(parser)?;
     Some(consume_past_iftags_end(parser, fused))
 }
@@ -5552,6 +5568,70 @@ mod tests {
             RowSuffixCut::Div
         ));
         assert!(!wikidot_flat_align_crossed_blockquote("abc", 5, 2));
+    }
+
+    #[test]
+    fn flat_close_block_kind_maps_only_flat_blocks() {
+        assert_eq!(
+            flat_close_block_kind(WikidotBlockKind::Div),
+            Some(FlatCloseBlock::Div)
+        );
+        assert_eq!(
+            flat_close_block_kind(WikidotBlockKind::Collapsible),
+            Some(FlatCloseBlock::Collapsible)
+        );
+        assert_eq!(
+            flat_close_block_kind(WikidotBlockKind::Note),
+            Some(FlatCloseBlock::Note)
+        );
+        for align in [
+            WikidotBlockKind::AlignCenter,
+            WikidotBlockKind::AlignRight,
+            WikidotBlockKind::AlignLeft,
+            WikidotBlockKind::AlignJustify,
+        ] {
+            assert_eq!(flat_close_block_kind(align), Some(FlatCloseBlock::Align));
+        }
+        for non_flat in [
+            WikidotBlockKind::TabView,
+            WikidotBlockKind::Tab,
+            WikidotBlockKind::Table,
+            WikidotBlockKind::Row,
+            WikidotBlockKind::Cell,
+        ] {
+            assert_eq!(flat_close_block_kind(non_flat), None);
+        }
+    }
+
+    #[test]
+    fn wikidot_flat_close_kind_builds_note_close() {
+        let source = "* item [[note]]\nbody\n[[/note]]";
+        let (tokens, page_info, mut settings) = parser_for(source);
+        settings.layout = Layout::Wikidot;
+        let parser = parser_at(&tokens, &page_info, &settings, 1);
+        let closer = source.find("[[/note]]").expect("note closer in source");
+
+        assert!(matches!(
+            wikidot_flat_close_kind_at_byte(&parser, closer),
+            Some(WikidotBlockCloseKind::Note { .. })
+        ));
+    }
+
+    #[test]
+    fn pending_iftags_end_swallow_consumes_designated_closer() {
+        let source = "[[/iftags]]";
+        let (tokens, page_info, mut settings) = parser_for(source);
+        settings.layout = Layout::Wikidot;
+        let mut parser = parser_at(&tokens, &page_info, &settings, 1);
+        let position = parser.current().span_start();
+        parser.push_pending_iftags_end_swallow(position);
+
+        let result = try_consume_pending_iftags_end_swallow(&mut parser)
+            .expect("pending closer should match")
+            .expect("consuming the closer should succeed");
+
+        assert!(matches!(result.item, Elements::None));
+        assert!(!parser.has_pending_iftags_end_swallow(position));
     }
 
     #[test]

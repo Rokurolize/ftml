@@ -316,15 +316,9 @@ fn try_consume_strikethrough<'r, 't>(
             )
     {
         parser.step_n(close_index + 2)?;
-        let mut literal = literal;
-        let Some(rest) = literal.strip_prefix("--") else {
-            unreachable!("double-dash literal starts with opener");
-        };
-        literal = format!("\u{2014}{rest}");
-        if !literal.ends_with("--") {
-            unreachable!("double-dash literal ends with closer");
-        }
-        literal.replace_range(literal.len() - 2.., "\u{2014}");
+        let rest = literal.strip_prefix("--").unwrap_or(&literal);
+        let body = rest.strip_suffix("--").unwrap_or(rest);
+        let literal = format!("\u{2014}{body}\u{2014}");
         return success_elements(Element::Text(std::borrow::Cow::Owned(literal)));
     }
     if token == Token::DoubleDash
@@ -798,6 +792,28 @@ mod targeted_strikethrough_tests {
         assert!(!html.contains("--"), "{html}");
         let _ = render("--a\u{000b}------");
         let _ = render("-- a\u{000b}------");
+    }
+
+    #[test]
+    fn vertical_control_literal_delimiters_become_em_dashes() {
+        let source = "--a\u{000b}--";
+        let tokenization = crate::tokenize(source);
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut parser = parser_with(&tokenization, &page_info, &settings);
+        parser.step().expect("input start token");
+
+        let result = try_consume_strikethrough(
+            &mut parser,
+            RULE_STRIKETHROUGH_DASH,
+            Token::DoubleDash,
+        )
+        .expect("literal dash scan should not fail");
+
+        assert!(matches!(
+            result.item,
+            Elements::Single(Element::Text(text)) if text == "—a—"
+        ));
     }
 
     #[test]

@@ -31,6 +31,12 @@ pub(crate) struct WikidotSeamEdit {
     pub replacement: &'static str,
 }
 
+struct NativeQuoteSpec {
+    regex: Regex,
+    begin: &'static str,
+    end: &'static str,
+}
+
 static SINGLE_QUOTES: LazyLock<Replacer> = LazyLock::new(|| Replacer::RegexSurround {
     regex: Regex::new(r"(?s)`(.*?)'").unwrap(),
     begin: "\u{2018}",
@@ -50,22 +56,22 @@ static LOW_DOUBLE_QUOTES: LazyLock<Replacer> =
         end: "\u{201d}",
     });
 
-static NATIVE_SINGLE_QUOTES: LazyLock<Replacer> =
-    LazyLock::new(|| Replacer::RegexSurround {
+static NATIVE_SINGLE_QUOTES: LazyLock<NativeQuoteSpec> =
+    LazyLock::new(|| NativeQuoteSpec {
         regex: Regex::new(r"`(.*?)'").unwrap(),
         begin: "\u{2018}",
         end: "\u{2019}",
     });
 
-static NATIVE_DOUBLE_QUOTES: LazyLock<Replacer> =
-    LazyLock::new(|| Replacer::RegexSurround {
+static NATIVE_DOUBLE_QUOTES: LazyLock<NativeQuoteSpec> =
+    LazyLock::new(|| NativeQuoteSpec {
         regex: Regex::new(r"``(.*?)''").unwrap(),
         begin: "\u{201c}",
         end: "\u{201d}",
     });
 
-static NATIVE_LOW_DOUBLE_QUOTES: LazyLock<Replacer> =
-    LazyLock::new(|| Replacer::RegexSurround {
+static NATIVE_LOW_DOUBLE_QUOTES: LazyLock<NativeQuoteSpec> =
+    LazyLock::new(|| NativeQuoteSpec {
         regex: Regex::new(r",,(.*?)''").unwrap(),
         begin: "\u{201e}",
         end: "\u{201d}",
@@ -409,15 +415,14 @@ fn substitute_wikidot_smart_quotes(text: &mut String, buffer: &mut String) {
     for (index, body) in bodies.iter().enumerate() {
         crate::work::record_work(1);
         let marker = format!("{sentinel_open}{index}{sentinel_close}");
-        let Some(rel) = masked[masked_cursor..].find(&marker) else {
-            unreachable!();
-        };
+        let remaining = &masked[masked_cursor..];
+        let rel = remaining.find(&marker).unwrap_or(remaining.len());
         let at = masked_cursor + rel;
         restored.push_str(&masked[masked_cursor..at]);
         restored.push_str("[[footnote]]");
         restored.push_str(body);
         restored.push_str("[[/footnote]]");
-        masked_cursor = at + marker.len();
+        masked_cursor = at + marker.len().min(masked.len() - at);
     }
     restored.push_str(&masked[masked_cursor..]);
     *text = restored;
@@ -1242,10 +1247,8 @@ pub fn substitute(text: &mut String) {
     replace_ellipsis_outside_ranges(text, &mut buffer, &protected_ranges);
 }
 
-fn replace_native_quotes(replacer: &Replacer, text: &mut String, buffer: &mut String) {
-    let Replacer::RegexSurround { regex, begin, end } = replacer else {
-        unreachable!("native quote replacement requires a surround replacer");
-    };
+fn replace_native_quotes(spec: &NativeQuoteSpec, text: &mut String, buffer: &mut String) {
+    let NativeQuoteSpec { regex, begin, end } = spec;
     if !regex.is_match(text.as_str()) {
         return;
     }
@@ -1643,7 +1646,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
     let mut edits = Vec::new();
     let mut paired_ranges = Vec::new();
     collect_surround_seam_edits(
-        &DOUBLE_QUOTES,
+        DOUBLE_QUOTES.regex(),
         text,
         seams,
         "\u{201c}",
@@ -1652,7 +1655,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
         &mut edits,
     );
     collect_surround_seam_edits(
-        &LOW_DOUBLE_QUOTES,
+        LOW_DOUBLE_QUOTES.regex(),
         text,
         seams,
         "\u{201e}",
@@ -1661,7 +1664,7 @@ pub(crate) fn wikidot_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeam
         &mut edits,
     );
     collect_surround_seam_edits(
-        &SINGLE_QUOTES,
+        SINGLE_QUOTES.regex(),
         text,
         seams,
         "\u{2018}",
@@ -1760,7 +1763,7 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
     let mut edits = Vec::new();
     let mut paired_ranges = Vec::new();
     collect_surround_seam_edits(
-        &NATIVE_DOUBLE_QUOTES,
+        &NATIVE_DOUBLE_QUOTES.regex,
         text,
         seams,
         "\u{201c}",
@@ -1769,7 +1772,7 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
         &mut edits,
     );
     collect_surround_seam_edits(
-        &NATIVE_LOW_DOUBLE_QUOTES,
+        &NATIVE_LOW_DOUBLE_QUOTES.regex,
         text,
         seams,
         "\u{201e}",
@@ -1778,7 +1781,7 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
         &mut edits,
     );
     collect_surround_seam_edits(
-        &NATIVE_SINGLE_QUOTES,
+        &NATIVE_SINGLE_QUOTES.regex,
         text,
         seams,
         "\u{2018}",
@@ -1800,7 +1803,7 @@ pub(crate) fn native_seam_edits(text: &str, seams: &[usize]) -> Vec<WikidotSeamE
 }
 
 fn collect_surround_seam_edits(
-    replacer: &Replacer,
+    regex: &Regex,
     text: &str,
     seams: &[usize],
     begin: &'static str,
@@ -1808,7 +1811,6 @@ fn collect_surround_seam_edits(
     paired_ranges: &mut Vec<Range<usize>>,
     edits: &mut Vec<WikidotSeamEdit>,
 ) {
-    let regex = replacer.regex();
     for captures in regex.captures_iter(text) {
         crate::work::record_work(1);
         let full = captures.get(0).unwrap().range();

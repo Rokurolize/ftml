@@ -1574,19 +1574,21 @@ fn wikidot_line_ends_with_scored_anchor_close(
         return false;
     };
     let trimmed = line.trim_end_matches(['\r', '\n']);
-    let Some((_, tail)) = trimmed.as_bytes().split_last_chunk::<6>() else {
+    let Some((before_bytes, tail)) = trimmed.as_bytes().split_last_chunk::<6>() else {
         return false;
     };
     if !tail.eq_ignore_ascii_case(b"[[/a]]") {
         return false;
     }
-    let before_close = &trimmed[..trimmed.len() - 6];
-    let lower = before_close.to_ascii_lowercase();
-    let Some(open_pos) = lower.rfind("[[a_") else {
+    let Some(open_pos) = before_bytes
+        .windows(4)
+        .rposition(|window| window.eq_ignore_ascii_case(b"[[a_"))
+    else {
         return false;
     };
-    let after_open = &lower[open_pos + 4..];
-    !after_open.contains("[[/a]]")
+    !before_bytes[open_pos + 4..]
+        .windows(6)
+        .any(|window| window.eq_ignore_ascii_case(b"[[/a]]"))
 }
 
 fn next_line_opens_list(parser: &Parser) -> bool {

@@ -8032,7 +8032,7 @@ impl<'r, 't> Parser<'r, 't> {
             if block_rule.kind == BlockKind::Footnote
                 && parser.settings().layout.legacy()
                 && !parser.discarding_hidden_body()
-                && parser.wikidot_footnote_at_enclosing_closer()
+                && parser.wikidot_footnote_at_enclosing_closer().is_some()
             {
                 return Ok(true);
             }

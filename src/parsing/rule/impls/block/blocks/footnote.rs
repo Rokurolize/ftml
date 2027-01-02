@@ -21,7 +21,6 @@
 use super::append_wikidot_footnote_trailing_list_break;
 use super::prelude::*;
 use crate::delayed::DelayedElement;
-use crate::parsing::body_end::wikidot_footnote_yields_enclosing_closer;
 use crate::parsing::parse_boolean;
 use crate::parsing::rule::impls::comment_closer_token_count;
 use crate::tree::AttributeMap;
@@ -38,6 +37,119 @@ pub const BLOCK_FOOTNOTE: BlockRule = BlockRule {
     accepts_newlines_outside_body: false,
     parse_fn: parse_footnote_ref,
 };
+
+fn take_container_if<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+    pred: impl FnOnce(&Container<'t>) -> bool,
+) -> Option<Box<Container<'t>>> {
+    let mut slot = Element::LineBreak;
+    std::mem::swap(&mut slot, &mut elements[index]);
+    match slot {
+        Element::Container(container) if pred(&container) => {
+            elements.remove(index);
+            Some(container)
+        }
+        other => {
+            elements[index] = other;
+            None
+        }
+    }
+}
+
+fn pop_trailing_text<'t>(elements: &mut Vec<Element<'t>>) -> Option<Cow<'t, str>> {
+    let slot = elements.pop()?;
+    match slot {
+        Element::Text(text) => Some(text),
+        other => {
+            elements.push(other);
+            None
+        }
+    }
+}
+
+fn take_literal_div_tail_pair<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+) -> Option<(Cow<'t, str>, Cow<'t, str>, Vec<Element<'t>>)> {
+    let mut before_slot = Element::LineBreak;
+    std::mem::swap(&mut before_slot, &mut elements[index]);
+    let Element::Text(before) = before_slot else {
+        elements[index] = before_slot;
+        return None;
+    };
+    if !wikidot_footnote_literal_div_pair_tail(&before) {
+        elements[index] = Element::Text(before);
+        return None;
+    }
+    let Some(container) = take_container_if(elements, index + 1, |container| {
+        container.ctype() == ContainerType::Paragraph && !container.elements().is_empty()
+    }) else {
+        elements[index] = Element::Text(before);
+        return None;
+    };
+    let attrs = container.attributes().clone();
+    let mut children: Vec<Element<'t>> = (*container).into();
+    let tail_slot = children.remove(0);
+    let Element::Text(tail) = tail_slot else {
+        children.insert(0, tail_slot);
+        elements.insert(
+            index + 1,
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                children,
+                attrs,
+            ))),
+        );
+        elements[index] = Element::Text(before);
+        return None;
+    };
+    elements.remove(index);
+    Some((before, tail, children))
+}
+
+fn take_blockquote_paragraphs<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+) -> Option<Vec<Vec<Element<'t>>>> {
+    let mut slot = Element::LineBreak;
+    std::mem::swap(&mut slot, &mut elements[index]);
+    let Element::Container(container) = slot else {
+        elements[index] = slot;
+        return None;
+    };
+    if container.ctype() != ContainerType::Blockquote {
+        elements[index] = Element::Container(container);
+        return None;
+    }
+    let attrs = container.attributes().clone();
+    let children: Vec<Element<'t>> = (*container).into();
+    let mut paragraphs = Vec::with_capacity(children.len());
+    let mut iter = children.into_iter();
+    while let Some(child) = iter.next() {
+        match child {
+            Element::Container(paragraph)
+                if paragraph.ctype() == ContainerType::Paragraph =>
+            {
+                paragraphs.push(paragraph);
+            }
+            other => {
+                let mut restored = Vec::with_capacity(paragraphs.len() + 1);
+                restored.extend(paragraphs.into_iter().map(Element::Container));
+                restored.push(other);
+                restored.extend(iter);
+                elements[index] = Element::Container(Box::new(Container::new(
+                    ContainerType::Blockquote,
+                    restored,
+                    attrs,
+                )));
+                return None;
+            }
+        }
+    }
+    elements.remove(index);
+    Some(paragraphs.into_iter().map(|p| (*p).into()).collect())
+}
 
 pub const BLOCK_FOOTNOTE_BLOCK: BlockRule = BlockRule {
     kind: BlockKind::FootnoteBlock,
@@ -208,15 +320,11 @@ pub(in crate::parsing::rule::impls::block) fn parse_footnote_ref<'r, 't>(
         };
     } else if parser.settings().layout.legacy()
         && !preserve_leading_ff_paragraph
-        && matches!(
-            elements.first(),
-            Some(Element::Container(container))
-                if container.ctype() == ContainerType::Paragraph
-        )
+        && !elements.is_empty()
+        && let Some(container) = take_container_if(&mut elements, 0, |container| {
+            container.ctype() == ContainerType::Paragraph
+        })
     {
-        let Element::Container(container) = elements.remove(0) else {
-            unreachable!("first element was checked above");
-        };
         let mut first: Vec<Element> = (*container).into();
         if matches!(
             elements.first(),
@@ -566,16 +674,12 @@ fn unwrap_wikidot_scored_inline_blank_paragraphs<'t>(
             &elements[index - 1],
             Element::Container(container) if container.ctype() == ContainerType::Span
         );
-        let curr_is_plain_paragraph = matches!(
-            &elements[index],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
+        if prev_is_inline_block
+            && let Some(container) = take_container_if(elements, index, |container| {
+                container.ctype() == ContainerType::Paragraph
                     && container.attributes().get().is_empty()
-        );
-        if prev_is_inline_block && curr_is_plain_paragraph {
-            let Element::Container(container) = elements.remove(index) else {
-                unreachable!("checked above");
-            };
+            })
+        {
             let children: Vec<Element<'t>> = (*container).into();
             let added = children.len();
             elements.splice(index..index, children);
@@ -1075,11 +1179,10 @@ fn wikidot_footnote_strip_trailing_text<'t>(
     }
     let target_len = target.chars().count();
     let mut collected = String::new();
-    for element in elements.iter().rev() {
-        let Element::Text(chunk) = element else {
-            break;
-        };
-        collected.insert_str(0, chunk);
+    let mut trailing = Vec::new();
+    while let Some(text) = pop_trailing_text(elements) {
+        collected.insert_str(0, &text);
+        trailing.push(text);
         if collected
             .chars()
             .filter(|character| !character.is_ascii_whitespace())
@@ -1094,13 +1197,18 @@ fn wikidot_footnote_strip_trailing_text<'t>(
         .filter(|character| !character.is_ascii_whitespace())
         .collect();
     if !tail.ends_with(&target) {
+        for text in trailing.into_iter().rev() {
+            elements.push(Element::Text(text));
+        }
         return false;
     }
     let mut needed = target_len;
-    while needed > 0 {
-        let Some(Element::Text(chunk)) = elements.last_mut() else {
-            unreachable!("collected text came from contiguous trailing Element::Text");
-        };
+    let mut kept = Vec::new();
+    for chunk in trailing {
+        if needed == 0 {
+            kept.push(chunk);
+            continue;
+        }
         let mut characters: Vec<char> = chunk.chars().collect();
         while let Some(character) = characters.pop() {
             if !character.is_ascii_whitespace() {
@@ -1110,28 +1218,26 @@ fn wikidot_footnote_strip_trailing_text<'t>(
                 break;
             }
         }
-        if characters.is_empty() {
-            elements.pop();
-        } else {
-            *chunk = Cow::Owned(characters.into_iter().collect());
+        if !characters.is_empty() {
+            kept.push(Cow::Owned(characters.into_iter().collect()));
         }
+    }
+    for chunk in kept.into_iter().rev() {
+        elements.push(Element::Text(chunk));
     }
     true
 }
 
 fn restore_wikidot_literal_block_line_break(elements: &mut Vec<Element<'_>>) {
     for index in 1..elements.len() {
-        let Element::Text(text) = &elements[index] else {
+        let Element::Text(text) = &mut elements[index] else {
             continue;
         };
         if !text.as_ref().eq_ignore_ascii_case("\n[[div]][[/div]]") {
             continue;
         }
-        let Element::Text(text) = elements.remove(index) else {
-            unreachable!();
-        };
         let rest = text.trim_start_matches('\n').to_owned();
-        elements.insert(index, Element::Text(Cow::Owned(rest)));
+        *text = Cow::Owned(rest);
         elements.insert(index, Element::LineBreak);
     }
 }
@@ -1406,9 +1512,7 @@ fn wikidot_joined_definition_term_swallows_footnote(
     let line_start = source[..opener_start]
         .rfind('\n')
         .map_or(0, |index| index + 1);
-    let Some(term) = source.get(line_start..opener_start) else {
-        unreachable!("line_start is 0 or after ASCII newline <= opener_start");
-    };
+    let term = &source[line_start..opener_start];
     (term.starts_with(": ") || term.starts_with(":\t"))
         && term[2..]
             .chars()
@@ -1467,17 +1571,10 @@ fn wikidot_token_space_precedes_footnote(source: &str, opener_start: usize) -> b
 fn wikidot_leave_enclosing_closer_for_parent<'r, 't>(
     parser: &mut Parser<'r, 't>,
 ) -> Result<Option<String>, ParseError> {
-    if !parser.wikidot_footnote_at_enclosing_closer() {
+    let Some(name) = parser.wikidot_footnote_at_enclosing_closer() else {
         return Ok(None);
-    }
-    let close_start = parser.current().span_start();
-    let mut probe = parser.clone();
-    let Ok(name) = probe.get_end_block() else {
-        unreachable!("wikidot_footnote_at_enclosing_closer already validated end block");
     };
-    if !wikidot_footnote_yields_enclosing_closer(parser, close_start, &name) {
-        unreachable!("wikidot_footnote_at_enclosing_closer already confirmed yield");
-    }
+    let close_start = parser.current().span_start();
     let bare = name.strip_suffix('_').unwrap_or(name.as_ref()).to_owned();
     if bare.eq_ignore_ascii_case("span") {
         let close_token = format!("[[/{bare}]]");
@@ -1852,41 +1949,26 @@ fn merge_wikidot_footnote_literal_div_tail(elements: &mut Vec<Element<'_>>) {
             _ => None,
         };
         if let Some(trimmed) = trailing_div {
-            elements.remove(index + 1);
-            let Element::Container(container) = &mut elements[index] else {
-                unreachable!();
-            };
-            if !matches!(container.elements().last(), Some(Element::LineBreak)) {
-                container.elements_mut().push(Element::LineBreak);
+            let (head, tail) = elements.split_at_mut(index + 1);
+            if let Element::Container(container) = &mut head[index] {
+                if !matches!(container.elements().last(), Some(Element::LineBreak)) {
+                    container.elements_mut().push(Element::LineBreak);
+                }
+                container
+                    .elements_mut()
+                    .push(Element::Text(Cow::Owned(trimmed)));
             }
-            container
-                .elements_mut()
-                .push(Element::Text(Cow::Owned(trimmed)));
+            let _ = tail;
+            elements.remove(index + 1);
         } else {
             index += 1;
         }
     }
     for index in 0..elements.len().saturating_sub(1) {
-        let matches_shape = match (&elements[index], &elements[index + 1]) {
-            (Element::Text(before), Element::Container(container)) => {
-                wikidot_footnote_literal_div_pair_tail(before)
-                    && container.ctype() == ContainerType::Paragraph
-                    && matches!(container.elements().first(), Some(Element::Text(_)))
-            }
-            _ => false,
-        };
-        if !matches_shape {
+        let Some((mut before, tail, mut children)) =
+            take_literal_div_tail_pair(elements, index)
+        else {
             continue;
-        }
-        let Element::Container(container) = elements.remove(index + 1) else {
-            unreachable!();
-        };
-        let Element::Text(mut before) = elements.remove(index) else {
-            unreachable!();
-        };
-        let mut children: Vec<Element> = (*container).into();
-        let Element::Text(tail) = children.remove(0) else {
-            unreachable!();
         };
         if index == 0 && before.starts_with('\n') {
             before.to_mut().remove(0);
@@ -1939,40 +2021,44 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
     parser: &Parser<'_, 't>,
     elements: &mut Vec<Element<'t>>,
 ) {
-    if !elements.iter().any(|element| {
-        matches!(element, Element::Text(text) if text.contains("[[bibliography]]"))
-    }) {
-        return;
-    }
-    let Some(last) = elements.last() else {
-        unreachable!("elements.iter().any() succeeded above");
-    };
     let matches_shape = matches!(
-        last,
-        Element::Container(container)
+        elements.last(),
+        Some(Element::Container(container))
             if container.ctype() == ContainerType::Paragraph
                 && matches!(container.elements(), [Element::Text(text)] if text == "[[/bibliography]]")
     );
-    if !matches_shape {
+    if !matches_shape
+        || !elements.iter().any(|element| {
+            matches!(element, Element::Text(text) if text.contains("[[bibliography]]"))
+        })
+    {
         return;
     }
+    enum BibLineMarker {
+        List(ListType),
+        Quote,
+    }
     let source = parser.full_text().inner();
-    let Some(line) = source.lines().find(|line| {
-        line.trim_end_matches([' ', '\t'])
+    let Some(marker) = source.lines().find_map(|line| {
+        if !line
+            .trim_end_matches([' ', '\t'])
             .ends_with("[[/bibliography]]")
-            && matches!(line.chars().next(), Some('*' | '#' | '>'))
+        {
+            return None;
+        }
+        match line.chars().next() {
+            Some('*') => Some(BibLineMarker::List(ListType::Bullet)),
+            Some('#') => Some(BibLineMarker::List(ListType::Numbered)),
+            Some('>') => Some(BibLineMarker::Quote),
+            _ => None,
+        }
     }) else {
         return;
     };
-    let marker = line.chars().next().unwrap();
     let text = text!("[[/bibliography]]");
     let replacement = match marker {
-        '*' | '#' => Element::List {
-            ltype: if marker == '*' {
-                ListType::Bullet
-            } else {
-                ListType::Numbered
-            },
+        BibLineMarker::List(ltype) => Element::List {
+            ltype,
             attributes: AttributeMap::new(),
             items: Box::new(vec![ListItem::Elements {
                 attributes: AttributeMap::new(),
@@ -1982,7 +2068,7 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
             wikidot_unclosed: false,
             wikidot_marker_head_spawn: false,
         },
-        '>' => Element::Container(Box::new(Container::new(
+        BibLineMarker::Quote => Element::Container(Box::new(Container::new(
             ContainerType::Blockquote,
             vec![Element::Container(Box::new(Container::new(
                 ContainerType::Paragraph,
@@ -1991,7 +2077,6 @@ fn repair_wikidot_footnote_bibliography_marker_line<'t>(
             )))],
             AttributeMap::new(),
         ))),
-        _ => unreachable!("line.chars().next() matched '*' | '#' | '>' above"),
     };
     if matches!(elements.get(elements.len() - 2), Some(Element::LineBreak)) {
         elements.remove(elements.len() - 2);
@@ -2026,33 +2111,17 @@ fn bare_wikidot_footnote_spent_quote_tail(elements: &mut Vec<Element>) {
         return;
     }
     let tail_index = index + 1;
-    let Some(Element::Container(container)) = elements.get(tail_index) else {
-        return;
-    };
-    if container.ctype() != ContainerType::Blockquote
-        || !container.elements().iter().all(|child| {
-            matches!(
-                child,
-                Element::Container(paragraph)
-                    if paragraph.ctype() == ContainerType::Paragraph
-            )
-        })
-    {
+    if tail_index >= elements.len() {
         return;
     }
-    let Element::Container(container) = elements.remove(tail_index) else {
-        unreachable!("tail element was checked above");
+    let Some(paragraphs) = take_blockquote_paragraphs(elements, tail_index) else {
+        return;
     };
-    let children: Vec<Element> = (*container).into();
     let mut replacement = vec![Element::LineBreak];
-    for (position, child) in children.into_iter().enumerate() {
+    for (position, mut inner) in paragraphs.into_iter().enumerate() {
         if position > 0 {
             replacement.push(Element::LineBreak);
         }
-        let Element::Container(paragraph) = child else {
-            unreachable!("tail paragraphs were checked above");
-        };
-        let mut inner: Vec<Element> = (*paragraph).into();
         replacement.append(&mut inner);
     }
     elements.splice(tail_index..tail_index, replacement);
@@ -4289,5 +4358,86 @@ mod targeted_footnote_batch5_tests {
             parser.set_block(&BLOCK_FOOTNOTE);
             let _ = parse_footnote_ref(&mut parser, "footnote", 0, false, false, false);
         }
+    }
+
+    #[test]
+    fn footnote_helpers_cover_non_matching_shapes() {
+        let mut elements = vec![Element::LineBreak];
+        assert!(pop_trailing_text(&mut elements).is_none());
+        assert!(take_blockquote_paragraphs(&mut elements, 0).is_none());
+
+        let mut elements = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![],
+            AttributeMap::new(),
+        )))];
+        assert!(take_blockquote_paragraphs(&mut elements, 0).is_none());
+
+        let mut para_attrs = AttributeMap::new();
+        para_attrs.insert("id", Cow::Borrowed("keep"));
+        let mut elements = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Blockquote,
+            vec![
+                Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    vec![text!("a")],
+                    para_attrs,
+                ))),
+                Element::LineBreak,
+            ],
+            AttributeMap::new(),
+        )))];
+        assert!(take_blockquote_paragraphs(&mut elements, 0).is_none());
+        assert!(matches!(
+            &elements[0],
+            Element::Container(container)
+                if container.ctype() == ContainerType::Blockquote
+                    && container.elements().len() == 2
+        ));
+
+        let mut elements = vec![
+            text!("[[div]][[/div]]"),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::LineBreak],
+                AttributeMap::new(),
+            ))),
+        ];
+        assert!(take_literal_div_tail_pair(&mut elements, 0).is_none());
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![text!("[[div]][[/div]]"), Element::LineBreak];
+        assert!(take_literal_div_tail_pair(&mut elements, 0).is_none());
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                vec![text!("a")],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![text!("b")],
+                AttributeMap::new(),
+            ))),
+        ];
+        unwrap_wikidot_scored_inline_blank_paragraphs(
+            &mut elements,
+            "[[span_]]a[[/span]]\n\nb",
+        );
+        assert_eq!(elements.len(), 2);
+
+        let mut elements = vec![
+            text!(">"),
+            Element::HorizontalRule,
+            Element::Container(Box::new(Container::new(
+                ContainerType::Blockquote,
+                vec![Element::LineBreak],
+                AttributeMap::new(),
+            ))),
+        ];
+        bare_wikidot_footnote_spent_quote_tail(&mut elements);
+        assert_eq!(elements.len(), 3);
     }
 }

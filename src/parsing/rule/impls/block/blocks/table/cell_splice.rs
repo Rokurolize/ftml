@@ -35,21 +35,18 @@ pub(super) fn cross_li_wrap_outer<'t>(
     else {
         return vec![inner];
     };
-    let mut slot: Option<(usize, Option<usize>)> = None;
-    for (item_index, item) in items.iter().enumerate() {
+    let mut slot: Option<(&mut Vec<Element<'t>>, Option<usize>)> = None;
+    for item in items.iter_mut() {
         let crate::tree::ListItem::Elements { elements, .. } = item else {
             continue;
         };
         let position = elements
             .iter()
             .rposition(|element| matches!(element, Element::List { .. }));
-        slot = Some((item_index, position));
+        slot = Some((elements, position));
     }
-    let Some((item_index, position)) = slot else {
+    let Some((elements, position)) = slot else {
         return vec![inner];
-    };
-    let crate::tree::ListItem::Elements { elements, .. } = &mut items[item_index] else {
-        unreachable!();
     };
     if let Some(position) = position {
         elements[position] = inner;
@@ -106,18 +103,86 @@ pub(super) fn flatten_list_item<'t>(item: crate::tree::ListItem<'t>) -> Vec<Elem
 /// rather than a fresh tail list block (a list line issued after the
 /// splice point, e.g. splice-bare-close-list's `* **` line, which live
 /// keeps as a real `<ul>`).
+fn list_items_carry_splice_tokens(items: &[crate::tree::ListItem<'_>]) -> bool {
+    items.iter().any(|item| match item {
+        crate::tree::ListItem::Elements { elements, .. } => elements
+            .iter()
+            .any(|e| matches!(e, Element::Text(text) if text.contains("[["))),
+        crate::tree::ListItem::SubList { element } => list_carries_splice_tokens(element),
+    })
+}
+
 pub(super) fn list_carries_splice_tokens(element: &Element<'_>) -> bool {
     match element {
-        Element::List { items, .. } => items.iter().any(|item| match item {
-            crate::tree::ListItem::Elements { elements, .. } => elements
-                .iter()
-                .any(|e| matches!(e, Element::Text(text) if text.contains("[["))),
-            crate::tree::ListItem::SubList { element } => {
-                list_carries_splice_tokens(element)
-            }
-        }),
+        Element::List { items, .. } => list_items_carry_splice_tokens(items),
         _ => false,
     }
+}
+
+fn take_container_if<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+    pred: impl FnOnce(&Container<'t>) -> bool,
+) -> Option<Box<Container<'t>>> {
+    let mut slot = Element::LineBreak;
+    std::mem::swap(&mut slot, &mut elements[index]);
+    match slot {
+        Element::Container(container) if pred(&container) => {
+            elements.remove(index);
+            Some(container)
+        }
+        other => {
+            elements[index] = other;
+            None
+        }
+    }
+}
+
+fn take_text_if<'t>(
+    elements: &mut Vec<Element<'t>>,
+    index: usize,
+    pred: impl FnOnce(&str) -> bool,
+) -> Option<Cow<'t, str>> {
+    let mut slot = Element::LineBreak;
+    std::mem::swap(&mut slot, &mut elements[index]);
+    match slot {
+        Element::Text(text) if pred(&text) => {
+            elements.remove(index);
+            Some(text)
+        }
+        other => {
+            elements[index] = other;
+            None
+        }
+    }
+}
+
+fn split_div_head_list_item<'t>(
+    items: Vec<crate::tree::ListItem<'t>>,
+) -> Result<
+    (
+        Vec<crate::tree::ListItem<'t>>,
+        Vec<Element<'t>>,
+        usize,
+        Vec<crate::tree::ListItem<'t>>,
+    ),
+    Vec<crate::tree::ListItem<'t>>,
+> {
+    let mut before = Vec::new();
+    let mut iter = items.into_iter();
+    while let Some(item) = iter.next() {
+        match item {
+            crate::tree::ListItem::Elements { elements, .. }
+                if let Some(open_at) = elements.iter().position(|e| {
+                    matches!(e, Element::Partial(PartialElement::WikidotBlockOpen(_)))
+                }) =>
+            {
+                return Ok((before, *elements, open_at, iter.collect()));
+            }
+            other => before.push(other),
+        }
+    }
+    Err(before)
 }
 
 fn straddle_holds_div_closer(tail: &[Element<'_>]) -> bool {
@@ -201,29 +266,33 @@ pub(super) fn extract_table_cells<'r, 't>(
                 absorb_item_close_breaks = false;
             }
 
-            Element::List { .. } if !cells.is_empty() => {
+            Element::List {
+                ltype,
+                items,
+                attributes,
+                wikidot_explicit_block,
+                wikidot_marker_head_spawn,
+                wikidot_unclosed,
+            } if !cells.is_empty() => {
                 if let Some((region, _)) = &mut open_div {
                     // Inside a spliced tail's div the following lines
                     // stay one nested list: live opens the div and
                     // parses its body as block content.
-                    region.push(element);
+                    region.push(Element::List {
+                        ltype,
+                        items,
+                        attributes,
+                        wikidot_explicit_block,
+                        wikidot_marker_head_spawn,
+                        wikidot_unclosed,
+                    });
                 } else if let Some(transfer) = li_tail_transfer.take() {
-                    match (transfer, element) {
-                        (
-                            Element::List {
-                                ltype: head_type,
-                                items: mut head_items,
-                                ..
-                            },
-                            Element::List {
-                                ltype,
-                                items,
-                                attributes,
-                                wikidot_explicit_block,
-                                wikidot_marker_head_spawn,
-                                wikidot_unclosed,
-                            },
-                        ) if head_type == ltype => {
+                    match transfer {
+                        Element::List {
+                            ltype: head_type,
+                            items: mut head_items,
+                            ..
+                        } if head_type == ltype => {
                             for item in head_items.iter_mut() {
                                 if let crate::tree::ListItem::Elements {
                                     elements, ..
@@ -247,7 +316,15 @@ pub(super) fn extract_table_cells<'r, 't>(
                                 Box::new(fostered),
                             )));
                         }
-                        (transfer, element) => {
+                        transfer => {
+                            let element = Element::List {
+                                ltype,
+                                items,
+                                attributes,
+                                wikidot_explicit_block,
+                                wikidot_marker_head_spawn,
+                                wikidot_unclosed,
+                            };
                             let wrapped =
                                 cross_li_wrap_outer(cross_li_outer.take(), transfer);
                             foster.push(Element::Partial(PartialElement::WikidotFoster(
@@ -261,78 +338,51 @@ pub(super) fn extract_table_cells<'r, 't>(
                     yield_foster_len = foster.len();
                 } else if straddle_list_pending || li_yield_tail {
                     straddle_list_pending = false;
-                    if !list_carries_splice_tokens(&element) {
+                    if !list_items_carry_splice_tokens(&items) {
                         // A fresh tail list block (a list line issued
                         // after the splice point, no cut tokens inside,
                         // e.g. splice-bare-close-list's `* **` line):
                         // live keeps it as a real `<ul>` in the foster
                         // and never pairs the marker inside it.
                         foster.push(Element::Partial(PartialElement::WikidotFoster(
-                            Box::new(vec![element]),
+                            Box::new(vec![Element::List {
+                                ltype,
+                                items,
+                                attributes,
+                                wikidot_explicit_block,
+                                wikidot_marker_head_spawn,
+                                wikidot_unclosed,
+                            }]),
                         )));
                         if li_yield_tail {
                             yield_foster_len = foster.len();
                         }
                     } else {
-                        let Element::List { items, .. } = element else {
-                            unreachable!()
-                        };
-                        let mut items = items;
                         let mut bare = Vec::new();
-                        let div_head = items.iter().position(|item| {
-                            matches!(
-                                item,
-                                crate::tree::ListItem::Elements { elements, .. }
-                                    if elements.iter().any(|e| matches!(
-                                        e,
-                                        Element::Partial(
-                                            PartialElement::WikidotBlockOpen(_)
-                                        )
-                                    ))
-                            )
-                        });
-                        if let Some(div_at) = div_head {
-                            let mut rest = items.split_off(div_at);
-                            let head_item = rest.remove(0);
-                            let crate::tree::ListItem::Elements { elements, .. } =
-                                head_item
-                            else {
-                                unreachable!()
-                            };
-                            let mut elements = elements;
-                            let open_at = elements
-                                .iter()
-                                .position(|e| {
-                                    matches!(
-                                        e,
-                                        Element::Partial(
-                                            PartialElement::WikidotBlockOpen(_)
-                                        )
-                                    )
-                                })
-                                .expect("div head position is present");
-                            bare.extend(
-                                items
-                                    .into_iter()
-                                    .flat_map(|item| flatten_list_item(item).into_iter()),
-                            );
-                            bare.extend(elements.drain(..open_at));
-                            let mut region = vec![elements.remove(0)];
-                            region.extend(*elements);
-                            for item in rest {
-                                region.extend(flatten_list_item(item));
+                        match split_div_head_list_item(*items) {
+                            Ok((before, mut elements, open_at, rest)) => {
+                                bare.extend(before.into_iter().flat_map(|item| {
+                                    flatten_list_item(item).into_iter()
+                                }));
+                                bare.extend(elements.drain(..open_at));
+                                let mut region = vec![elements.remove(0)];
+                                region.extend(elements);
+                                for item in rest {
+                                    region.extend(flatten_list_item(item));
+                                }
+                                foster.push(Element::Partial(
+                                    PartialElement::WikidotFoster(Box::new(bare)),
+                                ));
+                                open_div = Some((region, 1));
                             }
-                            foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                Box::new(bare),
-                            )));
-                            open_div = Some((region, 1));
-                        } else {
-                            for item in items.into_iter() {
-                                bare.extend(flatten_list_item(item));
+                            Err(items) => {
+                                for item in items.into_iter() {
+                                    bare.extend(flatten_list_item(item));
+                                }
+                                foster.push(Element::Partial(
+                                    PartialElement::WikidotFoster(Box::new(bare)),
+                                ));
                             }
-                            foster.push(Element::Partial(PartialElement::WikidotFoster(
-                                Box::new(bare),
-                            )));
                         }
                         if li_yield_tail {
                             yield_foster_len = foster.len();
@@ -340,7 +390,14 @@ pub(super) fn extract_table_cells<'r, 't>(
                     }
                 } else {
                     foster.push(Element::Partial(PartialElement::WikidotFoster(
-                        Box::new(vec![element]),
+                        Box::new(vec![Element::List {
+                            ltype,
+                            items,
+                            attributes,
+                            wikidot_explicit_block,
+                            wikidot_marker_head_spawn,
+                            wikidot_unclosed,
+                        }]),
                     )));
                 }
             }
@@ -786,47 +843,52 @@ pub(super) fn normalize_wikidot_cell_lead_before_scored_list<'t>(
     {
         return;
     }
-    let Some(list_idx) = elements
-        .iter()
-        .position(|el| matches!(el, Element::List { .. }))
+    let Some((list_idx, list_items)) =
+        elements.iter().enumerate().find_map(|(idx, el)| match el {
+            Element::List { items, .. } => Some((idx, items)),
+            _ => None,
+        })
     else {
         return;
     };
     if list_idx == 0 {
         return;
     }
-    let list_has_para = match &elements[list_idx] {
-        Element::List { items, .. } => items.iter().any(|item| match item {
-            crate::tree::ListItem::Elements { elements, .. } => {
-                elements.iter().any(|el| {
-                    matches!(
-                        el,
-                        Element::Container(c) if c.ctype() == ContainerType::Paragraph
-                    )
-                })
-            }
-            _ => false,
+    let list_has_para = list_items.iter().any(|item| match item {
+        crate::tree::ListItem::Elements { elements, .. } => elements.iter().any(|el| {
+            matches!(
+                el,
+                Element::Container(c) if c.ctype() == ContainerType::Paragraph
+            )
         }),
-        _ => unreachable!(),
-    } || matches!(
+        _ => false,
+    }) || matches!(
         elements.get(list_idx + 1),
         Some(Element::Container(c)) if c.ctype() == ContainerType::Paragraph
     );
-    if list_idx == 1
-        && let Element::Container(container) = &mut elements[0]
-        && container.ctype() == ContainerType::Paragraph
-    {
-        while matches!(container.elements().last(), Some(Element::LineBreak)) {
-            container.elements_mut().pop();
+    if list_idx == 1 {
+        let mut slot = Element::LineBreak;
+        std::mem::swap(&mut slot, &mut elements[0]);
+        match slot {
+            Element::Container(mut container)
+                if container.ctype() == ContainerType::Paragraph =>
+            {
+                while matches!(container.elements().last(), Some(Element::LineBreak)) {
+                    container.elements_mut().pop();
+                }
+                if !list_has_para {
+                    elements.remove(0);
+                    let lead: Vec<Element<'t>> = (*container).into();
+                    elements.splice(0..0, lead);
+                } else {
+                    elements[0] = Element::Container(container);
+                }
+                return;
+            }
+            other => {
+                elements[0] = other;
+            }
         }
-        if !list_has_para {
-            let Element::Container(container) = elements.remove(0) else {
-                unreachable!();
-            };
-            let lead: Vec<Element<'t>> = (*container).into();
-            elements.splice(0..0, lead);
-        }
-        return;
     }
     let mut lead: Vec<Element<'t>> = elements.drain(..list_idx).collect();
     while matches!(lead.last(), Some(Element::LineBreak)) {
@@ -961,18 +1023,17 @@ pub(super) fn lift_triple_nested_table_stray_closer<'t>(elements: &mut Vec<Eleme
 pub(super) fn relocate_nested_failed_table_cell_residual<'t>(
     elements: &mut Vec<Element<'t>>,
 ) {
-    let Some(res_idx) = elements.windows(2).position(|pair| {
-        matches!(&pair[0], Element::Table(_))
-            && matches!(&pair[1], Element::Text(text) if is_cell_row_closer_pair(text))
-    }) else {
-        return;
-    };
-    let residual_pos = res_idx + 1;
-    if residual_pos + 1 >= elements.len() {
-        return;
+    let mut found = None;
+    for idx in 0..elements.len().saturating_sub(2) {
+        if matches!(&elements[idx], Element::Table(_))
+            && let Some(raw) = take_text_if(elements, idx + 1, is_cell_row_closer_pair)
+        {
+            found = Some((idx + 1, raw));
+            break;
+        }
     }
-    let Element::Text(residual_raw) = elements.remove(residual_pos) else {
-        unreachable!();
+    let Some((residual_pos, residual_raw)) = found else {
+        return;
     };
     let residual = residual_raw
         .trim_matches(['\n', '\r', ' ', '\t'])
@@ -1022,37 +1083,35 @@ pub(super) fn consume_nested_table_stray_cell_closer<'t>(
     source: &str,
     outer_closer_is_header: bool,
 ) -> Option<(bool, String)> {
-    let mut foster_idx = None;
+    let mut found = None;
     for idx in 0..elements.len() {
-        if matches!(
-            elements[idx],
-            Element::Partial(PartialElement::WikidotFoster(_))
-        ) && followed_by_table(elements, idx)
+        let (head, tail) = elements.split_at_mut(idx + 1);
+        if let Element::Partial(PartialElement::WikidotFoster(fostered)) = &mut head[idx]
+            && tail
+                .iter()
+                .find(|element| !element.is_whitespace())
+                .is_some_and(|element| matches!(element, Element::Table(_)))
         {
-            foster_idx = Some(idx);
+            let stray_is_header = match fostered.first() {
+                Some(Element::Text(text)) => {
+                    let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
+                    if !is_cell_closer(trimmed) {
+                        return None;
+                    }
+                    trimmed.eq_ignore_ascii_case("[[/hcell]]")
+                }
+                _ => return None,
+            };
+            fostered.remove(0);
+            if matches!(fostered.first(), Some(Element::LineBreak)) {
+                fostered.remove(0);
+            }
+            found = Some((idx, stray_is_header, fostered.is_empty()));
             break;
         }
     }
-    let idx = foster_idx?;
-    let Element::Partial(PartialElement::WikidotFoster(ref mut fostered)) = elements[idx]
-    else {
-        unreachable!();
-    };
-    let stray_is_header = match fostered.first() {
-        Some(Element::Text(text)) => {
-            let trimmed = text.trim_matches(['\n', '\r', ' ', '\t']);
-            if !is_cell_closer(trimmed) {
-                return None;
-            }
-            trimmed.eq_ignore_ascii_case("[[/hcell]]")
-        }
-        _ => return None,
-    };
-    fostered.remove(0);
-    if matches!(fostered.first(), Some(Element::LineBreak)) {
-        fostered.remove(0);
-    }
-    if fostered.is_empty() {
+    let (idx, stray_is_header, fostered_empty) = found?;
+    if fostered_empty {
         elements.remove(idx);
     }
     let default_closer = if outer_closer_is_header {
@@ -1440,20 +1499,17 @@ pub(super) fn trim_cell_whitespace(elements: &mut Vec<Element<'_>>) {
 }
 
 pub(super) fn unwrap_single_cell_paragraph(elements: &mut Vec<Element<'_>>) {
-    let [Element::Container(paragraph)] = elements.as_slice() else {
-        return;
-    };
-    if paragraph.ctype() != ContainerType::Paragraph
-        || paragraph
-            .elements()
-            .iter()
-            .any(|element| matches!(element, Element::Html { .. }))
-    {
+    if elements.len() != 1 {
         return;
     }
-
-    let Some(Element::Container(paragraph)) = elements.pop() else {
-        unreachable!("matched one paragraph container");
+    let Some(paragraph) = take_container_if(elements, 0, |paragraph| {
+        paragraph.ctype() == ContainerType::Paragraph
+            && !paragraph
+                .elements()
+                .iter()
+                .any(|element| matches!(element, Element::Html { .. }))
+    }) else {
+        return;
     };
     *elements = (*paragraph).into();
 }
@@ -1508,20 +1564,15 @@ pub(super) fn unwrap_cell_paragraph_before_centered(elements: &mut Vec<Element<'
     if elements.len() < 2 || !is_centered_paragraph(&elements[1]) {
         return;
     }
-    let Element::Container(paragraph) = &elements[0] else {
+    let Some(paragraph) = take_container_if(elements, 0, |paragraph| {
+        paragraph.ctype() == ContainerType::Paragraph
+            && paragraph.attributes().get().is_empty()
+            && !paragraph
+                .elements()
+                .iter()
+                .any(|element| matches!(element, Element::Html { .. }))
+    }) else {
         return;
-    };
-    if paragraph.ctype() != ContainerType::Paragraph
-        || !paragraph.attributes().get().is_empty()
-        || paragraph
-            .elements()
-            .iter()
-            .any(|element| matches!(element, Element::Html { .. }))
-    {
-        return;
-    }
-    let Element::Container(paragraph) = elements.remove(0) else {
-        unreachable!("checked leading paragraph container");
     };
     let mut unwrapped: Vec<Element<'_>> = (*paragraph).into();
     unwrapped.push(text!("\n"));
@@ -1571,14 +1622,13 @@ pub(super) fn cell_starts_with_dissolved_leading(elements: &[Element<'_>]) -> bo
 pub(super) fn unwrap_cell_paragraph_before_dissolved_break(
     elements: &mut Vec<Element<'_>>,
 ) {
-    let Some(Element::Container(paragraph)) = elements.first() else {
-        return;
-    };
-    if paragraph.ctype() != ContainerType::Paragraph {
+    if elements.is_empty() {
         return;
     }
-    let Element::Container(paragraph) = elements.remove(0) else {
-        unreachable!("matched paragraph container");
+    let Some(paragraph) = take_container_if(elements, 0, |paragraph| {
+        paragraph.ctype() == ContainerType::Paragraph
+    }) else {
+        return;
     };
     let contents: Vec<Element<'_>> = (*paragraph).into();
     let at = contents.len();
@@ -2294,6 +2344,17 @@ mod coverage_tests {
         normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
         assert_eq!(elements.len(), 2);
 
+        let mut elements = vec![
+            paragraph(vec![text!("lead"), Element::LineBreak]),
+            para_list,
+        ];
+        normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
+        assert_eq!(elements.len(), 2);
+        assert!(matches!(
+            &elements[0],
+            Element::Container(c) if c.elements() == [text!("lead")]
+        ));
+
         let mut elements = vec![list.clone()];
         normalize_wikidot_cell_lead_before_scored_list(&mut elements, "lead\n[[ul_]]\n");
         assert_eq!(elements, vec![list]);
@@ -2340,6 +2401,42 @@ mod coverage_tests {
         ];
         append_nested_table_stray_outer_closer(&mut elements, "[[/cell]]".into());
         assert!(elements.iter().any(|el| el == &text!("[[/cell]]")));
+
+        let mut elements = vec![
+            table_element(),
+            paragraph(vec![text!("tail")]),
+            text!("extra"),
+        ];
+        relocate_nested_failed_table_cell_residual(&mut elements);
+        assert_eq!(elements.len(), 3);
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![
+                text!("[[/hcell]]"),
+                Element::LineBreak,
+            ]))),
+            table_element(),
+        ];
+        assert_eq!(
+            consume_nested_table_stray_cell_closer(
+                &mut elements,
+                "[[/hcell]][[/cell]]",
+                false
+            ),
+            Some((true, "[[/cell]]".to_owned()))
+        );
+        assert_eq!(elements.len(), 1);
+
+        let mut elements = vec![
+            Element::Partial(PartialElement::WikidotFoster(Box::new(vec![text!(
+                "plain"
+            )]))),
+            table_element(),
+        ];
+        assert_eq!(
+            consume_nested_table_stray_cell_closer(&mut elements, "[[/cell]]", false),
+            None
+        );
     }
 
     #[test]

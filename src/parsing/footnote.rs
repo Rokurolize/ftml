@@ -3016,6 +3016,154 @@ mod targeted_footnote_core_tests {
             assert_eq!(elements.len(), expected_len);
         }
     }
+
+    #[test]
+    fn footnote_list_lifting_keeps_sublists_and_requires_a_trailing_wrapped_list() {
+        let nested = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(Vec::new()),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(nested),
+        }];
+        assert!(!lift_footnote_list_items(&mut items));
+        assert!(matches!(items.as_slice(), [ListItem::SubList { .. }]));
+
+        let wrapped = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(Vec::new()),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("> ")),
+            wrapped,
+            Element::Text(Cow::Borrowed("trailing text")),
+        ];
+        assert!(take_wrapped_list(&mut elements).is_none());
+        assert_eq!(elements.len(), 3);
+    }
+
+    #[test]
+    fn literal_div_repairs_cover_code_closers_and_attributed_open_paragraphs() {
+        let mut elements = vec![
+            Element::Code(Box::default()),
+            Element::LineBreak,
+            Element::Text(Cow::Borrowed("[[/div]]")),
+        ];
+        repair_wikidot_literal_real_div_geometry(&mut elements);
+        assert!(matches!(&elements[1], Element::Text(text) if text == "\n\n"));
+
+        let open = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("[[DIV]]"))],
+            AttributeMap::new(),
+        );
+        assert!(is_sole_literal_div_open_container(&open));
+        let mixed = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("[[div]]")), Element::LineBreak],
+            AttributeMap::new(),
+        );
+        assert!(!is_sole_literal_div_open_container(&mixed));
+
+        let mut attributes = AttributeMap::new();
+        attributes.insert("id", Cow::Borrowed("opening"));
+        let attributed = Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("[[div]]"))],
+            attributes,
+        );
+        assert!(!is_sole_literal_div_open_container(&attributed));
+    }
+
+    #[test]
+    fn empty_inline_cleanup_preserves_an_id_span_and_hoisting_keeps_non_footer_blocks() {
+        let mut attributes = AttributeMap::new();
+        attributes.insert("id", Cow::Borrowed("kept"));
+        let mut elements = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![footnote_block()],
+            attributes,
+        )))];
+        assert!(remove_empty_inline_blocks(&mut elements));
+        assert!(matches!(
+            elements.as_slice(),
+            [Element::Container(container)]
+                if container.ctype() == ContainerType::Span && container.elements().is_empty()
+        ));
+
+        let blockquote = Element::Container(Box::new(Container::new(
+            ContainerType::Blockquote,
+            vec![Element::Text(Cow::Borrowed("kept"))],
+            AttributeMap::new(),
+        )));
+        let hoisted = hoist_block_sequence(vec![blockquote.clone()]);
+        assert_eq!(hoisted, vec![blockquote]);
+    }
+
+    #[test]
+    fn empty_footnote_lists_recurse_through_sublists_and_check_blank_shapes() {
+        let emptying_sublist = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![footnote_block()]),
+                attributes: AttributeMap::new(),
+            }]),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut marker_items = vec![ListItem::SubList {
+            element: Box::new(emptying_sublist),
+        }];
+        assert!(!strip_footnote_block_list_items(&mut marker_items, false));
+        assert!(matches!(
+            marker_items.as_slice(),
+            [ListItem::SubList { element }]
+                if matches!(element.as_ref(), Element::List { items, .. } if items.is_empty())
+        ));
+        let mut non_list_sublist = vec![ListItem::SubList {
+            element: Box::new(footnote_block()),
+        }];
+        assert!(!strip_footnote_block_list_items(
+            &mut non_list_sublist,
+            false
+        ));
+
+        let nested_explicit = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![footnote_block()]),
+                attributes: AttributeMap::new(),
+            }]),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut items = vec![ListItem::SubList {
+            element: Box::new(nested_explicit),
+        }];
+        assert!(drop_footnote_block_list(&mut items));
+        assert!(items.is_empty());
+
+        let paragraph = Element::Container(Box::new(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed(" ")), Element::LineBreak],
+            AttributeMap::new(),
+        )));
+        assert!(wikidot_blank_element(&paragraph));
+        assert!(wikidot_blank_element(&Element::LineBreak));
+        assert!(!wikidot_blank_element(&footnote_block()));
+    }
 }
 
 /// With no footnotes collected on the page, a `[[footnoteblock]]` inside a

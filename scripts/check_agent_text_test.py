@@ -131,6 +131,7 @@ class AgentTextTest(unittest.TestCase):
         clean = patch("src/example.rs", [
             "let _ = a;",
             "if b.then(|| step()).is_some() {}",
+            "let _ = std::thread::spawn(move || ready.then(|| work()));",
             'let s = "rows.last_mut().into_iter().for_each(|r| r.clear());";',
             'let raw = r#"let _ = (a == b).then(|| step());"#;',
             "let _ = a",
@@ -140,6 +141,27 @@ class AgentTextTest(unittest.TestCase):
             "}",
         ])
         self.assertEqual(lint_change_set([], clean), [])
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "src/fixture.rs"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(
+                'fn sample() {\n'
+                '    let text = r#"\n'
+                'line 1\n'
+                'line 2\n'
+                'line 3\n'
+                'rows.last_mut().into_iter().for_each(|r| r.clear());\n'
+                '"#;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            interior = [{"path": "src/fixture.rs", "hunks": [[
+                {"kind": "context", "line": "line 3", "number": 5},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 6},
+                {"kind": "context", "line": '"#;', "number": 7},
+            ]]}]
+            self.assertEqual(lint_change_set([], interior, root=Path(directory)), [])
 
 
 if __name__ == "__main__":

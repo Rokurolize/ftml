@@ -258,7 +258,7 @@ def find_let_discard_then_end(stream, start):
                 return None
         elif ch == ";" and depth == 0:
             return None
-        elif ch == ".":
+        elif ch == "." and depth == 0:
             match = THEN_CALL_PATTERN.match(stream, index)
             if match:
                 return match.end()
@@ -273,15 +273,34 @@ def first_added_line(spans, start, end):
     return None
 
 
-def coverage_dodge_violations(file_entry):
+def _lexical_state_before(source_lines, line_number):
+    state = {"block_comment": False, "raw_hashes": None}
+    for line in source_lines[:max(0, line_number - 1)]:
+        strip_rust_comments_and_literals(line, state)
+    return state
+
+
+def coverage_dodge_violations(file_entry, root=None):
     if Path(file_entry["path"]).suffix != ".rs":
         return []
+    source_lines = None
+    if root is not None:
+        candidate = Path(root) / file_entry["path"]
+        if candidate.is_file():
+            try:
+                source_lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                source_lines = None
     violations = []
     for hunk in file_entry["hunks"]:
         parts = []
         spans = []
         cursor = 0
-        state = {"block_comment": False, "raw_hashes": None}
+        state = (
+            _lexical_state_before(source_lines, hunk[0]["number"])
+            if source_lines is not None and hunk
+            else {"block_comment": False, "raw_hashes": None}
+        )
         for row in hunk:
             cleaned = strip_rust_comments_and_literals(row["line"], state)
             if not cleaned.strip():
@@ -399,7 +418,7 @@ def lint_change_set(rows, files, prose_inputs=(), root=None):
         if Path(file_entry["path"]).suffix in MARKDOWN_EXTENSIONS:
             violations.extend(markdown_violations(file_entry))
         violations.extend(comment_violations(file_entry))
-        violations.extend(coverage_dodge_violations(file_entry))
+        violations.extend(coverage_dodge_violations(file_entry, root))
         violations.extend(bulk_wiki_violation(file_entry, removed_counts))
     violations.extend(instruction_reference_violations([entry for entry in files if entry["path"]], root))
     for input_row in prose_inputs:

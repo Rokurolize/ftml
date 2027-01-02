@@ -1165,13 +1165,17 @@ impl<'t> ParagraphStack<'t> {
             }
             rest = head;
         }
-        let scored_kind = match rest.last() {
-            Some(Element::Partial(PartialElement::InlineSpanClose(_))) => 0,
-            Some(Element::Partial(PartialElement::InlineAnchorClose(_))) => 1,
+        let (scored_kind, head) = match rest.split_last() {
+            Some((Element::Partial(PartialElement::InlineSpanClose(_)), head)) => {
+                (0, head)
+            }
+            Some((Element::Partial(PartialElement::InlineAnchorClose(_)), head)) => {
+                (1, head)
+            }
             _ => return false,
         };
-        let mut depth = 0usize;
-        for element in rest.iter().rev() {
+        let mut depth = 1usize;
+        for element in head.iter().rev() {
             match element {
                 Element::Partial(PartialElement::InlineSpanClose(_))
                     if scored_kind == 0 =>
@@ -1186,9 +1190,6 @@ impl<'t> ParagraphStack<'t> {
                 Element::Partial(PartialElement::InlineSpanOpen(attributes, ..))
                     if scored_kind == 0 =>
                 {
-                    if depth == 0 {
-                        unreachable!("span depth positive before scored span open");
-                    }
                     depth -= 1;
                     if depth == 0 {
                         return attributes.get().contains_key("data-ftml-score-span");
@@ -1197,9 +1198,6 @@ impl<'t> ParagraphStack<'t> {
                 Element::Partial(PartialElement::InlineAnchorOpen(attributes, ..))
                     if scored_kind == 1 =>
                 {
-                    if depth == 0 {
-                        unreachable!("anchor depth positive before scored anchor open");
-                    }
                     depth -= 1;
                     if depth == 0 {
                         return attributes.get().contains_key(
@@ -1521,13 +1519,17 @@ impl<'t> ParagraphStack<'t> {
             }
             rest = head;
         }
-        let scored_kind = match rest.last() {
-            Some(Element::Partial(PartialElement::InlineSpanClose(_))) => 0u8,
-            Some(Element::Partial(PartialElement::InlineAnchorClose(_))) => 1u8,
+        let (scored_kind, head) = match rest.split_last() {
+            Some((Element::Partial(PartialElement::InlineSpanClose(_)), head)) => {
+                (0u8, head)
+            }
+            Some((Element::Partial(PartialElement::InlineAnchorClose(_)), head)) => {
+                (1u8, head)
+            }
             _ => return false,
         };
-        let mut depth = 0usize;
-        for element in rest.iter().rev() {
+        let mut depth = 1usize;
+        for element in head.iter().rev() {
             match element {
                 Element::Partial(PartialElement::InlineSpanClose(_))
                     if scored_kind == 0 =>
@@ -1542,9 +1544,6 @@ impl<'t> ParagraphStack<'t> {
                 Element::Partial(PartialElement::InlineSpanOpen(..))
                     if scored_kind == 0 =>
                 {
-                    if depth == 0 {
-                        unreachable!("span depth positive before plain span open");
-                    }
                     depth -= 1;
                     if depth == 0 {
                         return false;
@@ -1553,9 +1552,6 @@ impl<'t> ParagraphStack<'t> {
                 Element::Partial(PartialElement::InlineAnchorOpen(..))
                     if scored_kind == 1 =>
                 {
-                    if depth == 0 {
-                        unreachable!("anchor depth positive before plain anchor open");
-                    }
                     depth -= 1;
                     if depth == 0 {
                         return false;
@@ -1563,9 +1559,6 @@ impl<'t> ParagraphStack<'t> {
                 }
                 _ => {}
             }
-        }
-        if depth == 0 {
-            unreachable!("depth remains positive after unbalanced inline scan");
         }
         fn find_scored_open_in_elements(
             elements: &[Element<'_>],
@@ -2381,10 +2374,7 @@ impl<'t> ParagraphStack<'t> {
             } else {
                 !paragraph_safe && self.current.is_empty()
             };
-            if equation && matches!(element, Element::Math(_)) {
-                let Element::Math(math) = &mut element else {
-                    unreachable!()
-                };
+            if equation && let Element::Math(math) = &mut element {
                 math.wikidot_capture_eq = true;
                 self.wikidot_anchor_capture = None;
                 self.wikidot_stash_br = StashBrState::Unarmed;

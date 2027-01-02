@@ -97,6 +97,12 @@ pub(crate) enum WikidotLiCloseDisposition {
     Literal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WikidotLiNonEndingCloseDisposition {
+    Silent,
+    Literal,
+}
+
 type BodyElementSegments<'t> =
     (Vec<Vec<Element<'t>>>, Vec<bool>, Vec<ParagraphSplitKind>);
 
@@ -5472,16 +5478,12 @@ impl<'r, 't> Parser<'r, 't> {
         if !matches!(rule_name, "block-div" | "block-collapsible" | "block-note") {
             return false;
         }
-        if self.exact_wikidot_li_close_end().is_none() {
+        let Some((_, probe)) = self.exact_wikidot_li_close() else {
             return false;
-        }
+        };
         let pos = self.current().span_start();
         if !self.wikidot_li_cross_redundant_at(pos) {
             return false;
-        }
-        let mut probe = self.clone();
-        if probe.get_end_block().is_err() {
-            unreachable!("exact_wikidot_li_close_end succeeded");
         }
         self.update(&probe);
         // L85: the redundant closer absorbs its line break (cross drops
@@ -5559,6 +5561,10 @@ impl<'r, 't> Parser<'r, 't> {
     }
 
     pub(crate) fn exact_wikidot_li_close_end(&self) -> Option<usize> {
+        self.exact_wikidot_li_close().map(|(end, _)| end)
+    }
+
+    fn exact_wikidot_li_close(&self) -> Option<(usize, Self)> {
         if self.current().token != Token::LeftBlockEnd {
             return None;
         }
@@ -5575,7 +5581,7 @@ impl<'r, 't> Parser<'r, 't> {
         if !self.full_text().inner()[start..end].eq_ignore_ascii_case("[[/li]]") {
             return None;
         }
-        Some(end)
+        Some((end, probe))
     }
 
     pub(crate) fn wikidot_nested_list_opener_ahead(&self) -> bool {
@@ -5599,7 +5605,9 @@ impl<'r, 't> Parser<'r, 't> {
         name.eq_ignore_ascii_case("ul") || name.eq_ignore_ascii_case("ol")
     }
 
-    fn wikidot_li_non_ending_close_here(&self) -> Option<WikidotLiCloseDisposition> {
+    fn wikidot_li_non_ending_close_here(
+        &self,
+    ) -> Option<(WikidotLiNonEndingCloseDisposition, usize, Self)> {
         if self.discarding_hidden_body() {
             return None;
         }
@@ -5607,13 +5615,18 @@ impl<'r, 't> Parser<'r, 't> {
             return None;
         }
         let close_pos = self.current().span_start();
-        self.exact_wikidot_li_close_end()?;
+        let (end, probe) = self.exact_wikidot_li_close()?;
         let Some(Some(head)) = self.wikidot_li_collect_top() else {
             return None;
         };
         match self.wikidot_li_close_disposition_for_item(head, close_pos) {
             WikidotLiCloseDisposition::End => None,
-            disposition => Some(disposition),
+            WikidotLiCloseDisposition::Silent => {
+                Some((WikidotLiNonEndingCloseDisposition::Silent, end, probe))
+            }
+            WikidotLiCloseDisposition::Literal => {
+                Some((WikidotLiNonEndingCloseDisposition::Literal, end, probe))
+            }
         }
     }
 
@@ -5762,13 +5775,8 @@ impl<'r, 't> Parser<'r, 't> {
                 // prefix bytes (same-depth or non-canonical prefix).
                 let mut noblank_lic = NoblankLic::None;
                 if blank_in_li_body {
-                    let quote_chars: usize = prefix
-                        .iter()
-                        .filter_map(|element| match element {
-                            Element::Text(text) => Some(text.matches('>').count()),
-                            _ => unreachable!(),
-                        })
-                        .sum();
+                    let quote_chars: usize =
+                        prefix.iter().map(|text| text.matches('>').count()).sum();
                     let remnants = quote_chars.saturating_sub(1).min(u8::MAX as usize);
                     self.set_wikidot_li_close_remnant_quotes(remnants as u8);
                 } else if block_rule.is_list_item()
@@ -5783,7 +5791,7 @@ impl<'r, 't> Parser<'r, 't> {
                     segments
                         .last_mut()
                         .expect("segments always has a current segment")
-                        .extend(prefix);
+                        .extend(prefix.into_iter().map(Element::Text));
                     if block_rule.is_list_item() {
                         noblank_lic = NoblankLic::SameLevel;
                     }
@@ -6053,21 +6061,18 @@ impl<'r, 't> Parser<'r, 't> {
                 continue;
             }
 
-            if let Some(disposition) = self.wikidot_li_non_ending_close_here() {
+            if let Some((disposition, end, probe)) =
+                self.wikidot_li_non_ending_close_here()
+            {
                 match disposition {
-                    WikidotLiCloseDisposition::Silent => {
-                        self.get_end_block()
-                            .expect("exact_wikidot_li_close_end validated end block");
+                    WikidotLiNonEndingCloseDisposition::Silent => {
+                        self.update(&probe);
                         first = false;
                         continue;
                     }
-                    WikidotLiCloseDisposition::Literal => {
+                    WikidotLiNonEndingCloseDisposition::Literal => {
                         let start = self.current().span_start();
-                        let Some(end) = self.exact_wikidot_li_close_end() else {
-                            unreachable!("exact_wikidot_li_close_end already succeeded");
-                        };
-                        self.get_end_block()
-                            .expect("exact_wikidot_li_close_end validated end block");
+                        self.update(&probe);
                         first = false;
                         segments
                             .last_mut()
@@ -6077,7 +6082,6 @@ impl<'r, 't> Parser<'r, 't> {
                             )));
                         continue;
                     }
-                    WikidotLiCloseDisposition::End => unreachable!("End mapped to None"),
                 }
             }
 
@@ -10246,7 +10250,7 @@ impl<'r, 't> Parser<'r, 't> {
         matching_close && token_is_body_boundary(probe.current().token)
     }
 
-    fn take_quoted_closer_marks(&mut self) -> Result<Vec<Element<'t>>, ParseError> {
+    fn take_quoted_closer_marks(&mut self) -> Result<Vec<Cow<'t, str>>, ParseError> {
         let elements = self.take_literal_quote_prefix()?;
         if self.current().token == Token::Whitespace {
             let mut probe = self.clone();
@@ -10257,7 +10261,7 @@ impl<'r, 't> Parser<'r, 't> {
         Ok(elements)
     }
 
-    fn take_literal_quote_prefix(&mut self) -> Result<Vec<Element<'t>>, ParseError> {
+    fn take_literal_quote_prefix(&mut self) -> Result<Vec<Cow<'t, str>>, ParseError> {
         let mut elements = Vec::new();
         while matches!(self.current().token, Token::Quote | Token::Whitespace) {
             if self.current().token == Token::Whitespace {
@@ -10266,7 +10270,7 @@ impl<'r, 't> Parser<'r, 't> {
                     break;
                 }
             }
-            elements.push(Element::Text(Cow::Borrowed(self.current_slice())));
+            elements.push(Cow::Borrowed(self.current_slice()));
             self.step()?;
         }
         Ok(elements)
@@ -10276,12 +10280,9 @@ impl<'r, 't> Parser<'r, 't> {
     /// quote prefix (decides the list-close surplus spacing below).
     /// `None` also covers the with-blank and non-item paths, where the
     /// NB69 accounting never runs.
-    fn noblank_deeper_close_prefix(prefix: &[Element<'t>]) -> Option<Vec<Element<'t>>> {
+    fn noblank_deeper_close_prefix(prefix: &[Cow<'t, str>]) -> Option<Vec<Element<'t>>> {
         let mut quotes = 0usize;
-        for element in prefix {
-            let Element::Text(text) = element else {
-                return None;
-            };
+        for text in prefix {
             if text.bytes().all(|byte| byte == b'>') {
                 quotes += text.matches('>').count();
             } else if text.as_ref() != " " {
@@ -15133,7 +15134,8 @@ mod targeted_parser_helpers_tests {
                 let mut segment = vec![crate::tree::Element::LineBreak];
                 probe.extend_noblank_ulc_surplus(&mut segment, false);
                 probe.extend_noblank_ulc_surplus(&mut segment, true);
-                let _ = Parser::noblank_deeper_close_prefix(&segment);
+                let prefix = vec![Cow::Borrowed(">>")];
+                let _ = Parser::noblank_deeper_close_prefix(&prefix);
                 for rule in block_rules {
                     let _ = parser.has_two_body_end_blocks(rule);
                     let _ = parser.has_body_end_block_on_line(rule);
@@ -16514,9 +16516,9 @@ mod targeted_parser_helpers_tests {
                 }
             }
         }
-        let elements = vec![crate::tree::Element::Text(Cow::Borrowed(">>"))];
+        let elements = vec![Cow::Borrowed(">>")];
         assert!(Parser::noblank_deeper_close_prefix(&elements).is_some());
-        let elements = vec![crate::tree::Element::Text(Cow::Borrowed(" "))];
+        let elements = vec![Cow::Borrowed(" ")];
         assert!(Parser::noblank_deeper_close_prefix(&elements).is_none());
     }
     #[test]

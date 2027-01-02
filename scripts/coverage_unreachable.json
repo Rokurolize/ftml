@@ -2473,16 +2473,16 @@
       "scan_raw_at_escapes pairing rules prevent PlaceholderFirst when before_run and body is Some."
     ],
     [
-      3665,
-      "terminate_at_wikidot_list_close",
-      "dbc79e4f07c06e88",
-      "stepped_line_break is only set after probe.step().is_ok() on a clone of self."
-    ],
-    [
       3748,
       "wikidot_li_close_before_floor",
       "4f13a9add8d6a54b",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
+    ],
+    [
+      3761,
+      "terminate_at_wikidot_list_close",
+      "dbc79e4f07c06e88",
+      "stepped_line_break is only set after probe.step().is_ok() on a clone of self."
     ],
     [
       3854,
@@ -2533,34 +2533,10 @@
       "remaining[index - 1] is the extracted comment token, so the slice passed to TokenWindow::from_slice is non-empty."
     ],
     [
-      5483,
-      "wikidot_li_cross_skip_redundant_here",
-      "fe29d85f674c3f4a",
-      "exact_wikidot_li_close_end already succeeded immediately above."
-    ],
-    [
-      5468,
+      5599,
       "wikidot_nested_list_opener_ahead",
-      "cc4480055d139e92",
+      "ddd6f975849df387",
       "Token is not InputEnd (boundary/look_ahead/span invariant), so Parser::step() cannot fail."
-    ],
-    [
-      5644,
-      "consume_wikidot_li_body_segments",
-      "8004e5620a5b54cf",
-      "take_literal_quote_prefix only pushes Element::Text(Cow::Borrowed(...))."
-    ],
-    [
-      6066,
-      "consume_wikidot_li_body_segments",
-      "1ea54875db0fbd12",
-      "wikidot_li_non_ending_close_here already ran exact_wikidot_li_close_end()? without mutating self."
-    ],
-    [
-      6079,
-      "consume_wikidot_li_body_segments",
-      "d7a89d22c9a741ae",
-      "wikidot_li_non_ending_close_here maps WikidotLiCloseDisposition::End to None."
     ],
     [
       6564,

@@ -194,8 +194,8 @@ fn has_tidy_anchor_attribute(attributes: &AttributeMap<'_>) -> bool {
 mod tests {
     use super::*;
     use crate::tree::{
-        AttributeMap, Container, Element, Heading, HeadingLevel, InlineFormatKind,
-        PartialElement,
+        AttributeMap, Container, Element, Heading, HeadingLevel, IncludeElement,
+        InlineFormatKind, PartialElement, Table, TableCell, TableRow, TableType,
     };
 
     fn heading<'t>(
@@ -347,5 +347,122 @@ mod tests {
             Element::Container(container)
                 if matches!(container.ctype(), ContainerType::Header(Heading { level: HeadingLevel::Three, .. }))
         ));
+    }
+
+    #[test]
+    fn table_cell_heading_remnants_are_removed_through_includes() {
+        let attributes = AttributeMap::new();
+        let include = Element::Include(Box::new(IncludeElement {
+            paragraph_safe: true,
+            variables: crate::tree::VariableMap::new(),
+            location: crate::data::PageRef::page_only("included"),
+            elements: vec![
+                span(vec![Element::LineBreak], attributes.clone()),
+                heading(
+                    HeadingLevel::One,
+                    true,
+                    vec![span(vec![Element::Text(cow!("title"))], attributes)],
+                ),
+            ],
+        }));
+        let mut elements = vec![Element::Table(Box::new(Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: vec![TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![TableCell {
+                    header: false,
+                    column_span: std::num::NonZeroU32::MIN,
+                    align: None,
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Text(cow!("before")), include],
+                }],
+            }],
+        }))];
+        elements.insert(0, Element::Text(cow!("before")));
+
+        drop_table_cell_heading_split_remnants(&mut elements);
+
+        let table = elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Table(table) => Some(table),
+                _ => None,
+            })
+            .expect("table remains the outer element");
+        let include = table.rows[0].cells[0]
+            .elements
+            .iter()
+            .find_map(|element| match element {
+                Element::Include(include) => Some(include),
+                _ => None,
+            })
+            .expect("include remains in the table cell");
+        assert!(matches!(
+            include.elements.as_slice(),
+            [Element::Container(container)] if matches!(container.ctype(), ContainerType::Header(_))
+        ));
+    }
+
+    #[test]
+    fn heading_split_remnant_requires_a_matching_reopened_inline_scope() {
+        let attributes = AttributeMap::new();
+        let remnant = span(vec![Element::LineBreak], attributes.clone());
+        let matching_header = heading(
+            HeadingLevel::One,
+            true,
+            vec![span(vec![Element::Text(cow!("title"))], attributes.clone())],
+        );
+        assert!(!heading_split_remnant(
+            &Element::Text(cow!("not a remnant")),
+            &matching_header
+        ));
+        assert!(!heading_split_remnant(
+            &span(vec![Element::Text(cow!("content"))], attributes.clone()),
+            &matching_header
+        ));
+        assert!(!heading_split_remnant(
+            &span(Vec::new(), attributes.clone()),
+            &matching_header
+        ));
+        assert!(!heading_split_remnant(
+            &remnant,
+            &Element::Text(cow!("not a heading"))
+        ));
+        assert!(!heading_split_remnant(
+            &remnant,
+            &span(
+                vec![Element::Text(cow!("not a heading"))],
+                attributes.clone()
+            )
+        ));
+        assert!(!heading_split_remnant(
+            &remnant,
+            &heading(HeadingLevel::One, true, Vec::new())
+        ));
+        assert!(!heading_split_remnant(
+            &remnant,
+            &heading(
+                HeadingLevel::One,
+                true,
+                vec![Element::Text(cow!("not an inline scope"))]
+            )
+        ));
+
+        let mut different_attributes = AttributeMap::new();
+        different_attributes.insert("class", cow!("different"));
+        assert!(!heading_split_remnant(
+            &remnant,
+            &heading(
+                HeadingLevel::One,
+                true,
+                vec![span(
+                    vec![Element::Text(cow!("title"))],
+                    different_attributes
+                )]
+            )
+        ));
+
+        assert!(heading_split_remnant(&remnant, &matching_header));
     }
 }

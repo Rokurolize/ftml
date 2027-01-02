@@ -704,14 +704,45 @@ pub fn render_link(
 
 #[cfg(test)]
 mod tests {
-    use crate::data::{PageInfo, PageRef};
+    use crate::data::{PageInfo, PageRef, UserInfo};
     use crate::layout::Layout;
     use crate::render::html::HtmlRender;
-    use crate::render::{PageExistenceResolver, Render};
+    use crate::render::{
+        HtmlBlockOutput, HtmlBlockResource, ModuleRenderer, PageExistenceResolver,
+        Render, ResourcePolicyResolver, UserInfoResolver,
+    };
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
-        AnchorTarget, Element, LinkLabel, LinkLocation, LinkType, SyntaxTree,
+        AnchorTarget, AttributeMap, Container, ContainerType, Element, LinkLabel,
+        LinkLocation, LinkType, SyntaxTree,
     };
+
+    struct SuppressHtml;
+
+    impl PageExistenceResolver for SuppressHtml {
+        fn page_exists(&self, _site: &str, _page: &str) -> bool {
+            false
+        }
+    }
+
+    impl UserInfoResolver for SuppressHtml {
+        fn user_info(&self, _name: &str) -> Option<UserInfo<'static>> {
+            None
+        }
+    }
+
+    impl ModuleRenderer for SuppressHtml {}
+
+    impl ResourcePolicyResolver for SuppressHtml {
+        fn resolve_html_block(
+            &self,
+            _block: HtmlBlockResource<'_>,
+            _info: &PageInfo<'_>,
+            _settings: &WikitextSettings,
+        ) -> HtmlBlockOutput {
+            HtmlBlockOutput::Suppress
+        }
+    }
 
     #[test]
     fn wikijump_interwiki_links_include_interwiki_class() {
@@ -732,6 +763,57 @@ mod tests {
         assert!(output.body.contains("wj-link-interwiki"));
         assert!(output.body.contains(r#"data-link-type="interwiki""#));
         assert!(output.body.contains(">Example Wiki</a>"));
+    }
+
+    #[test]
+    fn link_anchor_html_suppression_keeps_both_surrounding_tails() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let mut attributes = AttributeMap::new();
+        attributes.insert("href", cow!("/anchor"));
+        let tree = SyntaxTree {
+            elements: vec![
+                Element::Container(Box::new(Container::new(
+                    ContainerType::Paragraph,
+                    vec![
+                        Element::Anchor {
+                            target: Some(AnchorTarget::NewTab),
+                            attributes,
+                            elements: Box::new(vec![
+                                Element::Text(cow!("before")),
+                                Element::Html {
+                                    contents: Box::new(cow!("blocked html")),
+                                    attributes: AttributeMap::new(),
+                                    index: std::num::NonZeroUsize::new(1),
+                                },
+                                Element::Text(cow!("after")),
+                            ]),
+                        },
+                        Element::Text(cow!("outside")),
+                    ],
+                    AttributeMap::new(),
+                ))),
+                Element::Link {
+                    ltype: LinkType::Page,
+                    link: Box::new(LinkLocation::Page(PageRef::page_only("missing"))),
+                    label: Box::new(LinkLabel::Slug(cow!("missing"))),
+                    target: None,
+                },
+                Element::User {
+                    name: Box::new(cow!("missing-user")),
+                    show_avatar: false,
+                },
+            ],
+            ..SyntaxTree::default()
+        };
+
+        let output =
+            HtmlRender.render_with_handle(&tree, &page_info, &settings, &SuppressHtml);
+
+        assert!(output.body.contains(r#"href="/anchor""#), "{}", output.body);
+        assert!(output.body.contains("beforeafter"), "{}", output.body);
+        assert!(output.body.contains("outside"), "{}", output.body);
+        assert!(!output.body.contains("blocked html"), "{}", output.body);
     }
 
     #[test]

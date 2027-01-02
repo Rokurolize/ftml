@@ -106,53 +106,49 @@ fn last_item_contains_table(items: &[ListItem<'_>]) -> bool {
 
 fn settle_list(elements: &mut Vec<Element<'_>>, index: usize, scope: Scope) {
     let page_end = scope == Scope::Page;
-    let marker = match &mut elements[index] {
-        Element::List { attributes, .. } => {
-            attributes.remove(WIKIDOT_IMPLIED_LIST_MARKER)
+    if let Element::List { attributes, .. } = &mut elements[index] {
+        let marker = attributes.remove(WIKIDOT_IMPLIED_LIST_MARKER);
+        let mut tail = take_blank_separated_text(elements, index + 1, marker.as_deref());
+        if tail.is_empty() || scope == Scope::Block {
+            let end = elements[index + 1..]
+                .iter()
+                .position(|element| scope != Scope::Block && !joins_open_item(element))
+                .map_or(elements.len(), |offset| index + 1 + offset);
+            tail.extend(elements.drain(index + 1..end));
         }
-        _ => None,
-    };
-    let mut tail = take_blank_separated_text(elements, index + 1, marker.as_deref());
-    if tail.is_empty() || scope == Scope::Block {
-        let end = elements[index + 1..]
-            .iter()
-            .position(|element| scope != Scope::Block && !joins_open_item(element))
-            .map_or(elements.len(), |offset| index + 1 + offset);
-        tail.extend(elements.drain(index + 1..end));
-    }
-    tail.pop_if(|element| matches!(element, Element::Text(text) if text == "\n"));
-    let block_follows = index + 1 < elements.len();
-    if !block_follows && !page_end {
-        tail.pop_if(|element| matches!(element, Element::LineBreak));
-    }
-    let Element::List {
-        items,
-        attributes,
-        wikidot_unclosed,
-        ..
-    } = &mut elements[index]
-    else {
-        unreachable!("caller checked for a list");
-    };
-    *wikidot_unclosed = page_end && !block_follows;
-    if tail.is_empty() {
-        if let Some(marker) = marker.filter(|_| *wikidot_unclosed) {
-            attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, marker);
+        tail.pop_if(|element| matches!(element, Element::Text(text) if text == "\n"));
+        let block_follows = index + 1 < elements.len();
+        if !block_follows && !page_end {
+            tail.pop_if(|element| matches!(element, Element::LineBreak));
         }
-        return;
+        if let Element::List {
+            items,
+            attributes,
+            wikidot_unclosed,
+            ..
+        } = &mut elements[index]
+        {
+            *wikidot_unclosed = page_end && !block_follows;
+            if tail.is_empty() {
+                if let Some(marker) = marker.filter(|_| *wikidot_unclosed) {
+                    attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, marker);
+                }
+                return;
+            }
+            if marker.is_none()
+                && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
+            {
+                elements.append(&mut tail);
+                return;
+            }
+            let mut attributes = AttributeMap::new();
+            attributes.insert("style", Cow::Borrowed("list-style: none"));
+            items.push(ListItem::Elements {
+                elements: Box::new(tail),
+                attributes,
+            });
+        }
     }
-    if marker.is_none()
-        && let Some(ListItem::Elements { elements, .. }) = items.last_mut()
-    {
-        elements.append(&mut tail);
-        return;
-    }
-    let mut attributes = AttributeMap::new();
-    attributes.insert("style", Cow::Borrowed("list-style: none"));
-    items.push(ListItem::Elements {
-        elements: Box::new(tail),
-        attributes,
-    });
 }
 
 /// Text_Wiki pads an explicit list with blank lines, so the first text after
@@ -165,19 +161,17 @@ fn take_blank_separated_text<'t>(
     let Some(marker) = marker else {
         return Vec::new();
     };
-    let is_paragraph = matches!(
-        elements.get(index),
-        Some(Element::Container(container))
-            if container.ctype() == ContainerType::Paragraph
-                && container.attributes().get().is_empty()
-    );
-    if !is_paragraph {
-        return Vec::new();
-    }
-    let Element::Container(mut paragraph) = elements.remove(index) else {
-        unreachable!("checked for a paragraph above");
+    let paragraph = match elements.get_mut(index) {
+        Some(Element::Container(paragraph))
+            if paragraph.ctype() == ContainerType::Paragraph
+                && paragraph.attributes().get().is_empty() =>
+        {
+            paragraph
+        }
+        _ => return Vec::new(),
     };
     let mut tail = std::mem::take(paragraph.elements_mut());
+    elements.remove(index);
     if marker.is_empty() {
         tail.insert(0, Element::LineBreak);
     }
@@ -271,39 +265,238 @@ fn absorb_div_followers_into_list<'t>(elements: &mut Vec<Element<'t>>, index: us
         elements.splice(index + 1..index + 1, followers);
         return;
     }
-    let Element::List {
+    if let Element::List {
         items,
         wikidot_unclosed,
         ..
     } = &mut elements[index]
-    else {
-        unreachable!("caller checked for a list");
-    };
-    let Some(ListItem::Elements {
-        elements: item_elements,
-        ..
-    }) = items
-        .iter_mut()
-        .rfind(|item| matches!(item, ListItem::Elements { .. }))
-    else {
-        elements.splice(index + 1..index + 1, followers);
-        return;
-    };
-    while matches!(item_elements.last(), Some(Element::LineBreak))
-        && matches!(
-            followers.first(),
-            Some(
-                Element::LineBreak
-                    | Element::Container(_)
-                    | Element::List { .. }
-                    | Element::Table(_)
-                    | Element::HorizontalRule
-                    | Element::DefinitionList(_)
-            )
-        )
+        && let Some(ListItem::Elements {
+            elements: item_elements,
+            ..
+        }) = items
+            .iter_mut()
+            .rfind(|item| matches!(item, ListItem::Elements { .. }))
     {
-        item_elements.pop();
+        while matches!(item_elements.last(), Some(Element::LineBreak))
+            && matches!(
+                followers.first(),
+                Some(
+                    Element::LineBreak
+                        | Element::Container(_)
+                        | Element::List { .. }
+                        | Element::Table(_)
+                        | Element::HorizontalRule
+                        | Element::DefinitionList(_)
+                )
+            )
+        {
+            item_elements.pop();
+        }
+        item_elements.append(&mut followers);
+        *wikidot_unclosed = false;
+        return;
     }
-    item_elements.append(&mut followers);
-    *wikidot_unclosed = false;
+    elements.splice(index + 1..index + 1, followers);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{ListType, WikidotBlockShell};
+
+    fn list(items: Vec<ListItem<'static>>, unclosed: bool) -> Element<'static> {
+        Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(items),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: unclosed,
+        }
+    }
+
+    fn item(elements: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements: Box::new(elements),
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    #[test]
+    fn implied_list_settlement_takes_blank_separated_paragraph_text() {
+        let mut list_attributes = AttributeMap::new();
+        list_attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, Cow::Borrowed(""));
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![item(vec![text!("head")])]),
+            attributes: list_attributes,
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: true,
+        };
+        let paragraph = Element::Container(Box::new(crate::tree::Container::new(
+            ContainerType::Paragraph,
+            vec![text!("tail")],
+            AttributeMap::new(),
+        )));
+        let mut elements = vec![list, paragraph];
+
+        settle_wikidot_implied_lists(&mut elements);
+
+        assert!(matches!(
+            &elements[0],
+            Element::List {
+                items,
+                wikidot_unclosed: true,
+                attributes,
+                ..
+            } if !attributes.get().contains_key(WIKIDOT_IMPLIED_LIST_MARKER)
+                && matches!(
+                    items.last(),
+                    Some(ListItem::Elements { elements, attributes })
+                        if elements.as_slice() == [Element::LineBreak, text!("tail")]
+                            && attributes.get().get("style").is_some_and(|value| value == "list-style: none")
+                )
+        ));
+    }
+
+    #[test]
+    fn implied_list_settlement_covers_empty_and_direct_tails() {
+        let mut marker_attributes = AttributeMap::new();
+        marker_attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, Cow::Borrowed("tail"));
+        let mut marked = vec![Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![item(vec![text!("head")])]),
+            attributes: marker_attributes,
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: true,
+        }];
+        settle_list(&mut marked, 0, Scope::Page);
+        assert!(matches!(
+            &marked[0],
+            Element::List { attributes, wikidot_unclosed: true, .. }
+                if attributes.get().get(WIKIDOT_IMPLIED_LIST_MARKER).is_some_and(|value| value == "tail")
+        ));
+
+        let mut direct_tail =
+            vec![list(vec![item(vec![text!("head")])], true), text!("tail")];
+        settle_list(&mut direct_tail, 0, Scope::Page);
+        assert!(matches!(
+            &direct_tail[0],
+            Element::List { items, .. }
+                if matches!(&items[0], ListItem::Elements { elements, .. }
+                    if elements.as_slice() == [text!("head"), text!("tail")])
+        ));
+
+        let mut cell_tail = vec![
+            list(vec![item(vec![text!("head")])], true),
+            Element::LineBreak,
+        ];
+        settle_list(&mut cell_tail, 0, Scope::Cell);
+        assert!(matches!(
+            &cell_tail[0],
+            Element::List { items, wikidot_unclosed: false, .. }
+                if matches!(&items[0], ListItem::Elements { elements, .. }
+                    if elements.as_slice() == [text!("head")])
+        ));
+
+        let mut marked_tail_attributes = AttributeMap::new();
+        marked_tail_attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, Cow::Borrowed("tail"));
+        let mut marked_tail = vec![
+            Element::List {
+                ltype: ListType::Bullet,
+                items: Box::new(vec![item(vec![text!("head")])]),
+                attributes: marked_tail_attributes,
+                wikidot_explicit_block: true,
+                wikidot_marker_head_spawn: false,
+                wikidot_unclosed: true,
+            },
+            text!("tail"),
+        ];
+        settle_list(&mut marked_tail, 0, Scope::Page);
+        assert!(matches!(
+            &marked_tail[0],
+            Element::List { items, .. }
+                if matches!(items.last(), Some(ListItem::Elements { elements, .. })
+                    if elements.as_slice() == [text!("tail")])
+        ));
+    }
+
+    #[test]
+    fn implied_list_line_joining_stops_at_block_openers() {
+        let open =
+            Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Note {
+                head: 0,
+                outer_close_eof: false,
+            }));
+        assert!(!joins_open_item(&open));
+        assert!(joins_open_item(&Element::Partial(
+            PartialElement::WikidotBlockClose(
+                crate::tree::WikidotBlockCloseKind::Collapsible { head: 0 }
+            )
+        )));
+    }
+
+    #[test]
+    fn div_never_close_list_keeps_followers_without_an_element_item() {
+        let nested = Element::List {
+            ltype: ListType::Numbered,
+            items: Box::new(vec![item(vec![text!("nested")])]),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut elements = vec![
+            list(
+                vec![ListItem::SubList {
+                    element: Box::new(nested),
+                }],
+                true,
+            ),
+            text!("tail"),
+        ];
+
+        absorb_div_followers_into_list(&mut elements, 0);
+
+        assert_eq!(elements.len(), 2);
+        assert!(matches!(
+            elements[0],
+            Element::List {
+                wikidot_unclosed: true,
+                ..
+            }
+        ));
+        assert_eq!(elements[1], text!("tail"));
+    }
+
+    #[test]
+    fn div_never_close_list_drops_boundary_break_before_block_follower() {
+        let follower = Element::Container(Box::new(crate::tree::Container::new(
+            ContainerType::Div,
+            vec![text!("outside")],
+            AttributeMap::new(),
+        )));
+        let mut elements = vec![
+            list(vec![item(vec![text!("inside"), Element::LineBreak])], true),
+            follower.clone(),
+        ];
+
+        absorb_div_followers_into_list(&mut elements, 0);
+
+        assert!(matches!(
+            &elements[0],
+            Element::List {
+                items,
+                wikidot_unclosed: false,
+                ..
+            } if matches!(
+                &items[0],
+                ListItem::Elements { elements, .. }
+                    if elements.as_slice() == [text!("inside"), follower]
+            )
+        ));
+        assert_eq!(elements.len(), 1);
+    }
 }

@@ -148,10 +148,129 @@ def forbidden_comment_reason(body):
 
 
 COVERAGE_DODGE_PATTERNS = [
-    (re.compile(r"\blet\s+_\s*=\s*.*\.then\("), "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"),
-    (re.compile(r"\.transpose\(\)\?\.map\(\|_\| \(\)\)"), "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"),
-    (re.compile(r"\.last_mut\(\)\.into_iter\(\)\.for_each\("), "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"),
+    (re.compile(r"\.\s*transpose\s*\(\s*\)\s*\?\s*\.\s*map\s*\(\s*\|\s*_\s*\|\s*\(\s*\)\s*\)"), "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"),
+    (re.compile(r"\.\s*last_mut\s*\(\s*\)\s*\.\s*into_iter\s*\(\s*\)\s*\.\s*for_each\s*\("), "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"),
 ]
+LET_DISCARD_PATTERN = re.compile(r"\blet\s+_\s*=\s*")
+THEN_CALL_PATTERN = re.compile(r"\.\s*then\s*\(")
+LET_DISCARD_MESSAGE = "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"
+
+
+def _is_ident_char(ch):
+    return ch.isalnum() or ch == "_"
+
+
+def _raw_string_hashes(line, index):
+    ch = line[index]
+    is_prefix = False
+    if ch == "r":
+        is_prefix = index == 0 or not _is_ident_char(line[index - 1])
+    if ch == "r" and index > 0 and line[index - 1] == "b":
+        is_prefix = index == 1 or not _is_ident_char(line[index - 2])
+    if not is_prefix:
+        return None, index
+    cursor = index + 1
+    while cursor < len(line) and line[cursor] == "#":
+        cursor += 1
+    if cursor < len(line) and line[cursor] == '"':
+        return cursor - (index + 1), cursor + 1
+    return None, index
+
+
+def strip_rust_comments_and_literals(line, state):
+    in_block_comment = state["block_comment"]
+    raw_hashes = state["raw_hashes"]
+    out = []
+    index = 0
+    while index < len(line):
+        ch = line[index]
+        nxt = line[index + 1] if index + 1 < len(line) else ""
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                out.append(" ")
+                index += 2
+            else:
+                index += 1
+            continue
+        if raw_hashes is not None:
+            closer = '"' + "#" * raw_hashes
+            pos = line.find(closer, index)
+            if pos == -1:
+                break
+            out.append('""')
+            index = pos + len(closer)
+            raw_hashes = None
+            continue
+        if ch == "/" and nxt == "/":
+            break
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            index += 2
+            continue
+        hashes, after_opener = _raw_string_hashes(line, index)
+        if hashes is not None:
+            raw_hashes = hashes
+            index = after_opener
+            continue
+        if ch == '"':
+            index += 1
+            escaped = False
+            while index < len(line):
+                inner = line[index]
+                index += 1
+                if escaped:
+                    escaped = False
+                elif inner == "\\":
+                    escaped = True
+                elif inner == '"':
+                    break
+            out.append('""')
+            continue
+        if ch == "'":
+            if nxt == "\\":
+                end = line.find("'", index + 2, min(len(line), index + 14))
+                if end != -1:
+                    out.append("' '")
+                    index = end + 1
+                    continue
+            elif index + 2 < len(line) and line[index + 2] == "'":
+                out.append("' '")
+                index += 3
+                continue
+        out.append(ch)
+        index += 1
+    state["block_comment"] = in_block_comment
+    state["raw_hashes"] = raw_hashes
+    return "".join(out)
+
+
+def find_let_discard_then_end(stream, start):
+    depth = 0
+    index = start
+    while index < len(stream):
+        ch = stream[index]
+        if ch in "({[":
+            depth += 1
+        elif ch in ")}]":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif ch == ";" and depth == 0:
+            return None
+        elif ch == ".":
+            match = THEN_CALL_PATTERN.match(stream, index)
+            if match:
+                return match.end()
+        index += 1
+    return None
+
+
+def first_added_line(spans, start, end):
+    for span_start, span_end, number, is_added in spans:
+        if is_added and span_start < end and span_end > start:
+            return number
+    return None
 
 
 def coverage_dodge_violations(file_entry):
@@ -159,15 +278,31 @@ def coverage_dodge_violations(file_entry):
         return []
     violations = []
     for hunk in file_entry["hunks"]:
+        parts = []
+        spans = []
+        cursor = 0
+        state = {"block_comment": False, "raw_hashes": None}
         for row in hunk:
-            if row["kind"] != "added":
+            cleaned = strip_rust_comments_and_literals(row["line"], state)
+            if not cleaned.strip():
                 continue
-            stripped = row["line"].strip()
-            if stripped.startswith("//"):
+            chunk = cleaned + "\n"
+            parts.append(chunk)
+            spans.append((cursor, cursor + len(chunk), row["number"], row["kind"] == "added"))
+            cursor += len(chunk)
+        stream = "".join(parts)
+        for match in LET_DISCARD_PATTERN.finditer(stream):
+            end = find_let_discard_then_end(stream, match.end())
+            if end is None:
                 continue
-            for pattern, message in COVERAGE_DODGE_PATTERNS:
-                if pattern.search(row["line"]):
-                    violations.append({"path": file_entry["path"], "line": row["number"], "message": message})
+            line_number = first_added_line(spans, match.start(), end)
+            if line_number is not None:
+                violations.append({"path": file_entry["path"], "line": line_number, "message": LET_DISCARD_MESSAGE})
+        for pattern, message in COVERAGE_DODGE_PATTERNS:
+            for match in pattern.finditer(stream):
+                line_number = first_added_line(spans, match.start(), match.end())
+                if line_number is not None:
+                    violations.append({"path": file_entry["path"], "line": line_number, "message": message})
     return violations
 
 

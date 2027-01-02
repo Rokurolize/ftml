@@ -93,6 +93,54 @@ class AgentTextTest(unittest.TestCase):
         ])
         self.assertEqual(lint_change_set([], good), [])
 
+    def test_multiline_coverage_dodge_rust_idioms_are_rejected(self):
+        bad = patch("src/example.rs", [
+            "let _ = (a == b)",
+            "    .then(|| step());",
+            "let _ = (a == b)",
+            "    .then(|| step())",
+            "    .transpose()?",
+            "    .map(|_| ());",
+            "rows.last_mut()",
+            "    // keep going",
+            "    .into_iter()",
+            "    .for_each(|row| row.retain(|value| !value.trim().is_empty()));",
+        ])
+        violations = lint_change_set([], bad)
+        self.assertEqual([(v["line"], v["message"].split(" to ")[0]) for v in violations], [
+            (1, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (3, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (5, "do not chain `.transpose()?.map(|_| ())`"),
+            (7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"),
+        ])
+
+        partial = [{"path": "src/example.rs", "hunks": [[
+            {"kind": "context", "line": "rows.last_mut()", "number": 10},
+            {"kind": "added", "line": "    .into_iter()", "number": 11},
+            {"kind": "context", "line": "    .for_each(|row| row.clear());", "number": 12},
+        ]]}]
+        self.assertEqual([v["line"] for v in lint_change_set([], partial)], [11])
+
+        context_only = [{"path": "src/example.rs", "hunks": [[
+            {"kind": "context", "line": "rows.last_mut()", "number": 10},
+            {"kind": "context", "line": "    .into_iter()", "number": 11},
+            {"kind": "context", "line": "    .for_each(|row| row.clear());", "number": 12},
+        ]]}]
+        self.assertEqual(lint_change_set([], context_only), [])
+
+        clean = patch("src/example.rs", [
+            "let _ = a;",
+            "if b.then(|| step()).is_some() {}",
+            'let s = "rows.last_mut().into_iter().for_each(|r| r.clear());";',
+            'let raw = r#"let _ = (a == b).then(|| step());"#;',
+            "let _ = a",
+            "}",
+            "fn other() {",
+            "    b.then(|| step());",
+            "}",
+        ])
+        self.assertEqual(lint_change_set([], clean), [])
+
 
 if __name__ == "__main__":
     unittest.main()

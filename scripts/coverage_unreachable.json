@@ -417,292 +417,154 @@
   ],
   "src/parsing/inline_scope/mod.rs": [
     [
-      1509,
-      "repair_wikidot_crossed_newline_scope_tail",
-      "430211604ec27b31",
-      "The matches predicate validates the container at copy_index before it is borrowed again."
-    ],
-    [
-      1569,
-      "repair_wikidot_blockquote_crossed_malformed_block",
-      "1b70632d266f6905",
-      "valid_outer verified elements.get(index) is Some(Element::Container(_)) without mutation."
-    ],
-    [
-      2013,
-      "rewrite_block_chunk_prefix",
-      "6dc2b0b3f00c151a",
-      "A block chunk prefix is recognized only on the previously matched container."
-    ],
-    [
-      2101,
-      "rewrite_list_close_tail_paragraphs",
-      "cd3afb10488caaac",
-      "tail is Some only when derived from Element::List."
-    ],
-    [
-      2115,
-      "rewrite_list_close_tail_paragraphs",
-      "a92d28a3630daa34",
-      "tail is Some only when derived from Element::List."
-    ],
-    [
-      2137,
-      "rewrite_list_close_tail_paragraphs",
-      "8fe4bde33835851b",
-      "tail is Some only when derived from Element::List."
-    ],
-    [
-      2148,
-      "rewrite_list_close_tail_paragraphs",
-      "741b41d6fd91307c",
-      "The tail paragraph predicate checks paragraph_at before replacing that slot."
-    ],
-    [
-      2160,
-      "rewrite_list_close_tail_paragraphs",
-      "b0d4c523dfd0f1ab",
-      "tail is Some only when derived from Element::List."
-    ],
-    [
-      2569,
-      "flatten_crossing_inline_containers",
-      "d24feb3ccca64035",
-      "The flatten predicate accepts only the wrapper variants handled by the following match."
-    ],
-    [
-      3500,
-      "split_lists_out_of_paragraphs",
-      "cbffda274baee726",
-      "The taken node has already matched a paragraph container."
-    ],
-    [
-      5035,
+      5042,
       "strip_redundant_align_head_breaks",
       "d6f687f91a74175f",
       "surviving span or size implies active_tail is Some."
     ],
     [
-      5074,
+      5104,
       "append_loose_breaks_for_active_scopes",
       "374d9fdb2feff8df",
       "element_matches_scope_wrapper returns true only for a container or anchor. last_mut sees the same wrapper as last."
     ],
     [
-      5831,
-      "append_root_sequence",
-      "1feb45ce3112707e",
-      "Immediately preceded by matches!(output.last(), Some(Element::Container(p)) if p.ctype() == Paragraph)."
-    ],
-    [
-      5882,
-      "paragraph_scope_tail_continues",
-      "5c6875ebca8f5cd0",
-      "same_scope_wrapper returns true only for Container, Color, or Anchor."
-    ],
-    [
-      6118,
+      6127,
       "merge_frame_prelist_chunks",
       "358611e223ae304a",
       "sequence_has_inline_content(&children[..list_index]) requires list_index > 0, so chunk is non-empty."
     ],
     [
-      6197,
-      "deep_scope_sibling_merge",
-      "69c4b0786353d2df",
-      "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
-    ],
-    [
-      6206,
-      "deep_scope_sibling_merge",
-      "66980ebd830f30e1",
-      "same_scope_wrapper(previous, &next) allows only Container, Color, or Anchor."
-    ],
-    [
-      6334,
-      "move_leading_space_out_of_scope",
-      "aedf121dcfb11323",
-      "The leading-space predicate checks a text element before replacing it."
-    ],
-    [
-      6420,
-      "lower_inline_size_open",
-      "2f56b3e4266c2e0b",
-      "Immediately after active.push(...), so active.active_tail is always Some."
-    ],
-    [
-      7100,
-      "lower_inline_anchor_open",
-      "94efdcf5e5c9a880",
-      "Immediately after active.push(...), so active.scopes.last_mut() is always Some."
-    ],
-    [
-      7439,
+      7578,
       "lower_self_contained_inline_scope_element",
       "6c58fa5823af79ea",
       "lowered inline scope is guaranteed container or color."
     ],
     [
-      8104,
-      "lower_block_or_container_in_sequence",
-      "15a5b04b3a5a4c52",
-      "Immediately guarded by active.has_anchor_scope()."
-    ],
-    [
-      7841,
-      "lower_block_or_container_in_sequence",
-      "12a4d6598229ba20",
-      "Immediately guarded by active.has_anchor_scope()."
-    ],
-    [
-      7850,
-      "lower_block_or_container_in_sequence",
-      "7e9755b08f97cdb2",
-      "Immediately guarded by active.has_anchor_scope()."
-    ],
-    [
-      8543,
+      8847,
       "lower_sequence",
       "b991f1dd6feb13c8",
       "lowered bitmap length matches bibliographies.slice().len() checked above."
     ],
     [
-      9093,
+      9380,
       "scope_children_mut",
       "c981218adf357d04",
       "deep_scope_merge descends through same_scope_wrapper matches only. The children accessor covers container, color and anchor wrappers."
     ],
     [
-      9371,
+      9729,
       "hoist_closed_container_leading_spaces",
       "e42c10cf73a954a3",
       "separator_at is computed only for a matched container. No replacement occurs before borrowing its children."
     ],
     [
-      9827,
-      "merge_space_across_vanished",
-      "2d6217a5071e6921",
-      "Guarded by next_starts_space matching Element::Text starting with space."
+      10662,
+      "emit_heading_inline_closure",
+      "1b7aed5bf14b32c4",
+      "flush_run emits a wrapped copy for a non-empty pending crossing run before the caller tops up its trailing breaks."
     ],
     [
-      11134,
-      "flush_run_wrapped",
-      "c3500927f3b84fc1",
-      "ScopeWrapSuppression has only Inactive and BeforeOrdinal; Inactive was excluded above."
-    ],
-    [
-      10708,
+      11122,
       "flush_run_wrapped",
       "bb03cfd71c121b6e",
       "The separator predicate checks the last output text before pop."
     ],
     [
-      11218,
-      "lower_wikidot_heading_barrier",
-      "b1873632d3b6bb1d",
-      "The label action requires a leading label container and removes that head."
-    ],
-    [
-      11657,
+      12155,
       "lower_children",
       "5744013ddb9e97b3",
       "Both empty_anchor_only and scored_anchor_killed_outer require container.elements().first() to be Element::Anchor."
     ],
     [
-      12486,
+      12440,
       "lower_children",
       "2204adef50fb2b68",
       "children[1] inner blockquote matched above."
     ],
     [
-      12490,
+      12444,
       "lower_children",
       "910f8f3e650e9033",
       "children[0] paragraph matched above."
     ],
     [
-      12732,
-      "unwrap_scored_frame_edges",
-      "5d76ccbdeb855f76",
-      "The edge test matches the indexed container before taking its children."
-    ],
-    [
-      13220,
-      "close_kind",
-      "8eed6cd1a63b4202",
-      "push_shell_link pushed WikidotBlockFrame."
-    ],
-    [
-      13223,
-      "close_kind",
-      "073dfdfd4be70255",
-      "push_shell_link sets collapsible_link."
-    ],
-    [
-      13343,
-      "unwrap_paragraph_before_close",
-      "b9a86621116b183a",
-      "is_paragraph verified Element::Container(Paragraph) above."
-    ],
-    [
-      13536,
-      "force_close_stray_divs",
-      "2d6e66cbd89c6c70",
-      "Preceding guard returned when self.stack.is_empty()."
-    ],
-    [
-      13700,
-      "fix_outer_close_eof_breaks",
-      "1ace2213275b46f4",
-      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
-    ],
-    [
-      13704,
-      "fix_outer_close_eof_breaks",
-      "1abd4b33daf0946d",
-      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
-    ],
-    [
-      13947,
-      "restyle_list_items",
-      "fef564a8c1b75ef4",
-      "single is initialized with 1 element and restyle_span_children only mutates in place."
-    ],
-    [
-      14077,
-      "fix_post_list_wrapper_tail",
-      "689cd65321742ff2",
-      "index came from position matching post_list_segment_elements(...).is_some()."
-    ],
-    [
-      14143,
-      "dissolve_post_list_segments",
-      "f6bcb74bf0dbff22",
-      "is_closer_literal_span requires a span container. The split arm reuses the checked child."
-    ],
-    [
-      15140,
-      "dissolve_element",
-      "32b9cc0eb56214f1",
-      "Inside Element::List arm."
-    ],
-    [
-      15163,
-      "dissolve_span_children",
-      "8e171a9b79fb24bc",
-      "Inside Element::List arm."
-    ],
-    [
-      13447,
+      13630,
       "collapse_heading_scope_chain",
       "92cab4dd2e96fcad",
       "An empty format chain means the outer scope holds only the heading label, which chain_ends_in_heading_label already accepted above."
     ],
     [
-      13452,
+      13635,
       "collapse_heading_scope_chain",
       "1135755e0e2efed5",
       "take_label_content runs only after format_label_chain matched a single-container chain ending in the heading label."
+    ],
+    [
+      13777,
+      "unwrap_scored_frame_edges",
+      "5d76ccbdeb855f76",
+      "The edge test matches the indexed container before taking its children."
+    ],
+    [
+      14245,
+      "close_kind",
+      "8eed6cd1a63b4202",
+      "push_shell_link pushed WikidotBlockFrame."
+    ],
+    [
+      14248,
+      "close_kind",
+      "073dfdfd4be70255",
+      "push_shell_link sets collapsible_link."
+    ],
+    [
+      14383,
+      "unwrap_paragraph_before_close",
+      "b9a86621116b183a",
+      "is_paragraph verified Element::Container(Paragraph) above."
+    ],
+    [
+      14735,
+      "fix_outer_close_eof_breaks",
+      "1ace2213275b46f4",
+      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
+    ],
+    [
+      14739,
+      "fix_outer_close_eof_breaks",
+      "1abd4b33daf0946d",
+      "idx came from rposition(is_closer_literal_segment), guaranteeing post_list_segment_elements is Some."
+    ],
+    [
+      14982,
+      "restyle_list_items",
+      "fef564a8c1b75ef4",
+      "single is initialized with 1 element and restyle_span_children only mutates in place."
+    ],
+    [
+      15112,
+      "fix_post_list_wrapper_tail",
+      "689cd65321742ff2",
+      "index came from position matching post_list_segment_elements(...).is_some()."
+    ],
+    [
+      15194,
+      "dissolve_post_list_segments",
+      "f6bcb74bf0dbff22",
+      "is_closer_literal_span requires a span container. The split arm reuses the checked child."
+    ],
+    [
+      15242,
+      "dissolve_element",
+      "32b9cc0eb56214f1",
+      "Inside Element::List arm."
+    ],
+    [
+      15265,
+      "dissolve_span_children",
+      "8e171a9b79fb24bc",
+      "Inside Element::List arm."
     ]
   ],
   "src/parsing/mod.rs": [

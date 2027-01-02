@@ -559,3 +559,60 @@ fn unknown_module_error_block_name_rejects_non_url_link() {
     )));
     assert_eq!(unknown_module_error_block_name(&element), None);
 }
+
+#[test]
+fn paragraph_scope_tail_continuation_dispatches_scope_wrappers() {
+    let span = |children| {
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            children,
+            AttributeMap::new(),
+        )))
+    };
+    let anchor = |children| Element::Anchor {
+        target: None,
+        attributes: AttributeMap::new(),
+        elements: Box::new(children),
+    };
+    let color = |children| {
+        Element::Color(Box::new(ColorElement {
+            color: cow!("red"),
+            background: false,
+            elements: children,
+            attributes: AttributeMap::new(),
+        }))
+    };
+    assert!(!paragraph_scope_tail_continues(
+        &span(vec![text!("x")]),
+        &span(vec![text!("y")]),
+    ));
+    assert!(paragraph_scope_tail_continues(
+        &anchor(vec![text!("x")]),
+        &anchor(vec![text!("y")]),
+    ));
+    assert!(paragraph_scope_tail_continues(
+        &color(vec![Element::LineBreak]),
+        &color(Vec::new()),
+    ));
+}
+
+#[test]
+fn deep_scope_sibling_merge_dispatches_color_wrappers() {
+    let mut previous = Element::Color(Box::new(ColorElement {
+        color: cow!("red"),
+        background: false,
+        elements: vec![text!("left")],
+        attributes: AttributeMap::new(),
+    }));
+    let next = Element::Color(Box::new(ColorElement {
+        color: cow!("red"),
+        background: false,
+        elements: vec![text!("right")],
+        attributes: AttributeMap::new(),
+    }));
+    assert!(deep_scope_sibling_merge(&mut previous, next).is_ok());
+    assert!(matches!(
+        previous,
+        Element::Color(color) if color.elements == vec![text!("left"), text!("right")]
+    ));
+}

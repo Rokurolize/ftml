@@ -367,6 +367,31 @@ pub(super) fn unwrap_single_paragraph<'t>(
     elements
 }
 
+fn last_definition_list_item_mut<'e, 't>(
+    element: &'e mut Element<'t>,
+) -> Option<&'e mut crate::tree::DefinitionListItem<'t>> {
+    match element {
+        Element::DefinitionList(items) => items.last_mut(),
+        _ => None,
+    }
+}
+
+fn last_native_list_item_elements_mut<'e, 't>(
+    element: &'e mut Element<'t>,
+) -> Option<&'e mut Vec<Element<'t>>> {
+    match element {
+        Element::List {
+            items,
+            wikidot_explicit_block: false,
+            ..
+        } => items.last_mut().and_then(|item| match item {
+            crate::tree::ListItem::Elements { elements, .. } => Some(elements.as_mut()),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn align_literal_tags(
     alignment: crate::tree::Alignment,
 ) -> (&'static str, &'static str) {
@@ -446,11 +471,10 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
             };
             if let Some(close_idx) = close_idx {
                 let anchor: Vec<_> = elements.drain(i + 1..=i + 1 + close_idx).collect();
-                if let Some(Element::DefinitionList(items)) = elements.get_mut(i)
-                    && let Some(last) = items.last_mut()
-                {
-                    last.value_elements.extend(anchor);
-                }
+                let _ = elements
+                    .get_mut(i)
+                    .and_then(last_definition_list_item_mut)
+                    .map_or((), |last| last.value_elements.extend(anchor));
                 continue;
             }
             let (head, tail) = elements.split_at_mut(i + 1);
@@ -485,18 +509,10 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
             };
             if let Some(close_idx) = close_idx {
                 let anchor: Vec<_> = elements.drain(i + 1..=i + 1 + close_idx).collect();
-                if let Some(Element::List {
-                    items,
-                    wikidot_explicit_block: false,
-                    ..
-                }) = elements.get_mut(i)
-                    && let Some(crate::tree::ListItem::Elements {
-                        elements: li_elems,
-                        ..
-                    }) = items.last_mut()
-                {
-                    li_elems.extend(anchor);
-                }
+                let _ = elements
+                    .get_mut(i)
+                    .and_then(last_native_list_item_elements_mut)
+                    .map_or((), |li_elems| li_elems.extend(anchor));
                 continue;
             }
             let (head, tail) = elements.split_at_mut(i + 1);
@@ -2801,6 +2817,83 @@ mod tests {
         ];
         lower_wikidot_blockquote_scored_anchor_joins(&mut malformed, true);
         assert_eq!(malformed.len(), 6);
+    }
+
+    #[test]
+    fn scored_anchor_joins_and_helpers_cover_checked_parser_spans() {
+        let mut definition = vec![
+            Element::DefinitionList(vec![deflist_item("k", vec![text!("v")])]),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut definition, true);
+        assert!(matches!(
+            &definition[0],
+            Element::DefinitionList(items) if items[0].value_elements.len() == 4
+        ));
+
+        let mut list = vec![
+            native_list(ListType::Bullet, vec![list_item(vec![text!("v")])]),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut list, true);
+        assert!(matches!(
+            &list[0],
+            Element::List {
+                items,
+                ..
+            } if matches!(
+                items.last(),
+                Some(ListItem::Elements { elements, .. }) if elements.len() == 4
+            )
+        ));
+
+        let mut other = text!("x");
+        assert!(last_definition_list_item_mut(&mut other).is_none());
+        assert!(last_native_list_item_elements_mut(&mut other).is_none());
+        let mut sublist = native_list(
+            ListType::Bullet,
+            vec![ListItem::SubList {
+                element: Box::new(text!("sub")),
+            }],
+        );
+        assert!(last_native_list_item_elements_mut(&mut sublist).is_none());
+
+        let page_info = crate::data::PageInfo::dummy();
+        let legacy = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            crate::layout::Layout::Wikidot,
+        );
+        let tokenization = crate::tokenize("x[[aé");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::LeftBlock,
+            "[[a_",
+            1..5,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert!(!wikidot_scored_alias_open_here(&parser));
+
+        let source = "prefix\n  [[/ul]]\ntail";
+        let tokenization = crate::tokenize(source);
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::Other,
+            "",
+            9..9,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert_eq!(wikidot_tail_stray_closer_line(&parser), Some(16));
+
+        let tokenization = crate::tokenize("abc");
+        let custom = tokenization.with_tokens(vec![crate::parsing::ExtractedToken::new(
+            Token::Other,
+            "",
+            99..99,
+        )]);
+        let parser = Parser::new(&custom, &page_info, &legacy);
+        assert_eq!(wikidot_tail_stray_closer_line(&parser), None);
     }
 
     #[test]

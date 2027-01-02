@@ -1385,32 +1385,6 @@
       "The center rule constructs a single paragraph before these layout-specific adjustments."
     ]
   ],
-  "src/parsing/rule/impls/color.rs": [
-    [
-      686,
-      "split_swallowed_mono_close",
-      "bf5b863e8916dc41",
-      "The split search requires a monospace container and searches its children for text containing the hash pair."
-    ],
-    [
-      695,
-      "split_swallowed_mono_close",
-      "ad636391c55edf6c",
-      "The split search requires a monospace container and searches its children for text containing the hash pair."
-    ],
-    [
-      769,
-      "unform_strike_ate_close",
-      "3bc7c1f5f59701a1",
-      "path only pushes indices where here.last() matched Element::Container(_)."
-    ],
-    [
-      774,
-      "unform_strike_ate_close",
-      "cf2451940fc52b66",
-      "Preceding match requires ContainerType::Strikethrough at end of here."
-    ]
-  ],
   "src/parsing/rule/impls/comment.rs": [
     [
       295,
@@ -1505,32 +1479,6 @@
       "vertical_control_literal_span slices source bounded by closing Token::DoubleDash."
     ]
   ],
-  "src/parsing/rule/impls/table.rs": [
-    [
-      1800,
-      "interior",
-      "f08b0779bc390d2a",
-      "is_row_block only matches Container or Collapsible."
-    ],
-    [
-      2176,
-      "wikidot_simple_table_markers_are_literal",
-      "86a9eb123daec0f8",
-      "cursor only updates from rfind(newline)+1, so bytes[cursor - 1] == newline when cursor > 0."
-    ],
-    [
-      2534,
-      "pipes_before_list_closer",
-      "10d05c369d2472ed",
-      "Lowercased line matched list opener and \"[[\" is ASCII, so find(\"[[\") is always Some."
-    ],
-    [
-      3477,
-      "try_consume_fn",
-      "6248be21d460d64a",
-      "success.item verified as Element::Table at entry."
-    ]
-  ],
   "src/parsing/rule/impls/url.rs": [
     [
       368,
@@ -1597,32 +1545,6 @@
       "split_list_item_collapsible_close",
       "5a4242ee862b60e4",
       "trimmed.to_ascii_lowercase().ends_with(\"[[/collapsible]]\") succeeded on ASCII closer."
-    ]
-  ],
-  "src/preproc/parser_functions/expression.rs": [
-    [
-      174,
-      "evaluate",
-      "75c57c367d25bae7",
-      "find_lexical_error_offset rejects invalid dot tokens before parse_or, so parse_number cannot return ExpressionError::Invalid."
-    ],
-    [
-      189,
-      "evaluate",
-      "c4650c84c340a879",
-      "find_lexical_error_offset rejects invalid dot tokens before parse_or, so parse_number cannot return ExpressionError::Invalid."
-    ],
-    [
-      923,
-      "compare_values",
-      "9411ef75bb2c3c75",
-      "parse_comparison selects one of six fixed operators. Both numeric and string comparisons cover the full set."
-    ],
-    [
-      935,
-      "compare_values",
-      "7cd1515ac4937d08",
-      "parse_comparison selects one of six fixed operators. Both numeric and string comparisons cover the full set."
     ]
   ],
   "src/preproc/parser_functions/mod.rs": [
@@ -1703,32 +1625,6 @@
       "write_html_frame",
       "e786cdb4e2b0c8be",
       "html_frame resolves Default to Hosted, and both frame rendering paths handle Suppress before writing the tag."
-    ]
-  ],
-  "src/render/html/element/tabs.rs": [
-    [
-      493,
-      "simulate_tabview_navs",
-      "f9b184794bcccf98",
-      "close_pos is only set after flat.push inside NavMarker::TabOpen loop, so flat is non-empty."
-    ],
-    [
-      505,
-      "simulate_tabview_navs",
-      "649a259cba46cfd2",
-      "flat only records indices matched by while let NavMarker::TabOpen(_)."
-    ],
-    [
-      838,
-      "nested_tabview_lift",
-      "25e5f1d9ed2479da",
-      "Items past panels are guaranteed content items."
-    ],
-    [
-      845,
-      "nested_tabview_lift",
-      "5111991663dea121",
-      "tail index points at a content item."
     ]
   ],
   "src/tree/mod.rs": [

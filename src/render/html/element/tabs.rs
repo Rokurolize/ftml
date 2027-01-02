@@ -457,11 +457,13 @@ fn simulate_tabview_navs(
                 continue;
             }
             let mut pos = scan + 1;
-            let mut flat: Vec<(usize, usize)> = Vec::new();
-            let mut close_pos = None;
-            while let NavMarker::TabOpen(_) =
-                events.get(pos).copied().unwrap_or(NavMarker::ViewClose)
-            {
+            let mut flat: Vec<(usize, usize, usize)> = Vec::new();
+            let close_pos = loop {
+                let NavMarker::TabOpen(tab_index) =
+                    events.get(pos).copied().unwrap_or(NavMarker::ViewClose)
+                else {
+                    break None;
+                };
                 debug_assert!(!consumed[pos]);
                 let mut close = pos + 1;
                 while close < events.len()
@@ -470,9 +472,9 @@ fn simulate_tabview_navs(
                     close += 1;
                 }
                 if close >= events.len() {
-                    break;
+                    break None;
                 }
-                flat.push((pos, close));
+                flat.push((pos, close, tab_index));
                 pos = close + 1;
                 if events.get(pos).is_some_and(|marker| {
                     matches!(marker, NavMarker::TabOpen(_)) && !consumed[pos]
@@ -480,30 +482,21 @@ fn simulate_tabview_navs(
                     continue;
                 }
                 if events.get(pos) == Some(&NavMarker::ViewClose) && !consumed[pos] {
-                    close_pos = Some(pos);
+                    break Some(pos);
                 }
-                break;
-            }
+                break None;
+            };
             let Some(close_pos) = close_pos else {
                 scan += 1;
                 continue;
             };
-            if flat.is_empty() {
-                unreachable!();
-            }
             consumed[scan] = true;
             consumed[close_pos] = true;
-            for (open, close) in &flat {
-                consumed[*open] = true;
-                consumed[*close] = true;
+            for &(open, close, _) in &flat {
+                consumed[open] = true;
+                consumed[close] = true;
             }
-            let tab_indices = flat
-                .iter()
-                .filter_map(|(open, _)| match events[*open] {
-                    NavMarker::TabOpen(index) => Some(index),
-                    _ => unreachable!(),
-                })
-                .collect::<Vec<_>>();
+            let tab_indices = flat.iter().map(|&(_, _, index)| index).collect::<Vec<_>>();
             if assignments[view_index].is_some() {
                 return None;
             }
@@ -821,9 +814,9 @@ fn nested_tabview_lift<'a, 't>(
             elements: row_tail_elements(wikidot_tabview_row_tail_run(elements)),
         });
     }
-    if tail_index == items.len() {
+    let Some(TabViewItem::Content(tail_elements)) = items.get(tail_index) else {
         return None;
-    }
+    };
     let later = &items[tail_index + 1..];
     let panels_len = later
         .iter()
@@ -833,19 +826,16 @@ fn nested_tabview_lift<'a, 't>(
     let panels = &later[..panels_len];
     let trailing_tail = later
         .get(panels_len)
-        .map(|item| match item {
+        .and_then(|item| match item {
             TabViewItem::Content(elements) => {
-                row_tail_elements(wikidot_tabview_row_tail_run(elements))
+                Some(row_tail_elements(wikidot_tabview_row_tail_run(elements)))
             }
-            _ => unreachable!("later past panels is content"),
+            TabViewItem::Tab(_) | TabViewItem::Remote(_) => None,
         })
         .filter(|elements| !elements.is_empty());
-    let literals = items.get(tail_index).and_then(|item| match item {
-        TabViewItem::Content(elements) => wikidot_tabview_stray_split(elements)
-            .map(|(_, post_start)| &elements[post_start..])
-            .filter(|rest| !rest.is_empty()),
-        _ => unreachable!("tail index is content item"),
-    });
+    let literals = wikidot_tabview_stray_split(tail_elements)
+        .map(|(_, post_start)| &tail_elements[post_start..])
+        .filter(|rest| !rest.is_empty());
     if stray_index.is_some() && cut == Some(WikidotRowCut::Collapsible) {
         return Some(NestedTabviewLift::PanelsToNavset {
             panels,
@@ -1712,7 +1702,7 @@ fn match_wikidot_literal_text_run<'t>(
             continue;
         }
         if need.starts_with(frag) {
-            need = &need[frag.len()..];
+            need = need.get(frag.len()..)?;
             i += 1;
         } else {
             return None;

@@ -967,38 +967,6 @@
       "The enclosing matches expression requires Math before the mutable destructure."
     ]
   ],
-  "src/parsing/parser.rs": [
-    [
-      1003,
-      "tab_split_panel_children",
-      "7c4a552162e68f8b",
-      "elements.last() just matched Some(Element::Container(_)) via is_quote."
-    ],
-    [
-      4350,
-      "descend",
-      "61d459dce2b95833",
-      "The preceding match restricts the last element to a container before descent."
-    ],
-    [
-      4380,
-      "insert_tab_split_segment_runs",
-      "a82d17a414ff6fb2",
-      "index came from find_map matching QuoteEscapedUnit::Elements."
-    ],
-    [
-      4383,
-      "insert_tab_split_segment_runs",
-      "52b4288f2f82a57a",
-      "segment_has_tab_panel checks the same nested blockquote and marker structure as tab_split_panel_children."
-    ],
-    [
-      5000,
-      "cache_rule_attempt_success",
-      "68783bbb9d600e40",
-      "coldest is built from cache.rule_attempt_successes.iter(), so every key is present."
-    ]
-  ],
   "src/parsing/parser/block_pairs.rs": [
     [
       1262,

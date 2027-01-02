@@ -1346,16 +1346,13 @@ fn segment_has_tab_panel(elements: &[Element<'_>]) -> bool {
 fn tab_split_panel_children<'a, 't>(
     elements: &'a mut Vec<Element<'t>>,
 ) -> Option<&'a mut Vec<Element<'t>>> {
-    let is_quote = matches!(
-        elements.last(),
-        Some(Element::Container(container))
-            if container.ctype() == crate::tree::ContainerType::Blockquote
-    );
-    if !is_quote {
-        return None;
-    }
-    let Some(Element::Container(container)) = elements.last_mut() else {
-        unreachable!()
+    let container = match elements.last_mut()? {
+        Element::Container(container)
+            if container.ctype() == crate::tree::ContainerType::Blockquote =>
+        {
+            container
+        }
+        _ => return None,
     };
     let nested = container.elements_mut();
     if matches!(
@@ -4122,25 +4119,41 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    #[rustfmt::skip]
     pub(crate) fn native_blockquote_depths(
         &self,
         physical_depth: usize,
     ) -> (usize, usize) {
         if let Some(cursor) = self.quote_body_cursor {
-            if let QuoteBodyLineState::PreparedResidual { token_start, stripped_depth } = cursor.line_state && token_start == self.current().span_start() {
-                return (physical_depth - stripped_depth, cursor.required_depth + physical_depth - stripped_depth);
+            if let QuoteBodyLineState::PreparedResidual {
+                token_start,
+                stripped_depth,
+            } = cursor.line_state
+                && token_start == self.current().span_start()
+            {
+                return (
+                    physical_depth - stripped_depth,
+                    cursor.required_depth + physical_depth - stripped_depth,
+                );
             }
-            if matches!(cursor.line_state, QuoteBodyLineState::PreparedContent { .. }) {
+            if matches!(
+                cursor.line_state,
+                QuoteBodyLineState::PreparedContent { .. }
+            ) {
                 return (physical_depth, cursor.required_depth + physical_depth);
             }
         }
-        (physical_depth, self.native_blockquote_depth().unwrap_or(0) + physical_depth)
+        (
+            physical_depth,
+            self.native_blockquote_depth().unwrap_or(0) + physical_depth,
+        )
     }
 
-    #[rustfmt::skip]
     pub(crate) fn install_quote_body_cursor(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::NeedPrefix, literal_residual_quotes: false });
+        self.quote_body_cursor = Some(QuoteBodyCursor {
+            required_depth,
+            line_state: QuoteBodyLineState::NeedPrefix,
+            literal_residual_quotes: false,
+        });
     }
 
     pub(crate) fn mark_quote_body_prepared_at_current_line(&mut self) {
@@ -4160,19 +4173,41 @@ impl<'r, 't> Parser<'r, 't> {
         }
     }
 
-    #[rustfmt::skip]
-    pub(crate) fn install_quote_body_cursor_with_literal_residuals(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::NeedPrefix, literal_residual_quotes: true });
+    pub(crate) fn install_quote_body_cursor_with_literal_residuals(
+        &mut self,
+        required_depth: usize,
+    ) {
+        self.quote_body_cursor = Some(QuoteBodyCursor {
+            required_depth,
+            line_state: QuoteBodyLineState::NeedPrefix,
+            literal_residual_quotes: true,
+        });
     }
 
-    #[rustfmt::skip]
-    pub(crate) fn install_quote_body_cursor_at_current_line(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: false });
+    pub(crate) fn install_quote_body_cursor_at_current_line(
+        &mut self,
+        required_depth: usize,
+    ) {
+        self.quote_body_cursor = Some(QuoteBodyCursor {
+            required_depth,
+            line_state: QuoteBodyLineState::PreparedContent {
+                content_start: self.current().span_start(),
+            },
+            literal_residual_quotes: false,
+        });
     }
 
-    #[rustfmt::skip]
-    pub(crate) fn install_quote_body_cursor_at_current_line_with_literal_residuals(&mut self, required_depth: usize) {
-        self.quote_body_cursor = Some(QuoteBodyCursor { required_depth, line_state: QuoteBodyLineState::PreparedContent { content_start: self.current().span_start() }, literal_residual_quotes: true });
+    pub(crate) fn install_quote_body_cursor_at_current_line_with_literal_residuals(
+        &mut self,
+        required_depth: usize,
+    ) {
+        self.quote_body_cursor = Some(QuoteBodyCursor {
+            required_depth,
+            line_state: QuoteBodyLineState::PreparedContent {
+                content_start: self.current().span_start(),
+            },
+            literal_residual_quotes: true,
+        });
     }
 
     pub(crate) fn quote_body_current_is_literal_residual(&self) -> bool {
@@ -4187,7 +4222,6 @@ impl<'r, 't> Parser<'r, 't> {
         )
     }
 
-    #[rustfmt::skip]
     pub(crate) fn quote_body_close_allowed_here(&self) -> bool {
         matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::PreparedContent { content_start }, .. }) if content_start == self.current().span_start())
     }
@@ -4288,9 +4322,14 @@ impl<'r, 't> Parser<'r, 't> {
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case("[[/tab]]"))
     }
 
-    #[rustfmt::skip]
     pub(crate) fn quote_body_needs_prefix(&self) -> bool {
-        matches!(self.quote_body_cursor, Some(QuoteBodyCursor { line_state: QuoteBodyLineState::NeedPrefix, .. }))
+        matches!(
+            self.quote_body_cursor,
+            Some(QuoteBodyCursor {
+                line_state: QuoteBodyLineState::NeedPrefix,
+                ..
+            })
+        )
     }
 
     pub(crate) fn wikidot_tab_quote_ejection(&self) -> bool {
@@ -5075,25 +5114,29 @@ impl<'r, 't> Parser<'r, 't> {
         };
         fn descend<'a, 't>(
             elements: &'a mut Vec<Element<'t>>,
-            descended: bool,
-        ) -> (bool, &'a mut Vec<Element<'t>>) {
-            let is_blockquote = matches!(
-                elements.last(),
-                Some(Element::Container(container))
-                    if container.ctype() == crate::tree::ContainerType::Blockquote
-            );
-            if !is_blockquote {
-                return (descended, elements);
-            }
-            let Some(Element::Container(container)) = elements.last_mut() else {
-                unreachable!("match above proved the last element is a container");
+        ) -> Option<&'a mut Vec<Element<'t>>> {
+            let container = match elements.last_mut()? {
+                Element::Container(container)
+                    if container.ctype() == crate::tree::ContainerType::Blockquote =>
+                {
+                    container
+                }
+                _ => return None,
             };
-            descend(container.elements_mut(), true)
+            let nested = container.elements_mut();
+            if matches!(
+                nested.last(),
+                Some(Element::Container(inner))
+                    if inner.ctype() == crate::tree::ContainerType::Blockquote
+            ) {
+                descend(nested)
+            } else {
+                Some(nested)
+            }
         }
-        let (descended, current) = descend(elements, false);
-        if !descended {
+        let Some(current) = descend(elements) else {
             return false;
-        }
+        };
         current.push(element);
         true
     }
@@ -5117,19 +5160,13 @@ impl<'r, 't> Parser<'r, 't> {
         }
         let mut cache = self.shared.store.cursor.borrow_mut();
         let units = &mut cache.quote_escaped_units;
-        let Some(index) = units.iter().enumerate().rev().find_map(|(index, unit)| {
+        let Some(current) = units.iter_mut().rev().find_map(|unit| {
             let QuoteEscapedUnit::Elements(elements, _) = unit else {
                 return None;
             };
-            segment_has_tab_panel(elements).then_some(index)
+            tab_split_panel_children(elements)
         }) else {
             return;
-        };
-        let QuoteEscapedUnit::Elements(elements, _) = &mut units[index] else {
-            unreachable!()
-        };
-        let Some(current) = tab_split_panel_children(elements) else {
-            unreachable!()
         };
         for (at, extra) in splices.into_iter().rev() {
             if extra.is_empty() {
@@ -5216,7 +5253,6 @@ impl<'r, 't> Parser<'r, 't> {
         self.shared.quote_scan_cache.borrow().get(&key).copied()
     }
 
-    #[rustfmt::skip]
     pub(crate) fn cache_quote_scan_outcomes(
         &self,
         rule: &'static str,
@@ -5227,7 +5263,10 @@ impl<'r, 't> Parser<'r, 't> {
     ) {
         let mut cache = self.shared.quote_scan_cache.borrow_mut();
         for &line_start in line_starts {
-            cache.insert((rule, required_depth, allow_inline_close, line_start), outcome);
+            cache.insert(
+                (rule, required_depth, allow_inline_close, line_start),
+                outcome,
+            );
         }
     }
 
@@ -6020,9 +6059,7 @@ impl<'r, 't> Parser<'r, 't> {
                 if cache.rule_attempt_success_tokens <= target {
                     break;
                 }
-                let Some(_) = cache.rule_attempt_successes.remove(&key) else {
-                    unreachable!()
-                };
+                cache.rule_attempt_successes.remove(&key);
                 cache.rule_attempt_success_tokens -= size;
             }
         }
@@ -9212,6 +9249,17 @@ mod targeted_batch3d_tests {
                 false,
             ));
         assert!(parser.append_quote_split_segment_element(3, text!("x")));
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow_mut()
+            .quote_escaped_units
+            .push(QuoteEscapedUnit::Elements(
+                vec![blockquote_container(vec![blockquote_container(Vec::new())])],
+                false,
+            ));
+        assert!(parser.append_quote_split_segment_element(4, text!("y")));
         assert!(!parser.quote_split_segment_available(1));
         assert!(!parser.tab_split_has_panel());
     }

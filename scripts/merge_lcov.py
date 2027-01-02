@@ -336,12 +336,80 @@ CLOSING_DELIMITER_LINE = re.compile(r"[}),;]*[})][}),;]*")
 EMPTY_OPEN_SUFFIXES = ("{", "(", "[", "=>")
 
 
-def _previous_code_line(source, line_no):
-    for idx in range(line_no - 2, -1, -1):
-        stripped = source[idx].strip()
-        if not stripped or stripped.startswith("//"):
+def _strip_rust_comments(text):
+    out = []
+    i = 0
+    n = len(text)
+    block_depth = 0
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "*":
+                block_depth += 1
+                i += 2
+            elif ch == "*" and nxt == "/":
+                block_depth -= 1
+                i += 2
+            else:
+                if ch == "\n":
+                    out.append("\n")
+                i += 1
             continue
-        return stripped
+        if ch == "/" and nxt == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            block_depth = 1
+            i += 2
+            continue
+        if ch == "r" and nxt in ('"', "#"):
+            j = i + 1
+            while j < n and text[j] == "#":
+                j += 1
+            if j < n and text[j] == '"':
+                hashes = j - (i + 1)
+                closing = '"' + ("#" * hashes)
+                end = text.find(closing, j + 1)
+                stop = n if end == -1 else end + len(closing)
+                out.append(text[i:stop])
+                i = stop
+                continue
+        if ch == '"':
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = text[i]
+                out.append(c)
+                i += 1
+                if c == "\\" and i < n:
+                    out.append(text[i])
+                    i += 1
+                elif c == '"':
+                    break
+            continue
+        if ch == "'":
+            if nxt == "\\" and i + 2 < n:
+                end = text.find("'", i + 2)
+                if end != -1 and end - i <= 10:
+                    out.append(text[i : end + 1])
+                    i = end + 1
+                    continue
+            elif i + 2 < n and text[i + 2] == "'" and nxt not in ("\n", "\r"):
+                out.append(text[i : i + 3])
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _previous_code_line(stripped_source, line_no):
+    for idx in range(line_no - 2, -1, -1):
+        stripped = stripped_source[idx].strip()
+        if stripped:
+            return stripped
     return None
 
 
@@ -356,13 +424,15 @@ def strip_closing_delimiter_lines(merged, root):
         source_path = root / rel
         if not source_path.is_file():
             continue
-        source = source_path.read_text(encoding="utf-8").split("\n")
+        raw_text = source_path.read_text(encoding="utf-8")
+        source = raw_text.split("\n")
+        stripped_source = _strip_rust_comments(raw_text).split("\n")
         for line_no in list(record.da_hits):
             if line_no < 1 or line_no > len(source):
                 continue
             if not CLOSING_DELIMITER_LINE.fullmatch(source[line_no - 1].strip()):
                 continue
-            prev = _previous_code_line(source, line_no)
+            prev = _previous_code_line(stripped_source, line_no)
             if prev is None or prev.endswith(EMPTY_OPEN_SUFFIXES):
                 continue
             del record.da_hits[line_no]

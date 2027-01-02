@@ -426,6 +426,30 @@ class MergeLcovTest(unittest.TestCase):
         self.assertEqual(excluded, 1)
         self.assertEqual(sorted(record.da_hits), [1, 4])
 
+    def test_strip_closing_delimiter_lines_handles_comment_trivia_after_opener(self):
+        source = (
+            "fn demo(flag: bool) {\n"
+            "    if flag { // trailing note\n"
+            "    }\n"
+            "    if flag {\n"
+            "        /* single-line block comment */\n"
+            "    }\n"
+            "    if flag { /* outer\n"
+            "        /* nested */\n"
+            "        end */\n"
+            "    }\n"
+            "    if flag {\n"
+            "        let url = \"http://example.com\"; // note\n"
+            "    }\n"
+            "}\n"
+        )
+        self.write("trivia.rs", source)
+        record = merge_lcov.FileRecord("trivia.rs")
+        record.da_hits = {3: 0, 6: 0, 10: 0, 13: 0, 14: 0}
+        excluded = merge_lcov.strip_closing_delimiter_lines({"trivia.rs": record}, self.dir)
+        self.assertEqual(excluded, 2)
+        self.assertEqual(sorted(record.da_hits), [3, 6, 10])
+
     def test_codecov_workflow_strips_closing_delimiters(self):
         text = (ROOT / ".github" / "workflows" / "codecov.yml").read_text(encoding="utf-8")
         self.assertIn("--strip-closing-delimiters", text)

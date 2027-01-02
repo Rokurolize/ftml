@@ -1593,12 +1593,6 @@
       "inline_wikidot_sublist_item replaces trailing SubList with Elements, so last_mut is always Elements."
     ],
     [
-      1031,
-      "assemble_explicit_list_items",
-      "a062a12cf2629ef1",
-      "Immediately preceded by matches!(items.last(), Some(ListItem::SubList { .. })) without mutation."
-    ],
-    [
       1342,
       "finalize_explicit_list_trailing_literals",
       "bd1171ccc44d8e95",
@@ -1653,18 +1647,6 @@
       "blank_plan.len() >= 2 and blank_plan[0] matched WikidotBlankSegmentPlan::Run; the plan builds the same first segment."
     ],
     [
-      2918,
-      "try_rejoin_following_native_list",
-      "866453d744c7efcb",
-      "Preceding match requires Token::BulletItem or Token::NumberedItem."
-    ],
-    [
-      2935,
-      "try_rejoin_following_native_list",
-      "8d868d4640ad74ce",
-      "rejoin_marker only returns Some when *element matches Element::List."
-    ],
-    [
       4284,
       "wikidot_assemble_blank_runs",
       "6be6f7fd916eb979",
@@ -1675,18 +1657,6 @@
       "wikidot_assemble_blank_runs",
       "d27a9fa7d1f06821",
       "wikidot_split_blank_runs only emits Other when !element.paragraph_safe(), so all_paragraph_safe rules it out."
-    ],
-    [
-      4759,
-      "wikidot_li_split_external_close",
-      "9900247cf1594439",
-      "items[item_index] matched ListItem::Elements in found."
-    ],
-    [
-      4852,
-      "unowned_dissolve_unwrap",
-      "4221d02e753ea399",
-      "elements.remove(pos) matched Element::List in find_map."
     ],
     [
       5039,
@@ -1705,6 +1675,18 @@
       "same_kind_closers_ahead",
       "7c0cb48aadea56cd",
       "Token::InputEnd breaks the loop above, so scan.step() cannot fail."
+    ],
+    [
+      5753,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "707809bda69c2818",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
+    ],
+    [
+      5758,
+      "wikidot_blank_separated_from_explicit_table_or_div",
+      "4aba0f484f260f86",
+      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
       5869,
@@ -1731,30 +1713,6 @@
       "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
     ],
     [
-      5753,
-      "wikidot_blank_separated_from_explicit_table_or_div",
-      "707809bda69c2818",
-      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
-    ],
-    [
-      5758,
-      "wikidot_blank_separated_from_explicit_table_or_div",
-      "4aba0f484f260f86",
-      "Token is non-InputEnd (LineBreak/Whitespace/ParagraphBreak/RightBlock), so step() cannot fail."
-    ],
-    [
-      6488,
-      "parse_list_item",
-      "18c561ae2fb9c8ee",
-      "Preceded by items.iter().all(|item| matches!(item, ListItem::Elements { .. }))."
-    ],
-    [
-      6435,
-      "parse_list_item",
-      "aa31a1694550f4b8",
-      "partial_escape is only Some when elements[..core_end] starts with two Element::List entries."
-    ],
-    [
       6508,
       "parse_list_item",
       "bfe81b93a7d1591a",
@@ -1767,34 +1725,16 @@
       "elements.last() matched Element::List immediately before pop()."
     ],
     [
-      7080,
-      "splice_dissolved_formation_run",
-      "bbde0681f28ecd56",
-      "spliceable required every item in items to match ListItem::Elements."
-    ],
-    [
       6886,
       "wrap_dissolved_formation_tail",
       "dc0c577c54123f38",
       "wrap_from >= safe_from guarantees every element in elements[wrap_from..] is paragraph_safe()."
     ],
     [
-      6926,
-      "split_mixed_deep_marker_list",
-      "172a64551f87d84f",
-      "The candidate and deep item predicates respectively require a bullet list and an Elements item."
-    ],
-    [
-      7169,
-      "split_mixed_deep_marker_list",
-      "9f93f746096925f1",
-      "The candidate and deep item predicates respectively require a bullet list and an Elements item."
-    ],
-    [
-      9036,
-      "parse_wikidot_implicit_list_block",
-      "0a5edfc1984e289a",
-      "probe.get_block_name(false) succeeded immediately above on cloned parser."
+      7080,
+      "splice_dissolved_formation_run",
+      "bbde0681f28ecd56",
+      "spliceable required every item in items to match ListItem::Elements."
     ]
   ],
   "src/parsing/rule/impls/block/blocks/list/scored.rs": [

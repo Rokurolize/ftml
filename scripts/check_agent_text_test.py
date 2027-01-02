@@ -78,6 +78,127 @@ class AgentTextTest(unittest.TestCase):
         rows = parse_name_status("A\0src/lib.rs\0M\0AGENTS.md\0")
         self.assertEqual(rows, [{"status": "A", "path": "src/lib.rs"}, {"status": "M", "path": "AGENTS.md"}])
 
+    def test_coverage_dodge_rust_idioms_are_rejected(self):
+        bad = patch("src/example.rs", [
+            "let _ = (a == b).then(|| step());",
+            "let _ = (a == b).then(|| step()).transpose()?.map(|_| ());",
+            "rows.last_mut().into_iter().for_each(|row| row.clear());",
+        ])
+        violations = lint_change_set([], bad)
+        self.assertEqual(len(violations), 4)
+        good = patch("src/example.rs", [
+            "// External reference: https://example.test mentions let _ = (a == b).then(|| step())",
+            "if a == b { let _ = step(); }",
+            "if let Some(row) = rows.last_mut() { row.clear(); }",
+        ])
+        self.assertEqual(lint_change_set([], good), [])
+
+    def test_multiline_coverage_dodge_rust_idioms_are_rejected(self):
+        bad = patch("src/example.rs", [
+            "let _ = (a == b)",
+            "    .then(|| step());",
+            "let _ = (a == b)",
+            "    .then(|| step())",
+            "    .transpose()?",
+            "    .map(|_| ());",
+            "rows.last_mut()",
+            "    // keep going",
+            "    .into_iter()",
+            "    .for_each(|row| row.retain(|value| !value.trim().is_empty()));",
+            "let _ = ((a == b).then(|| step()));",
+        ])
+        violations = lint_change_set([], bad)
+        self.assertEqual([(v["line"], v["message"].split(" to ")[0]) for v in violations], [
+            (1, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (3, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (11, "do not rewrite an `if` into `let _ = (...).then(...)`"),
+            (5, "do not chain `.transpose()?.map(|_| ())`"),
+            (7, "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)`"),
+        ])
+
+        partial = [{"path": "src/example.rs", "hunks": [[
+            {"kind": "context", "line": "rows.last_mut()", "number": 10},
+            {"kind": "added", "line": "    .into_iter()", "number": 11},
+            {"kind": "context", "line": "    .for_each(|row| row.clear());", "number": 12},
+        ]]}]
+        self.assertEqual([v["line"] for v in lint_change_set([], partial)], [11])
+
+        context_only = [{"path": "src/example.rs", "hunks": [[
+            {"kind": "context", "line": "rows.last_mut()", "number": 10},
+            {"kind": "context", "line": "    .into_iter()", "number": 11},
+            {"kind": "context", "line": "    .for_each(|row| row.clear());", "number": 12},
+        ]]}]
+        self.assertEqual(lint_change_set([], context_only), [])
+
+        clean = patch("src/example.rs", [
+            "let _ = a;",
+            "if b.then(|| step()).is_some() {}",
+            "let _ = std::thread::spawn(move || ready.then(|| work()));",
+            'let s = "rows.last_mut().into_iter().for_each(|r| r.clear());";',
+            'let raw = r#"let _ = (a == b).then(|| step());"#;',
+            "let _ = a",
+            "}",
+            "fn other() {",
+            "    b.then(|| step());",
+            "}",
+        ])
+        self.assertEqual(lint_change_set([], clean), [])
+
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "src/fixture.rs"
+            fixture.parent.mkdir(parents=True)
+            fixture.write_text(
+                'fn sample() {\n'
+                '    let text = r#"\n'
+                'line 1\n'
+                'line 2\n'
+                'line 3\n'
+                'rows.last_mut().into_iter().for_each(|r| r.clear());\n'
+                '"#;\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            interior = [{"path": "src/fixture.rs", "hunks": [[
+                {"kind": "context", "line": "line 3", "number": 5},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 6},
+                {"kind": "context", "line": '"#;', "number": 7},
+            ]]}]
+            self.assertEqual(lint_change_set([], interior, root=Path(directory)), [])
+
+            ordinary = Path(directory) / "src/ordinary.rs"
+            ordinary.write_text(
+                'fn sample() {\n'
+                '    let text = "line 0\n'
+                'line 1\n'
+                'line 2\n'
+                'line 3\n'
+                'rows.last_mut().into_iter().for_each(|r| r.clear());\n'
+                '";\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            ordinary_interior = [{"path": "src/ordinary.rs", "hunks": [[
+                {"kind": "context", "line": "line 3", "number": 5},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 6},
+                {"kind": "context", "line": '";', "number": 7},
+            ]]}]
+            self.assertEqual(lint_change_set([], ordinary_interior, root=Path(directory)), [])
+
+            nested = Path(directory) / "src/nested.rs"
+            nested.write_text(
+                "/* outer\n"
+                "/* inner */\n"
+                "rows.last_mut().into_iter().for_each(|r| r.clear());\n"
+                "*/\n",
+                encoding="utf-8",
+            )
+            nested_interior = [{"path": "src/nested.rs", "hunks": [[
+                {"kind": "context", "line": "/* inner */", "number": 2},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 3},
+                {"kind": "context", "line": "*/", "number": 4},
+            ]]}]
+            self.assertEqual(lint_change_set([], nested_interior, root=Path(directory)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1035,6 +1035,23 @@ mod targeted_html_extra_tests {
     }
 
     #[test]
+    fn find_html_element_searches_nested_children_and_handles_empty_slices() {
+        let html = Element::Html {
+            contents: Box::new(std::borrow::Cow::Borrowed("<p>nested</p>")),
+            attributes: crate::tree::AttributeMap::new(),
+            index: None,
+        };
+        let container = Element::Container(Box::new(crate::tree::Container::new(
+            crate::tree::ContainerType::Div,
+            vec![html],
+            crate::tree::AttributeMap::new(),
+        )));
+
+        assert!(find_html_element(&[container]).is_some());
+        assert!(find_html_element(&[]).is_none());
+    }
+
+    #[test]
     fn wikidot_html_runtime_closers_cannot_close_authored_code() {
         let page_info = PageInfo::dummy();
         let mut settings =

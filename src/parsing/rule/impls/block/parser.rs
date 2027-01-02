@@ -19104,6 +19104,35 @@ mod residual_batch4_tests {
     }
 
     #[test]
+    fn native_blockquote_runtime_range_reader_rejects_unprepared_rows() {
+        let (page_info, settings) = page_settings(Layout::Wikijump);
+        for source in ["[[html]]\nbody", "[[html]]\n> body"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LineBreak {
+                parser.step().expect("html head");
+            }
+            parser.set_native_blockquote_depth(Some(1));
+            parser.install_quote_body_cursor(1);
+            let body_line_start = parser.current().span_end();
+            parser.cache_native_quote_scan(
+                &BLOCK_HTML,
+                1,
+                true,
+                &[body_line_start],
+                QuoteScanOutcome::HasCandidateClose,
+            );
+
+            assert!(
+                parser
+                    .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+                    .is_err(),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
     fn residual_batch5_quote_gate_paths() {
         let (page_info, settings) = page_settings(Layout::Wikidot);
         let sources = [

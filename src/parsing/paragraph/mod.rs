@@ -1576,13 +1576,12 @@ where
                             || parser.current().token == Token::ParagraphBreak
                         {
                             elements.pop();
-                            let Some(last) = counts.last_mut() else {
-                                unreachable!("split batch counts are non-empty");
-                            };
-                            if last.0 > 1 {
-                                last.0 -= 1;
-                            } else {
-                                counts.pop();
+                            if let Some(last) = counts.last_mut() {
+                                let drop_last = last.0 <= 1;
+                                last.0 = last.0.saturating_sub(1);
+                                counts.truncate(
+                                    counts.len().saturating_sub(usize::from(drop_last)),
+                                );
                             }
                             drop_blank_after_flat_list_collapsible = true;
                         }
@@ -1807,7 +1806,10 @@ where
                 && !stack.wikidot_anchor_capture_armed()
             {
                 stack.mark_wikidot_scored_post_list_break();
-                (!paragraph_safe).then(|| stack.mark_wikidot_bare_after_explicit_list());
+                mark_wikidot_bare_after_explicit_list_if_unsafe(
+                    &mut stack,
+                    paragraph_safe,
+                );
             }
             if div_has_same_line_residual {
                 if vanished_empty_div || (div_in_span_source && inline_div_opener) {
@@ -2796,48 +2798,30 @@ fn defer_suppression_seams<'t>(
     stack: &mut ParagraphStack<'t>,
     elements: &mut Elements<'t>,
 ) -> bool {
-    match elements {
+    match std::mem::replace(elements, Elements::None) {
         Elements::None => {
             stack.arm_wikidot_seam_wrap_paragraph(&[]);
-            return false;
+            false
         }
         Elements::Single(element) => {
-            let is_seam = matches!(
-                element,
+            if !matches!(
+                &element,
                 Element::Delayed(delayed) if delayed.is_suppression_seam()
-            );
-            if !is_seam {
+            ) {
+                *elements = Elements::Single(element);
                 stack.arm_wikidot_seam_wrap_paragraph(&[]);
                 return false;
             }
+            stack.arm_wikidot_seam_wrap_paragraph(&[]);
+            stack.defer_suppression_seam(element, false);
+            true
         }
-        Elements::Multiple(_) => {}
-    }
-
-    let mut deferred = false;
-    let original = std::mem::replace(elements, Elements::None);
-    let keep = match &original {
-        Elements::Multiple(items) => {
-            stack.wikidot_shown_seam_keeps_post_list_break(items)
-        }
-        _ => false,
-    };
-    match &original {
-        Elements::Multiple(items) => stack.arm_wikidot_seam_wrap_paragraph(items),
-        _ => stack.arm_wikidot_seam_wrap_paragraph(&[]),
-    }
-    if keep {
-        stack.arm_wikidot_seam_keep_pending_unwrap(true);
-    }
-    *elements = match original {
-        Elements::Single(element) if matches!(&element, Element::Delayed(delayed) if delayed.is_suppression_seam()) =>
-        {
-            stack.defer_suppression_seam(element, keep);
-            deferred = true;
-            Elements::None
-        }
-        Elements::Multiple(items) => {
-            let mut items = items;
+        Elements::Multiple(mut items) => {
+            let keep = stack.wikidot_shown_seam_keeps_post_list_break(&items);
+            stack.arm_wikidot_seam_wrap_paragraph(&items);
+            if keep {
+                stack.arm_wikidot_seam_keep_pending_unwrap(true);
+            }
             let trailing = match items.split_last() {
                 Some((last, rest))
                     if items.len() > 1
@@ -2850,6 +2834,7 @@ fn defer_suppression_seams<'t>(
                 }
                 _ => None,
             };
+            let mut deferred = false;
             let mut retained = Vec::with_capacity(items.len() + 1);
             for element in items {
                 if matches!(&element, Element::Delayed(delayed) if delayed.is_suppression_seam())
@@ -2863,15 +2848,23 @@ fn defer_suppression_seams<'t>(
             if let Some(trailing) = trailing {
                 retained.push(trailing);
             }
-            match retained.len() {
+            *elements = match retained.len() {
                 0 => Elements::None,
                 1 => Elements::Single(retained.pop().unwrap()),
                 _ => Elements::Multiple(retained),
-            }
+            };
+            deferred
         }
-        _other => unreachable!("non-seam elements returned early"),
-    };
-    deferred
+    }
+}
+
+fn mark_wikidot_bare_after_explicit_list_if_unsafe(
+    stack: &mut ParagraphStack<'_>,
+    paragraph_safe: bool,
+) {
+    if !paragraph_safe {
+        stack.mark_wikidot_bare_after_explicit_list();
+    }
 }
 
 #[inline]
@@ -2989,7 +2982,11 @@ fn prepare_wikidot_unwrapped_deflist_div(
     rule_end: usize,
     elements: &mut Elements<'_>,
 ) -> bool {
-    let Some(consumed) = source.get(rule_start..rule_end) else {
+    let Some((prefix, consumed)) = source.get(..rule_end).and_then(|through_end| {
+        through_end
+            .get(..rule_start)
+            .map(|prefix| (prefix, &through_end[rule_start..]))
+    }) else {
         return false;
     };
     let trimmed = consumed.trim_end_matches([' ', '\t']);
@@ -3002,9 +2999,6 @@ fn prepare_wikidot_unwrapped_deflist_div(
     {
         return false;
     }
-    let Some(prefix) = source.get(..rule_start) else {
-        unreachable!();
-    };
     let Some(without_nl) = prefix.strip_suffix('\n') else {
         return false;
     };

@@ -495,26 +495,6 @@
       "Preceding guard returns false unless before.ends_with('\\n')."
     ]
   ],
-  "src/parsing/paragraph/mod.rs": [
-    [
-      1578,
-      "gather_paragraphs",
-      "188ef71b907fc933",
-      "split batch counts are non-empty; line 1479 computes counts.len() - 1 unconditionally."
-    ],
-    [
-      2664,
-      "defer_suppression_seams",
-      "3c8830963a8fcfb2",
-      "Lines 2591-2607 already returned early for Elements::None and non-seam Elements::Single."
-    ],
-    [
-      2805,
-      "prepare_wikidot_unwrapped_deflist_div",
-      "fc9678d110863086",
-      "Preceded by source.get(rule_start..rule_end) returning Some."
-    ]
-  ],
   "src/parsing/paragraph/scored_anchor.rs": [
     [
       100,

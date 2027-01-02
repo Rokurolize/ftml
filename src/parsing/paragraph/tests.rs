@@ -827,6 +827,41 @@ fn scored_list_break_batch_keeps_text_lead() {
 }
 
 #[test]
+fn scored_explicit_list_bare_mark_depends_on_paragraph_safety() {
+    let mut safe_stack = ParagraphStack::new_wikidot();
+    safe_stack.push_element(text!("tail"), true);
+    mark_wikidot_bare_after_explicit_list_if_unsafe(&mut safe_stack, true);
+    safe_stack.mark_wikidot_deflist_break(0);
+    safe_stack.wikidot_break_post_list_run();
+    assert_eq!(
+        safe_stack.into_elements(),
+        vec![paragraph(vec![text!("tail")])],
+    );
+
+    let mut unsafe_stack = ParagraphStack::new_wikidot();
+    unsafe_stack.push_element(text!("tail"), true);
+    mark_wikidot_bare_after_explicit_list_if_unsafe(&mut unsafe_stack, false);
+    unsafe_stack.mark_wikidot_deflist_break(0);
+    unsafe_stack.wikidot_break_post_list_run();
+    assert_eq!(unsafe_stack.into_elements(), vec![text!("tail")]);
+}
+
+#[test]
+fn shown_post_list_seam_keeps_pending_unwrap() {
+    let mut stack = ParagraphStack::new_wikidot();
+    stack.push_element(explicit_list(), false);
+    stack.push_element(Element::LineBreak, false);
+    stack.end_paragraph();
+    let mut elements = Elements::Multiple(vec![
+        Element::Delayed(DelayedElement::typography_boundary()),
+        text!("tail"),
+    ]);
+
+    assert!(defer_suppression_seams(&mut stack, &mut elements));
+    assert_eq!(elements, Elements::Single(text!("tail")));
+}
+
+#[test]
 fn refcorr363_cz30_scored_list_drops_empty_span_lead() {
     let html = render_wikidot(
         "[[span]]\n[[ol_]]\n[[li]]a\n> q\n> next[[/li]]\n[[/ol]]\n[[/span]]\n\n[reader@example.org [[$scopeL$]]]",

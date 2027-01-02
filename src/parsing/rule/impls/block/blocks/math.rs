@@ -172,10 +172,7 @@ fn wikidot_math_has_later_own_line_close(
     let Some(offset) = lowered.find(CLOSER) else {
         return false;
     };
-    let after_adjacent = offset + CLOSER.len();
-    let Some(tail) = lowered.get(after_adjacent..) else {
-        unreachable!();
-    };
+    let tail = lowered.get(offset + CLOSER.len()..).unwrap_or_default();
     let mut pos = 0;
     while let Some(rel) = tail[pos..].find(CLOSER) {
         let idx = pos + rel;
@@ -256,11 +253,12 @@ fn get_math_head<'r, 't>(
         });
     }
 
+    let default_head = MathHead {
+        name: None,
+        environment: None,
+    };
     parser.get_head_value_resolved_multiline(&BLOCK_MATH, in_head, |_, value| {
-        let Some(source) = value else {
-            unreachable!();
-        };
-        Ok(match source {
+        Ok(value.map_or(default_head, |source| match source {
             Cow::Borrowed(text) => match parse_wikidot_math_head(text.trim()) {
                 Some((name, environment)) => MathHead {
                     name: name.map(Cow::Borrowed),
@@ -282,7 +280,7 @@ fn get_math_head<'r, 't>(
                     environment: None,
                 },
             },
-        })
+        }))
     })
 }
 

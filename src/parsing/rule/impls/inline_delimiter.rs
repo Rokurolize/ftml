@@ -1489,7 +1489,10 @@ mod targeted_tests {
     use crate::layout::Layout;
     use crate::parsing::{ExtractedToken, ParseSuccess, Parser};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{AcceptsPartial, AttributeMap, CodeBlock, ContainerType, ListType};
+    use crate::tree::{
+        AcceptsPartial, AttributeMap, CodeBlock, ContainerType, HostFragment, ListType,
+        Module,
+    };
 
     fn token(kind: Token, slice: &str, span: std::ops::Range<usize>) -> ExtractedToken {
         let end = if span.end == span.start + slice.len() {
@@ -1552,6 +1555,36 @@ mod targeted_tests {
             &[container(vec![text!("x"), code()])],
             &mut content,
         ));
+    }
+
+    #[test]
+    fn legacy_table_scan_treats_only_block_host_fragments_as_tables() {
+        let body = |element| {
+            Elements::Single(Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                vec![element],
+                AttributeMap::new(),
+            ))))
+        };
+        assert!(legacy_format_body_contains_table(&body(Element::Table(
+            Box::new(crate::tree::Table {
+                table_type: Default::default(),
+                attributes: AttributeMap::new(),
+                rows: Vec::new(),
+            }),
+        ))));
+        assert!(legacy_format_body_contains_table(&body(Element::Module(
+            Box::new(Module::host_fragment(HostFragment::block(
+                "figure",
+                "[[figure]]",
+            )))
+        ))));
+        assert!(!legacy_format_body_contains_table(&body(Element::Module(
+            Box::new(Module::host_fragment(HostFragment::inline(
+                "timer",
+                "[[timer]]",
+            )))
+        ))));
     }
 
     #[test]

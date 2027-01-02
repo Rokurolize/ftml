@@ -889,6 +889,7 @@ mod targeted_tests {
         });
         assert!(generated.runtime_literal().is_none());
         assert!(generated.runtime_scalar().is_none());
+        assert_eq!(marker_range(&generated), Some(&(0..1)));
         let literal = DelayedMarker::RuntimeLiteral(0..1);
         assert_eq!(literal.runtime_literal(), Some(&(0..1)));
         assert!(literal.runtime_scalar().is_none());
@@ -1138,9 +1139,45 @@ mod host_fragment_binding_tests {
         );
         let figure = find_host_fragment(&tree.elements, "figure")
             .expect("figure host fragment in parsed tree");
+        let timer = find_host_fragment(&tree.elements, "timer")
+            .expect("nested timer host fragment in parsed tree");
+        assert_eq!(timer.name, "timer");
         assert_eq!(figure.body.as_deref(), Some(body_source));
         assert_eq!(figure.closing_source.as_deref(), Some(closer));
         assert_eq!(figure.placement, crate::tree::HostFragmentPlacement::Block);
+    }
+
+    #[test]
+    fn fragment_tree_walkers_visit_nested_host_fragments_through_containers() {
+        let nested = Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![Element::Module(Box::new(Module::host_fragment(
+                HostFragment::inline("inner", "x"),
+            )))],
+            AttributeMap::new(),
+        )));
+        let elements = vec![
+            Element::Module(Box::new(Module::host_fragment(
+                HostFragment::block("outer", "[[outer]]").with_children(vec![nested]),
+            ))),
+            Element::Module(Box::new(Module::rate())),
+        ];
+
+        let mut paths = Vec::new();
+        host_paths(&elements, &mut Vec::new(), &mut paths);
+        assert_eq!(
+            paths.iter().map(|path| path.0.as_str()).collect::<Vec<_>>(),
+            ["outer", "inner"]
+        );
+        assert_eq!(
+            find_host_fragment(&elements, "outer").map(|fragment| fragment.name.as_ref()),
+            Some("outer"),
+        );
+        assert_eq!(
+            find_host_fragment(&elements, "inner").map(|fragment| fragment.name.as_ref()),
+            Some("inner"),
+        );
+        assert!(find_host_fragment(&elements, "missing").is_none());
     }
 
     #[test]

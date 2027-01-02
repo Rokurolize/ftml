@@ -4485,6 +4485,7 @@ fn element_shields_leading_bold(element: &Element<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::{HostFragment, Module};
 
     #[test]
     fn last_line_pipe_scan_ignores_terminal_linebreak() {
@@ -4775,6 +4776,19 @@ mod tests {
         let mut plain = Element::LineBreak;
         ParagraphStack::wikidot_normalize_nested_anchor_heading_list(&mut plain);
         assert_eq!(plain, Element::LineBreak);
+    }
+
+    #[test]
+    fn post_list_blank_swallower_distinguishes_host_fragment_placement() {
+        let block = Element::Module(Box::new(Module::host_fragment(
+            HostFragment::block("figure", "[[figure]]"),
+        )));
+        let inline = Element::Module(Box::new(Module::host_fragment(
+            HostFragment::inline("timer", "[[timer]]"),
+        )));
+
+        assert!(ParagraphStack::wikidot_post_list_blank_swallower(&block));
+        assert!(!ParagraphStack::wikidot_post_list_blank_swallower(&inline));
     }
 
     #[test]

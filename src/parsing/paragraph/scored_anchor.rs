@@ -1591,15 +1591,17 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
             if let Element::Container(first_mut) = first {
                 lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
             }
-            let mut child_bq_elem = second_mut.elements_mut().pop().unwrap();
-            let mut lead_elems = if in_para {
-                match second_mut.elements_mut().remove(0) {
-                    Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                    _ => unreachable!(),
-                }
-            } else {
-                std::mem::take(second_mut.elements_mut())
+            let Some(Element::Container(mut child_bq)) = second_mut.elements_mut().pop()
+            else {
+                return false;
             };
+            let mut lead_elems = std::mem::take(second_mut.elements_mut());
+            if in_para {
+                let Element::Container(mut p) = lead_elems.remove(0) else {
+                    return false;
+                };
+                lead_elems = std::mem::take(p.elements_mut());
+            }
             lead_elems.remove(0);
             lead_elems.pop(); // remove inner InlineAnchorClose
             let inner_anchor = Element::Anchor {
@@ -1607,20 +1609,18 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
                 attributes: inner_attrs,
                 target: inner_target,
             };
-            let Element::Container(cbq) = &mut child_bq_elem else {
-                unreachable!();
+            let Element::Container(mut child_p) = child_bq.elements_mut().remove(0)
+            else {
+                return false;
             };
-            let mut inner_p = match cbq.elements_mut().remove(0) {
-                Element::Container(mut p) => std::mem::take(p.elements_mut()),
-                _ => unreachable!(),
-            };
+            let mut inner_p = std::mem::take(child_p.elements_mut());
             inner_p.pop(); // remove outer InlineAnchorClose
-            *cbq.elements_mut() = inner_p;
+            *child_bq.elements_mut() = inner_p;
             *second_mut.elements_mut() = vec![
                 empty_anchor(outer_attrs, outer_target),
                 empty_anchor(outer_attrs, outer_target),
                 inner_anchor,
-                child_bq_elem,
+                Element::Container(child_bq),
             ];
             return true;
         }
@@ -1681,14 +1681,13 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
     if let Element::Container(first_mut) = first {
         lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
     }
-    let mut all = if in_para {
-        match second_mut.elements_mut().remove(0) {
-            Element::Container(mut p) => std::mem::take(p.elements_mut()),
-            _ => unreachable!(),
-        }
-    } else {
-        std::mem::take(second_mut.elements_mut())
-    };
+    let mut all = std::mem::take(second_mut.elements_mut());
+    if in_para {
+        let Element::Container(mut p) = all.remove(0) else {
+            return false;
+        };
+        all = std::mem::take(p.elements_mut());
+    }
     let mut rest = all.split_off(close_idx + 1);
     rest.pop(); // remove outer InlineAnchorClose
     while matches!(rest.first(), Some(Element::LineBreak)) {

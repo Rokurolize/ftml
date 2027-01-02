@@ -431,32 +431,6 @@
       "Preceding guard returns false unless before.ends_with('\\n')."
     ]
   ],
-  "src/parsing/paragraph/scored_anchor.rs": [
-    [
-      1598,
-      "lower_wikidot_unscored_outer_bq_inner_scored",
-      "3d9c80597dfc9210",
-      "Case A identifies a single paragraph lead during its shape probe, then extracts that same lead after moving the terminal blockquote."
-    ],
-    [
-      1611,
-      "lower_wikidot_unscored_outer_bq_inner_scored",
-      "8713d642a2cdec59",
-      "Case A matches the terminal blockquote container before popping that same final element into owned storage."
-    ],
-    [
-      1615,
-      "lower_wikidot_unscored_outer_bq_inner_scored",
-      "c6f2cba2bca359f5",
-      "Case A confirms the child blockquote has one paragraph before removing that exact child into owned storage."
-    ],
-    [
-      1687,
-      "lower_wikidot_unscored_outer_bq_inner_scored",
-      "5dde9962c8aa2f57",
-      "Case B identifies a paragraph lead during its shape probe, then extracts that same lead after processing the first container."
-    ]
-  ],
   "src/parsing/paragraph/stack/explicit_pre.rs": [
     [
       229,

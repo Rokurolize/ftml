@@ -178,7 +178,7 @@ def _raw_string_hashes(line, index):
 
 
 def strip_rust_comments_and_literals(line, state):
-    in_block_comment = state["block_comment"]
+    block_comment_depth = state["block_comment"]
     raw_hashes = state["raw_hashes"]
     in_string = state["in_string"]
     string_escaped = state["string_escaped"]
@@ -187,10 +187,14 @@ def strip_rust_comments_and_literals(line, state):
     while index < len(line):
         ch = line[index]
         nxt = line[index + 1] if index + 1 < len(line) else ""
-        if in_block_comment:
-            if ch == "*" and nxt == "/":
-                in_block_comment = False
-                out.append(" ")
+        if block_comment_depth > 0:
+            if ch == "/" and nxt == "*":
+                block_comment_depth += 1
+                index += 2
+            elif ch == "*" and nxt == "/":
+                block_comment_depth -= 1
+                if block_comment_depth == 0:
+                    out.append(" ")
                 index += 2
             else:
                 index += 1
@@ -217,7 +221,7 @@ def strip_rust_comments_and_literals(line, state):
         if ch == "/" and nxt == "/":
             break
         if ch == "/" and nxt == "*":
-            in_block_comment = True
+            block_comment_depth = 1
             index += 2
             continue
         hashes, after_opener = _raw_string_hashes(line, index)
@@ -243,7 +247,7 @@ def strip_rust_comments_and_literals(line, state):
                 continue
         out.append(ch)
         index += 1
-    state["block_comment"] = in_block_comment
+    state["block_comment"] = block_comment_depth
     state["raw_hashes"] = raw_hashes
     state["in_string"] = in_string
     state["string_escaped"] = string_escaped and in_string
@@ -283,7 +287,7 @@ def first_added_line(spans, start, end):
 
 
 def _new_lexical_state():
-    return {"block_comment": False, "raw_hashes": None, "in_string": False, "string_escaped": False}
+    return {"block_comment": 0, "raw_hashes": None, "in_string": False, "string_escaped": False}
 
 
 def _lexical_state_before(source_lines, line_number):

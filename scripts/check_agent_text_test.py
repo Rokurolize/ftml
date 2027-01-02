@@ -184,6 +184,21 @@ class AgentTextTest(unittest.TestCase):
             ]]}]
             self.assertEqual(lint_change_set([], ordinary_interior, root=Path(directory)), [])
 
+            nested = Path(directory) / "src/nested.rs"
+            nested.write_text(
+                "/* outer\n"
+                "/* inner */\n"
+                "rows.last_mut().into_iter().for_each(|r| r.clear());\n"
+                "*/\n",
+                encoding="utf-8",
+            )
+            nested_interior = [{"path": "src/nested.rs", "hunks": [[
+                {"kind": "context", "line": "/* inner */", "number": 2},
+                {"kind": "added", "line": "rows.last_mut().into_iter().for_each(|r| r.clear());", "number": 3},
+                {"kind": "context", "line": "*/", "number": 4},
+            ]]}]
+            self.assertEqual(lint_change_set([], nested_interior, root=Path(directory)), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -330,29 +330,26 @@ pub(crate) fn unwrap_frame_cut_marker_paragraphs(elements: &mut [Element<'_>]) {
 /// normalization, while a raw `--` still reads as a strike marker.
 fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
     for index in 0..elements.len() {
-        if !(matches!(
-            &elements[index],
-            Element::Container(paragraph)
-                if paragraph.ctype() == ContainerType::Paragraph
-        ) && matches!(
-            elements.get(index + 1),
-            Some(Element::List {
-                wikidot_explicit_block: true,
-                ..
-            })
-        )) {
+        let Element::Container(paragraph) = &elements[index] else {
+            continue;
+        };
+        if paragraph.ctype() != ContainerType::Paragraph
+            || !matches!(
+                elements.get(index + 1),
+                Some(Element::List {
+                    wikidot_explicit_block: true,
+                    ..
+                })
+            )
+        {
             continue;
         }
-        let Element::Container(paragraph) = &elements[index] else {
-            unreachable!();
-        };
         if !stream_has_pairing_material(paragraph.elements()) {
             continue;
         }
         let (head, tail) = elements.split_at_mut(index + 1);
-        let paragraph = &mut head[index];
-        let Element::Container(paragraph) = paragraph else {
-            unreachable!();
+        let Element::Container(paragraph) = &mut head[index] else {
+            continue;
         };
         let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
         segments.extend(segment_vecs_mut(&mut tail[0]));
@@ -709,9 +706,8 @@ fn deinject_resumed_segment_spaces(elements: &mut Vec<Element<'_>>) {
             .collect();
         for pair in positions.chunks(2) {
             let opener: &Vec<usize> = pair[0];
-            let Some(next) = opener.last().map(|last| last + 1) else {
-                unreachable!();
-            };
+            let Some(last) = opener.last() else { continue };
+            let next = last + 1;
             let mut path = opener.clone();
             *path.last_mut().expect("marker path is non-empty") = next;
             if is_lone_space_at(elements, &path) {
@@ -1106,7 +1102,7 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
     if has_bridge {
         let mut unwrapped = Vec::with_capacity(elements.len());
         let mut iter = mem::take(elements).into_iter().peekable();
-        while let Some(element) = iter.next() {
+        while let Some(mut element) = iter.next() {
             if let Element::Container(ref container) = element
                 && container.ctype() == ContainerType::Paragraph
                 && elements_start_with_pipe_row(container.elements())
@@ -1118,21 +1114,30 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
                         )
                 })
             {
-                let Element::Container(mut para) = element else {
-                    unreachable!();
-                };
-                let Some(Element::Container(mut bridge)) = iter.next() else {
-                    unreachable!();
-                };
-                let mut combined = Vec::new();
-                combined.append(para.elements_mut());
-                combined.append(bridge.elements_mut());
-                normalize_sequence_passes(&mut combined, false);
-                unwrapped.extend(combined);
-            } else if is_scored_bare_bridge(&element) {
-                let Element::Container(mut container) = element else {
-                    unreachable!();
-                };
+                match (element, iter.next()) {
+                    (
+                        Element::Container(mut para),
+                        Some(Element::Container(mut bridge)),
+                    ) => {
+                        let mut combined = Vec::new();
+                        combined.append(para.elements_mut());
+                        combined.append(bridge.elements_mut());
+                        normalize_sequence_passes(&mut combined, false);
+                        unwrapped.extend(combined);
+                    }
+                    (element, Some(bridge)) => {
+                        unwrapped.push(element);
+                        unwrapped.push(bridge);
+                    }
+                    (element, None) => unwrapped.push(element),
+                }
+            } else if let Element::Container(container) = &mut element
+                && container.ctype() == ContainerType::Span
+                && container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER)
+            {
                 unwrapped.append(container.elements_mut());
             } else {
                 unwrapped.push(element);
@@ -2280,22 +2285,22 @@ fn unicode_whitespace_opener_tail(children: &[Element<'_>]) -> bool {
     )
 }
 
-fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<usize> {
+fn trailing_dash_residual_start(children: &[Element<'_>]) -> Option<(usize, &str)> {
     let mut index = children.len();
-    while index > 0
-        && matches!(&children[index - 1], Element::Text(value)
-            if !value.is_empty() && value.bytes().all(|byte| byte == b'-'))
+    let mut total = 0;
+    let mut first = None;
+    while let Some((next_index, Element::Text(value))) = index
+        .checked_sub(1)
+        .and_then(|previous| children.get(previous).map(|element| (previous, element)))
     {
-        index -= 1;
+        if value.is_empty() || !value.bytes().all(|byte| byte == b'-') {
+            break;
+        }
+        index = next_index;
+        total += value.len();
+        first = Some((index, value.as_ref()));
     }
-    let total: usize = children[index..]
-        .iter()
-        .map(|element| match element {
-            Element::Text(value) => value.len(),
-            _ => unreachable!(),
-        })
-        .sum();
-    (index > 0 && total >= 2).then_some(index)
+    (index > 0 && total >= 2).then_some(first).flatten()
 }
 
 struct StrikeSplitClose {
@@ -2316,15 +2321,12 @@ fn strike_split_close(
     preceded_by_link: bool,
 ) -> Option<StrikeSplitClose> {
     if unicode_whitespace_opener_tail(children)
-        && let Some(child_index) = trailing_dash_residual_start(children)
+        && let Some((child_index, value)) = trailing_dash_residual_start(children)
     {
-        let Element::Text(value) = &children[child_index] else {
-            unreachable!();
-        };
         return Some(StrikeSplitClose {
             child_index,
             prefix: String::new(),
-            suffix: value.to_string(),
+            suffix: value.to_owned(),
             emit_close_marker: false,
         });
     }
@@ -2824,13 +2826,9 @@ fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
                 }
                 output.append(&mut tail);
                 let marker = kind.close_marker();
-                if iter
-                    .peek()
-                    .is_some_and(|next| matches!(next, Element::Text(text) if text.starts_with(marker)))
-                {
-                    let Some(Element::Text(next_text)) = iter.next() else {
-                        unreachable!();
-                    };
+                if let Some(Element::Text(next_text)) = iter.next_if(|next| {
+                    matches!(next, Element::Text(text) if text.starts_with(marker))
+                }) {
                     let rest = &next_text[marker.len()..];
                     if !rest.is_empty() {
                         output.push(Element::Text(Cow::Owned(rest.to_string())));
@@ -3188,23 +3186,20 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
         };
         let has_star =
             matches!(&elements[index - 1], Element::Text(value) if value.ends_with('*'));
-        if is_scheme_link && has_star {
-            let Element::Text(value) = &mut elements[index - 1] else {
-                unreachable!();
-            };
-            let Some(stripped) = value.strip_suffix('*') else {
-                unreachable!();
-            };
+        if is_scheme_link
+            && has_star
+            && let Some(Element::Text(value)) = elements.get_mut(index - 1)
+            && let Some(stripped) = value.strip_suffix('*')
+        {
             *value = Cow::Owned(stripped.to_owned());
             if matches!(&elements[index - 1], Element::Text(value) if value.is_empty()) {
                 elements.remove(index - 1);
                 index -= 1;
             }
-            let Element::Link { target, .. } = &mut elements[index] else {
-                unreachable!();
-            };
-            *target = Some(AnchorTarget::NewTab);
-            changed = true;
+            if let Some(Element::Link { target, .. }) = elements.get_mut(index) {
+                *target = Some(AnchorTarget::NewTab);
+                changed = true;
+            }
         }
         index += 1;
     }
@@ -3483,17 +3478,10 @@ fn collect_list_segments<'a, 't>(
 fn table_cell_segment<'a, 't>(
     elements: &'a mut Vec<Element<'t>>,
 ) -> &'a mut Vec<Element<'t>> {
-    if elements.len() == 1
-        && matches!(
-            &elements[0],
-            Element::Container(container)
-                if container.ctype() == ContainerType::Paragraph
-        )
+    if let [Element::Container(container)] = elements.as_mut_slice()
+        && container.ctype() == ContainerType::Paragraph
     {
-        match &mut elements[0] {
-            Element::Container(container) => container.elements_mut(),
-            _ => unreachable!(),
-        }
+        container.elements_mut()
     } else {
         elements
     }
@@ -4605,7 +4593,7 @@ fn expansion_of(element: &Element<'_>) -> Option<Expansion> {
                 FormatKind::Strike => {
                     Some(Expansion::Format(InlineFormatKind::Strikethrough))
                 }
-                FormatKind::Color => unreachable!(),
+                FormatKind::Color => return None,
             }
         }
         _ => None,
@@ -5276,7 +5264,7 @@ fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
     }
     let mut before = String::new();
     let Some((_, prefix)) = elements.split_last() else {
-        unreachable!();
+        return false;
     };
     for element in prefix {
         let Element::Text(value) = element else {
@@ -6439,7 +6427,7 @@ fn expand_dash_format_container<'t>(
             let ColorElement { elements, .. } = color.as_ref();
             elements
         }
-        _ => unreachable!(),
+        _ => return None,
     };
     let child_stream = dash_flatten_scan(children)?;
     let continuation = build_dash_scan(

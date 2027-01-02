@@ -171,244 +171,118 @@
   ],
   "src/parsing/inline_format.rs": [
     [
-      335,
-      "join_paragraph_tail_with_next_explicit_list",
-      "2f5c802c16c3d161",
-      "Preceding guard matches Element::Container with ContainerType::Paragraph."
-    ],
-    [
-      343,
-      "join_paragraph_tail_with_next_explicit_list",
-      "06f4ae01b303e562",
-      "Preceding guard matches Element::Container with ContainerType::Paragraph."
-    ],
-    [
-      692,
-      "deinject_resumed_segment_spaces",
-      "87f8b8ba62f3d519",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
-    ],
-    [
-      1036,
+      1063,
       "join_native_list_with_next_scored_explicit_list",
       "abd9e99371f8b486",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+      "The preceding scored-bare-bridge predicate proves the adjacent element is a Container; retaining the guard catches a future predicate/shape mismatch."
     ],
     [
-      1051,
+      1078,
       "join_native_list_with_next_scored_explicit_list",
       "2ecae32a7942142f",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+      "The preceding scored-bare-bridge predicate proves the adjacent element is a Container; retaining the guard catches a future predicate/shape mismatch."
     ],
     [
-      1088,
-      "join_native_list_with_next_scored_explicit_list",
-      "a0b51648a681c6ab",
-      "The join predicate matches both the current container and the peeked bridge before consuming either."
-    ],
-    [
-      1091,
-      "join_native_list_with_next_scored_explicit_list",
-      "22421bc693cd5c33",
-      "The join predicate matches both the current container and the peeked bridge before consuming either."
-    ],
-    [
-      1103,
-      "join_native_list_with_next_scored_explicit_list",
-      "378a85f74d5508f9",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
-    ],
-    [
-      1410,
-      "sequence_has_inline_repair_material",
-      "6cc269b15d944f91",
-      "The all-text precondition excludes every other element variant."
-    ],
-    [
-      1461,
+      1504,
       "substitute_number_unit_spaces",
       "8d418b8b4a79b150",
-      "The run advances only over Text elements and all three passes use the same half-open range."
+      "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1468,
+      1511,
       "substitute_number_unit_spaces",
       "b0974dd1c7d35a5c",
-      "The run advances only over Text elements and all three passes use the same half-open range."
+      "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1481,
+      1524,
       "substitute_number_unit_spaces",
       "049de30080f5bf1d",
-      "The run advances only over Text elements and all three passes use the same half-open range."
+      "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1543,
+      1584,
       "substitute_ellipses",
       "2a5bfa5336d0c97c",
-      "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
+      "The half-open run bounds advance only across consecutive Text elements, and the range is drained unchanged into the rebuild helper."
     ],
     [
-      1550,
+      1591,
       "substitute_ellipses",
       "f83025b6c01a1742",
-      "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
+      "The half-open run bounds advance only across consecutive Text elements, and the range is drained unchanged into the rebuild helper."
     ],
     [
-      1600,
+      1641,
       "ellipsis_rebuilt_run",
       "5646f723f2250623",
-      "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
+      "The caller drains a range bounded by consecutive Text elements and passes that run directly to the rebuild helper."
     ],
     [
-      1633,
+      1674,
       "push_ellipsis_gap",
       "f8caf7d81294c4c8",
-      "substitute_ellipses bounds the run by consecutive Text nodes. The rebuild and gap helpers receive that run without changing its variants."
+      "The paired span was constructed from the same Text run; overlap offsets index that text span."
     ],
     [
-      1699,
+      1740,
       "repair_fifo_triples_pass",
       "75834e327d6f3a79",
-      "FormatShell::from_element only succeeds when formatter_children is Some."
+      "next_formatters stores only indices found by the formatter scan; the selected input slot is expected to remain a formatter until repair."
     ],
     [
-      1714,
+      1755,
       "repair_fifo_triples_pass",
       "6c1661f257e3a733",
-      "FormatShell::from_element only succeeds when formatter_children is Some."
+      "next_formatters stores only indices found by the formatter scan; the selected input slot is expected to remain a formatter until repair."
     ],
     [
-      2260,
+      2300,
       "trailing_dash_residual_start",
       "b8c57f2c8d313d12",
-      "Preceding while loop only accepts Element::Text elements."
+      "The backwards scan accepts only Text elements containing dashes; the suffix range contains only those scanned text elements."
     ],
     [
-      2287,
+      2327,
       "strike_split_close",
       "c50bff0dff5eb966",
-      "trailing_dash_residual_start only returns an index pointing to Element::Text."
+      "trailing_dash_residual_start returns the first index of its scanned trailing Text suffix."
     ],
     [
-      2546,
-      "repair_strike_empty_raw_at_residue_pass",
-      "c637047ab1f823bb",
-      "The removal count is derived from consecutive text pieces beginning with at signs. Consumption ends before the first other node."
-    ],
-    [
-      2732,
-      "script_shell",
-      "f77791bb782d5d24",
-      "repair_script_split_close_pass constructs the kind from superscript and subscript containers only."
-    ],
-    [
-      2798,
+      2837,
       "repair_script_split_close_pass",
       "ca313edf325e0560",
-      "The peek predicate matches Text with the requested prefix before next consumes it."
+      "The iterator peek checks for a Text node starting with the close marker immediately before next consumes it."
     ],
     [
-      3187,
-      "repair_wikidot_scheme_star_pass",
-      "cdcb8feeda11fc25",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
-    ],
-    [
-      3190,
-      "repair_wikidot_scheme_star_pass",
-      "f07b994ddb8c13e9",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
-    ],
-    [
-      3163,
-      "repair_wikidot_scheme_star_pass",
-      "8fd2f5e0d824bfc4",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
-    ],
-    [
-      3451,
-      "table_cell_segment",
-      "55ad00c602569897",
-      "The single-child test requires a paragraph container before borrowing child zero."
-    ],
-    [
-      3887,
+      3927,
       "split_dash_joined",
       "f3d09f48837d2e58",
-      "The split predicate matches the container before destructuring that element."
+      "The splits predicate matches a Strikethrough container with a dash placeholder before that same element is moved."
     ],
     [
-      4400,
-      "apply_marker_roles",
-      "de0479878186cae0",
-      "expansion_of requires a formatter shell. into_parts sees the same element before any edits."
-    ],
-    [
-      4559,
-      "expansion_of",
-      "25b200c3dad20332",
-      "kind_from_container never returns Some(FormatKind::Color)."
-    ],
-    [
-      5093,
-      "pair_color_markers",
-      "db212f50e33fdd91",
-      "The literal head branch takes the checked pending color head without assigning a different head."
-    ],
-    [
-      5192,
+      5247,
       "boundary_shell",
       "0317cf87054d79c0",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+      "strike_shell constructs the container variant used by this repair."
     ],
     [
-      5211,
-      "strip_cross_boundary_dash_open",
-      "2373855898c3a706",
-      "elements.last() matched Some(Element::Text(_)), so split_last() cannot be None."
-    ],
-    [
-      5244,
-      "strip_trailing_dash_marker",
-      "e0aae71f5be2dd59",
-      "The only callers inspect the terminal or initial text for a double dash before stripping it."
-    ],
-    [
-      5259,
-      "strip_leading_dash_marker",
-      "7e06e4daba832888",
-      "The only callers inspect the terminal or initial text for a double dash before stripping it."
-    ],
-    [
-      6262,
-      "dash_flatten_edge",
-      "23d20a4abb5e8670",
-      "Container shells derive from container types. Color has a separate FormatShell variant."
-    ],
-    [
-      6427,
-      "expand_dash_format_container",
-      "715d1aafd243691a",
-      "dash_flatten_shell only returns Some for Element::Container and Element::Color."
-    ],
-    [
-      6515,
+      6586,
       "emit_dash_pairs_flat",
       "f066285228ed4925",
-      "Every event position lies inside scan.units and is emitted in-loop."
+      "The event cursor advances once for every ordered scan event in the emission loop."
     ],
     [
-      6576,
+      6647,
       "next_crossed_indices",
       "61cc3966957e3ffe",
-      "FormatShell::from_element only returns Some when formatter_children is Some."
+      "FormatShell::from_element succeeds only for formatter variants supported by formatter_children."
     ],
     [
-      6692,
+      6755,
       "unwrap_wikidot_bare_color_ol_lead_paragraphs",
       "16fed84fe23c1e88",
-      "Preceding check guaranteed Container/FormatShell/link/star invariant."
+      "The reverse index list is built only from paragraph containers at those positions, which are then removed in reverse order."
     ]
   ],
   "src/parsing/inline_scope/anchor_scope.rs": [

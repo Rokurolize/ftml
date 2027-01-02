@@ -41,10 +41,11 @@ pub(super) fn legacy_format_body_contains_table(elements: &Elements<'_>) -> bool
     let Elements::Single(Element::Container(container)) = elements else {
         return false;
     };
-    container
-        .elements()
-        .iter()
-        .any(|element| matches!(element, Element::Table(_) | Element::Module(_)))
+    container.elements().iter().any(|element| match element {
+        Element::Table(_) => true,
+        Element::Module(module) => !module.is_inline_host_fragment(),
+        _ => false,
+    })
 }
 
 /// Live rejects an inline format pair whose body holds an explicit list item

@@ -102,6 +102,7 @@ pub(crate) use self::budget::check as budget_check;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use self::budget::preprocess_and_parse_with_diagnostic_source;
 pub use self::budget::{preprocess_and_parse, preprocess_and_parse_with_user_info};
+pub(crate) use self::collect::{TokenWindow, comment_closer_token_count_at};
 pub use self::error::{HiddenBodyFailure, ParseError, ParseErrorKind};
 pub(crate) use self::inline_format::wikidot_dash_run_elements;
 pub use self::outcome::ParseOutcome;
@@ -642,23 +643,25 @@ fn parse_owned_inner_with_source<'t>(
         && !footnoteblock_strip_overlaps_runtime_text(&tokenization, start..end)
     {
         let stripped = strip_footnoteblock_source(&tokenization, start..end);
-        let mut owned =
-            tokenize_after_footnoteblock_strip(&stripped, &tokenization, start..end);
-        drop(tokenization);
-        if !budget::prepare_rewrite(&owned) {
-            return (ParseOutcome::default(), None);
+        if let Some(mut owned) =
+            tokenize_after_footnoteblock_strip(&stripped, &tokenization, start..end)
+        {
+            drop(tokenization);
+            if !budget::prepare_rewrite(&owned) {
+                return (ParseOutcome::default(), None);
+            }
+            owned.set_footnote_block_consumed();
+            let (tree, errors) = parse_owned_with_depth_retry(
+                owned,
+                page_info,
+                settings,
+                user_info,
+                retry_on_recursion_depth,
+                wikidot_pre_iftags_source,
+            )
+            .into();
+            return (ParseOutcome::new(tree.to_owned(), errors), Some(stripped));
         }
-        owned.set_footnote_block_consumed();
-        let (tree, errors) = parse_owned_with_depth_retry(
-            owned,
-            page_info,
-            settings,
-            user_info,
-            retry_on_recursion_depth,
-            wikidot_pre_iftags_source,
-        )
-        .into();
-        return (ParseOutcome::new(tree.to_owned(), errors), Some(stripped));
     }
     (
         parse_owned_with_depth_retry(
@@ -884,8 +887,7 @@ fn parse_on_current_stack_inner_with_source<'r, 't>(
                 && let Some((start, end)) =
                     single_bracket_url_footnoteblock_range(tokenization)
                 && !footnoteblock_strip_overlaps_runtime_text(tokenization, start..end)
-            {
-                return parse_with_stripped_single_bracket_footnoteblock(
+                && let Some(outcome) = parse_with_stripped_single_bracket_footnoteblock(
                     tokenization,
                     start..end,
                     page_info,
@@ -893,7 +895,9 @@ fn parse_on_current_stack_inner_with_source<'r, 't>(
                     user_info,
                     max_recursion_depth,
                     wikidot_pre_iftags_source,
-                );
+                )
+            {
+                return outcome;
             }
             (
                 parse_and_convert(
@@ -3407,7 +3411,7 @@ fn tokenize_after_footnoteblock_strip<'t>(
     stripped: &'t str,
     tokenization: &Tokenization<'_>,
     removed: std::ops::Range<usize>,
-) -> Tokenization<'t> {
+) -> Option<Tokenization<'t>> {
     let remap_range = |range: &std::ops::Range<usize>| {
         if range.end <= removed.start {
             Some(range.clone())
@@ -3418,6 +3422,7 @@ fn tokenize_after_footnoteblock_strip<'t>(
             None
         }
     };
+    let mut host_fragments = Vec::new();
     let delayed_segments = tokenization
         .delayed_markers()
         .values()
@@ -3451,6 +3456,14 @@ fn tokenize_after_footnoteblock_strip<'t>(
                     ),
                 ))
             }
+            crate::tokenizer::DelayedMarker::HostFragment { range, fragment } => {
+                let range = remap_range(range)?;
+                host_fragments.push(crate::tokenizer::HostFragmentSpan::new(
+                    range,
+                    fragment.clone(),
+                ));
+                None
+            }
         })
         .collect::<Vec<_>>();
     let rewritten = if delayed_segments.is_empty() {
@@ -3476,7 +3489,12 @@ fn tokenize_after_footnoteblock_strip<'t>(
         }
         crate::tokenizer::tokenize_delayed_segments(stripped, &segments)
     };
-    rewritten.with_state_from(tokenization)
+    let rewritten = if host_fragments.is_empty() {
+        rewritten
+    } else {
+        rewritten.with_host_fragments(host_fragments).ok()?
+    };
+    Some(rewritten.with_state_from(tokenization))
 }
 
 fn tokenization_has_runtime_text(tokenization: &Tokenization<'_>) -> bool {
@@ -3588,11 +3606,11 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     user_info: &'r dyn UserInfoResolver,
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
-) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
+) -> Option<(ParseOutcome<SyntaxTree<'t>>, Option<String>)> {
     let stripped = strip_footnoteblock_source(tokenization, span.clone());
-    let mut owned = tokenize_after_footnoteblock_strip(&stripped, tokenization, span);
+    let mut owned = tokenize_after_footnoteblock_strip(&stripped, tokenization, span)?;
     if !budget::prepare_rewrite(&owned) {
-        return (ParseOutcome::default(), None);
+        return Some((ParseOutcome::default(), None));
     }
     owned.set_footnote_block_consumed();
     let (tree, errors) = parse_and_convert(
@@ -3604,7 +3622,7 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
         wikidot_pre_iftags_source,
     )
     .into();
-    (ParseOutcome::new(tree.to_owned(), errors), Some(stripped))
+    Some((ParseOutcome::new(tree.to_owned(), errors), Some(stripped)))
 }
 
 fn parse_repaired_tokenization<'r, 't>(
@@ -9375,7 +9393,8 @@ mod runtime_text_rewrite_regressions {
         let tokenization =
             tokenization_with_runtime_text(source, std::slice::from_ref(&range));
         let rewritten =
-            tokenize_after_footnoteblock_strip("", &tokenization, 0..source.len());
+            tokenize_after_footnoteblock_strip("", &tokenization, 0..source.len())
+                .expect("stripped source tokenizes");
 
         assert!(
             rewritten
@@ -9406,7 +9425,8 @@ mod runtime_text_rewrite_regressions {
         let mut tokenization = tokenization;
         tokenization.set_footnote_block_consumed();
         tokenization.mark_row_conditionals_resolved();
-        let rewritten = tokenize_after_footnoteblock_strip("abcd", &tokenization, 1..2);
+        let rewritten = tokenize_after_footnoteblock_strip("abcd", &tokenization, 1..2)
+            .expect("stripped source tokenizes");
 
         assert!(rewritten.footnote_block_consumed());
         assert!(rewritten.row_conditionals_resolved());
@@ -9430,5 +9450,42 @@ mod runtime_text_rewrite_regressions {
             Some(crate::tokenizer::DelayedMarker::RuntimeLiteral(range))
                 if range == &(3..4)
         ));
+    }
+
+    #[test]
+    fn single_bracket_strip_rebinds_host_fragments_after_removal() {
+        let source = "a[[one]]b";
+        let tokenization = crate::tokenize(source)
+            .with_host_fragments(vec![crate::tokenizer::HostFragmentSpan::new(
+                1..8,
+                crate::tree::HostFragment::inline("one", "[[one]]"),
+            )])
+            .expect("valid host fragment binding");
+        let rewritten =
+            tokenize_after_footnoteblock_strip("[[one]]b", &tokenization, 0..1)
+                .expect("remapped host fragments rebind");
+
+        assert!(matches!(
+            rewritten.delayed_markers().get(&0),
+            Some(crate::tokenizer::DelayedMarker::HostFragment { range, fragment })
+                if range == &(0..7) && fragment.name == "one"
+        ));
+        assert_eq!(rewritten.tokens()[1].token, Token::RuntimeText);
+        assert_eq!(rewritten.tokens()[1].span(), 0..7);
+    }
+
+    #[test]
+    fn single_bracket_strip_skips_rewrite_when_host_fragment_rebinding_fails() {
+        let source = "--[[one]]--";
+        let tokenization = crate::tokenize(source)
+            .with_host_fragments(vec![crate::tokenizer::HostFragmentSpan::new(
+                0..2,
+                crate::tree::HostFragment::inline("dashes", "--"),
+            )])
+            .expect("valid host fragment binding");
+
+        assert!(
+            tokenize_after_footnoteblock_strip("----", &tokenization, 2..9).is_none()
+        );
     }
 }

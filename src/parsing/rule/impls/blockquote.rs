@@ -5711,8 +5711,8 @@ fn quote_row_opens_block(elements: &[Element<'_>]) -> bool {
                 | ContainerType::RubyText
                 | ContainerType::HeadingLabel
         ),
-        Element::Module(_)
-        | Element::List { .. }
+        Element::Module(module) => !module.is_inline_host_fragment(),
+        Element::List { .. }
         | Element::DefinitionList(_)
         | Element::Table(_)
         | Element::TabView(_)

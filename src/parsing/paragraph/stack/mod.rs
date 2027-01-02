@@ -1068,8 +1068,8 @@ impl<'t> ParagraphStack<'t> {
             | Element::Html { .. }
             | Element::TableOfContents { .. }
             | Element::FootnoteBlock { .. }
-            | Element::Module(_)
             | Element::ClearFloat(_) => true,
+            Element::Module(module) => !module.is_inline_host_fragment(),
             Element::Image(image) if image.alignment.is_some() => true,
             Element::Partial(PartialElement::WikidotBlockOpen(
                 WikidotBlockShell::Div { .. },
@@ -2441,7 +2441,8 @@ impl<'t> ParagraphStack<'t> {
             && (matches!(
                 &element,
                 Element::Delayed(delayed) if delayed.is_suppression_seam()
-            ) || matches!(&element, Element::Module(_) | Element::Style(_))
+            ) || matches!(&element, Element::Style(_))
+                || element.is_block_module()
                 || matches!(
                     &element,
                     Element::Container(container)
@@ -2469,7 +2470,7 @@ impl<'t> ParagraphStack<'t> {
         // separators before other blocks (a rule, an inner div) and between
         // two bare prose runs stay.
         if self.wikidot
-            && matches!(&element, Element::Module(_) | Element::Style(_))
+            && (matches!(&element, Element::Style(_)) || element.is_block_module())
             && self.current.is_empty()
             && self.current_run.pending_unwrapped_separator
             && matches!(
@@ -2958,10 +2959,9 @@ impl<'t> ParagraphStack<'t> {
             if self.wikidot
                 && self.current.is_empty()
                 && matches!(element, Element::Footnote(_))
-                && matches!(
-                    self.finished.last(),
-                    Some(Element::Style(_) | Element::Module(_))
-                )
+                && self.finished.last().is_some_and(|last| {
+                    matches!(last, Element::Style(_)) || last.is_block_module()
+                })
             {
                 self.mark_next_unwrapped_after_block();
             }

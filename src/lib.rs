@@ -152,7 +152,9 @@ pub use self::preproc::{
     preprocess_for_layout, preprocess_for_layout_with_html_blocks,
     resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,
 };
-pub use self::tokenizer::{Tokenization, tokenize};
+pub use self::tokenizer::{
+    HostFragmentSpan, HostFragmentSpanError, Tokenization, tokenize,
+};
 pub use self::utf16::Utf16IndexMap;
 pub use ftml_includes::{
     IncludeApplyError, IncludeOccurrence, IncludeScan, ScannedInclude, apply_includes,
@@ -186,7 +188,9 @@ pub mod prelude {
         DEFAULT_INTERWIKI, EMPTY_INTERWIKI, InterwikiSettings, WIKIDOT_INTERWIKI,
         WikitextMode, WikitextSettings,
     };
-    pub use super::tokenizer::{Tokenization, tokenize};
+    pub use super::tokenizer::{
+        HostFragmentSpan, HostFragmentSpanError, Tokenization, tokenize,
+    };
     pub use super::tree::{
         Element, HostFragment, HostFragmentPlacement, Module, ModuleInvocationRef,
         ResourceRef, SyntaxTree,

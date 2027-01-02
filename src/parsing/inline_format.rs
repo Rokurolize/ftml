@@ -4622,10 +4622,10 @@ fn pairing_barrier(element: &Element<'_>) -> bool {
         | Element::DefinitionList(_)
         | Element::Include { .. }
         | Element::Math { .. }
-        | Element::Module(_)
         | Element::HorizontalRule
         | Element::TableOfContents { .. }
         | Element::FootnoteBlock { .. } => true,
+        Element::Module(module) => !module.is_inline_host_fragment(),
         Element::Partial(partial) => matches!(
             partial,
             PartialElement::ListItem(_)

@@ -19,11 +19,85 @@
  */
 
 use crate::delayed::{GeneratedInput, GeneratedKind, InputSegment, TextOrigin};
-use crate::parsing::{ExtractedToken, Token};
+use crate::parsing::{ExtractedToken, Token, TokenWindow, comment_closer_token_count_at};
 use crate::text::FullText;
+use crate::tree::{Element, HostFragment};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::OnceLock;
+
+const MAX_HOST_FRAGMENT_SPANS: usize = 512;
+
+/// A host fragment authorized at one UTF-8 byte range in a tokenization's source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostFragmentSpan<'t> {
+    range: Range<usize>,
+    fragment: HostFragment<'t>,
+}
+
+impl<'t> HostFragmentSpan<'t> {
+    /// Associates `fragment` with the exact source range it replaces.
+    pub fn new(range: Range<usize>, fragment: HostFragment<'t>) -> Self {
+        Self { range, fragment }
+    }
+
+    /// Returns the UTF-8 byte range associated with this fragment.
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+
+    /// Returns the host fragment associated with this range.
+    pub fn fragment(&self) -> &HostFragment<'t> {
+        &self.fragment
+    }
+}
+
+/// A source range could not be safely bound to a host fragment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostFragmentSpanError {
+    TooManySpans,
+    EmptyRange,
+    RangeOutOfBounds,
+    InvalidUtf8Boundary,
+    SourceMismatch,
+    OverlappingRanges,
+    LiteralContext,
+    TokenBoundary,
+    ExistingDelayedInput,
+    UnboundDelayedChild,
+}
+
+impl std::fmt::Display for HostFragmentSpanError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::TooManySpans => "too many host fragment source spans",
+            Self::EmptyRange => "host fragment source spans must be nonempty",
+            Self::RangeOutOfBounds => "host fragment source span is out of bounds",
+            Self::InvalidUtf8Boundary => {
+                "host fragment source span is not on UTF-8 character boundaries"
+            }
+            Self::SourceMismatch => {
+                "host fragment source does not match its tokenization range"
+            }
+            Self::OverlappingRanges => "host fragment source spans overlap",
+            Self::LiteralContext => {
+                "host fragment source span intersects a Wikidot literal or comment region"
+            }
+            Self::TokenBoundary => {
+                "host fragment source span splits or misses a tokenizer token"
+            }
+            Self::ExistingDelayedInput => {
+                "host fragment source span overlaps existing delayed input"
+            }
+            Self::UnboundDelayedChild => {
+                "host fragment children contain an unbound delayed element"
+            }
+        };
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for HostFragmentSpanError {}
 
 /// Struct that represents both a list of tokens and the text the tokens were generated from.
 #[derive(Debug, Clone)]
@@ -47,19 +121,27 @@ pub(crate) enum DelayedMarker {
     Generated(GeneratedInput),
     RuntimeLiteral(Range<usize>),
     RuntimeScalar(Range<usize>),
+    HostFragment {
+        range: Range<usize>,
+        fragment: HostFragment<'static>,
+    },
 }
 
 impl DelayedMarker {
     pub(crate) fn generated(&self) -> Option<&GeneratedInput> {
         match self {
             Self::Generated(generated) => Some(generated),
-            Self::RuntimeLiteral(_) | Self::RuntimeScalar(_) => None,
+            Self::RuntimeLiteral(_)
+            | Self::RuntimeScalar(_)
+            | Self::HostFragment { .. } => None,
         }
     }
 
     pub(crate) fn runtime_literal(&self) -> Option<&Range<usize>> {
         match self {
-            Self::Generated(_) | Self::RuntimeScalar(_) => None,
+            Self::Generated(_) | Self::RuntimeScalar(_) | Self::HostFragment { .. } => {
+                None
+            }
             Self::RuntimeLiteral(range) => Some(range),
         }
     }
@@ -67,9 +149,168 @@ impl DelayedMarker {
     pub(crate) fn runtime_scalar(&self) -> Option<&Range<usize>> {
         match self {
             Self::RuntimeScalar(range) => Some(range),
-            Self::Generated(_) | Self::RuntimeLiteral(_) => None,
+            Self::Generated(_) | Self::RuntimeLiteral(_) | Self::HostFragment { .. } => {
+                None
+            }
         }
     }
+
+    pub(crate) fn host_fragment(&self) -> Option<&HostFragment<'static>> {
+        match self {
+            Self::HostFragment { fragment, .. } => Some(fragment),
+            Self::Generated(_) | Self::RuntimeLiteral(_) | Self::RuntimeScalar(_) => None,
+        }
+    }
+}
+
+fn marker_range(marker: &DelayedMarker) -> Option<&Range<usize>> {
+    match marker {
+        DelayedMarker::Generated(generated) => Some(&generated.source_range),
+        DelayedMarker::RuntimeLiteral(range)
+        | DelayedMarker::RuntimeScalar(range)
+        | DelayedMarker::HostFragment { range, .. } => Some(range),
+    }
+}
+
+fn validate_host_fragment_span(
+    source: &str,
+    span: &HostFragmentSpan<'_>,
+) -> Result<(), HostFragmentSpanError> {
+    let range = &span.range;
+    if range.start >= range.end {
+        return Err(HostFragmentSpanError::EmptyRange);
+    }
+    if range.end > source.len() {
+        return Err(HostFragmentSpanError::RangeOutOfBounds);
+    }
+    if !source.is_char_boundary(range.start) || !source.is_char_boundary(range.end) {
+        return Err(HostFragmentSpanError::InvalidUtf8Boundary);
+    }
+
+    let actual = &source[range.clone()];
+    let mut remaining = actual;
+    for part in [
+        Some(span.fragment.source.as_ref()),
+        span.fragment.body.as_deref(),
+        span.fragment.closing_source.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let Some(tail) = remaining.strip_prefix(part) else {
+            return Err(HostFragmentSpanError::SourceMismatch);
+        };
+        remaining = tail;
+    }
+    if !remaining.is_empty() {
+        return Err(HostFragmentSpanError::SourceMismatch);
+    }
+
+    Ok(())
+}
+
+fn validate_token_boundaries(
+    tokens: &[ExtractedToken],
+    range: Range<usize>,
+) -> Result<(), HostFragmentSpanError> {
+    let mut position = range.start;
+    for token in tokens {
+        let token_range = token.span();
+        if token_range.end <= range.start || token_range.start >= range.end {
+            continue;
+        }
+        if token_range.start != position || token_range.end > range.end {
+            return Err(HostFragmentSpanError::TokenBoundary);
+        }
+        position = token_range.end;
+    }
+    if position != range.end {
+        return Err(HostFragmentSpanError::TokenBoundary);
+    }
+    Ok(())
+}
+
+fn host_fragment_comment_ranges(
+    tokens: &[ExtractedToken],
+    source: &str,
+    literal_regions: &crate::preproc::LiteralRegionIndex,
+) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let opener = &tokens[index];
+        if opener.token != Token::LeftComment
+            || literal_regions.contains(opener.span_start())
+        {
+            index += 1;
+            continue;
+        }
+        let mut cursor = index + 1;
+        let mut close_end = None;
+        while let Some(token) = tokens.get(cursor) {
+            if token.token == Token::InputEnd {
+                break;
+            }
+            let window = TokenWindow::from_slice(&tokens[cursor..], source)
+                .expect("comment cursor indexes a token");
+            let Some(count) = comment_closer_token_count_at(window, 0) else {
+                cursor += 1;
+                continue;
+            };
+            let end = tokens[cursor + count - 1].span_end();
+            if literal_regions.contains(end.saturating_sub("--]".len())) {
+                cursor += count;
+                continue;
+            }
+            close_end = Some(end);
+            cursor += count;
+            break;
+        }
+        ranges.push(match close_end {
+            Some(end) => opener.span_start()..end,
+            None => opener.span_start()..source.len(),
+        });
+        index = cursor;
+    }
+    ranges
+}
+
+fn validate_host_fragment_children(
+    fragment: &HostFragment<'_>,
+) -> Result<u64, HostFragmentSpanError> {
+    let mut work = 0u64;
+    let mut stack: Vec<&Element<'_>> = fragment.children.iter().collect();
+    while let Some(element) = stack.pop() {
+        work = work.saturating_add(1);
+        if let Element::Delayed(delayed) = element
+            && !delayed.is_invisible_boundary()
+        {
+            return Err(HostFragmentSpanError::UnboundDelayedChild);
+        }
+        element.visit_child_slices(|children| stack.extend(children.iter()));
+    }
+    Ok(work)
+}
+
+fn intersects_literal_or_comment(
+    literal_regions: &crate::preproc::LiteralRegionIndex,
+    comment_ranges: &[Range<usize>],
+    range: &Range<usize>,
+) -> bool {
+    let starts_inside = literal_regions.contains(range.start)
+        || comment_ranges
+            .iter()
+            .any(|comment| comment.start <= range.start && range.start < comment.end);
+    let splits_end = literal_regions
+        .ranges()
+        .iter()
+        .chain(comment_ranges.iter())
+        .any(|region| {
+            range.start < region.start
+                && region.start < range.end
+                && range.end < region.end
+        });
+    starts_inside || splits_end
 }
 
 static EMPTY_LEXED: Lexed = Lexed {
@@ -129,6 +370,125 @@ impl<'t> Tokenization<'t> {
 
     pub fn tokens(&self) -> &[ExtractedToken] {
         &self.data().tokens
+    }
+
+    /// Binds a bounded set of caller-authorized source spans to typed host fragments.
+    ///
+    /// Each span is measured in UTF-8 bytes relative to this tokenization's source.
+    /// Its range must match the fragment's exact source, optional body, and optional
+    /// closing source. Empty, stale, overlapping, literal or comment context,
+    /// out-of-bounds, and token-splitting ranges are rejected, and fragment children
+    /// must be ordinary parsed nodes without unbound delayed elements. The resulting
+    /// fragments are parsed at their source positions by the ordinary `parse` API.
+    pub fn with_host_fragments(
+        mut self,
+        input_spans: impl IntoIterator<Item = HostFragmentSpan<'t>>,
+    ) -> Result<Self, HostFragmentSpanError> {
+        let mut spans: Vec<HostFragmentSpan<'t>> = Vec::new();
+        for span in input_spans {
+            if spans.len() == MAX_HOST_FRAGMENT_SPANS {
+                return Err(HostFragmentSpanError::TooManySpans);
+            }
+            spans.push(span);
+        }
+        if spans.is_empty() {
+            return Ok(self);
+        }
+
+        let source = self.full_text.inner();
+        spans.sort_by_key(|span| (span.range.start, span.range.end));
+        for span in &spans {
+            validate_host_fragment_span(source, span)?;
+        }
+        if spans
+            .windows(2)
+            .any(|pair| pair[0].range.end > pair[1].range.start)
+        {
+            return Err(HostFragmentSpanError::OverlappingRanges);
+        }
+
+        let base = self.data().clone();
+        let (literal_regions, literal_work) = crate::work::measure(|| {
+            crate::preproc::LiteralRegionIndex::for_comments(source)
+        });
+        let comment_ranges =
+            host_fragment_comment_ranges(&base.tokens, source, &literal_regions);
+        let mut child_work = 0u64;
+        for span in &spans {
+            if intersects_literal_or_comment(
+                &literal_regions,
+                &comment_ranges,
+                &span.range,
+            ) {
+                return Err(HostFragmentSpanError::LiteralContext);
+            }
+            if base.delayed_markers.values().any(|marker| {
+                marker_range(marker).is_some_and(|marker_range| {
+                    if marker_range.is_empty() {
+                        span.range.start <= marker_range.start
+                            && marker_range.start < span.range.end
+                    } else {
+                        marker_range.start < span.range.end
+                            && span.range.start < marker_range.end
+                    }
+                })
+            }) {
+                return Err(HostFragmentSpanError::ExistingDelayedInput);
+            }
+            validate_token_boundaries(&base.tokens, span.range.clone())?;
+            child_work = child_work
+                .saturating_add(validate_host_fragment_children(&span.fragment)?);
+        }
+
+        let span_count = spans.len();
+        let mut tokens = Vec::with_capacity(base.tokens.len() + span_count);
+        let marker_count = u64::try_from(base.delayed_markers.len()).unwrap_or(u64::MAX);
+        let mut delayed_markers = base.delayed_markers;
+        let mut token_index = 0;
+        for span in spans {
+            while token_index < base.tokens.len()
+                && base.tokens[token_index].span_end() <= span.range.start
+            {
+                tokens.push(base.tokens[token_index].clone());
+                token_index += 1;
+            }
+            tokens.push(ExtractedToken::new(
+                Token::RuntimeText,
+                &source[span.range.clone()],
+                span.range.clone(),
+            ));
+            while token_index < base.tokens.len()
+                && base.tokens[token_index].span_start() < span.range.end
+            {
+                token_index += 1;
+            }
+            delayed_markers.insert(
+                span.range.start,
+                DelayedMarker::HostFragment {
+                    range: span.range,
+                    fragment: span.fragment.to_owned(),
+                },
+            );
+        }
+        tokens.extend(base.tokens[token_index..].iter().cloned());
+
+        let token_count = u64::try_from(base.tokens.len()).unwrap_or(u64::MAX);
+        let span_count = u64::try_from(span_count).unwrap_or(u64::MAX);
+        let binding_work = literal_work
+            .saturating_add(u64::try_from(source.len()).unwrap_or(u64::MAX))
+            .saturating_add(token_count)
+            .saturating_add(
+                span_count.saturating_mul(token_count.saturating_add(marker_count)),
+            )
+            .saturating_add(child_work);
+        let work = base.work.saturating_add(binding_work);
+        self.segments = None;
+        self.lexed = OnceLock::from(Lexed {
+            tokens,
+            delayed_markers,
+            work,
+        });
+        Ok(self)
     }
 
     pub(crate) fn with_tokens(&self, tokens: Vec<ExtractedToken>) -> Self {
@@ -206,11 +566,18 @@ impl<'t> Tokenization<'t> {
                     DelayedMarker::RuntimeScalar(range) => {
                         DelayedMarker::RuntimeScalar(remap_range(range)?)
                     }
+                    DelayedMarker::HostFragment { range, fragment } => {
+                        DelayedMarker::HostFragment {
+                            range: remap_range(range)?,
+                            fragment: fragment.clone(),
+                        }
+                    }
                 };
                 let position = match &marker {
                     DelayedMarker::Generated(generated) => generated.source_range.start,
                     DelayedMarker::RuntimeLiteral(range)
-                    | DelayedMarker::RuntimeScalar(range) => range.start,
+                    | DelayedMarker::RuntimeScalar(range)
+                    | DelayedMarker::HostFragment { range, .. } => range.start,
                 };
                 Some((position, marker))
             })
@@ -528,6 +895,19 @@ mod targeted_tests {
         let scalar = DelayedMarker::RuntimeScalar(0..1);
         assert!(scalar.runtime_literal().is_none());
         assert_eq!(scalar.runtime_scalar(), Some(&(0..1)));
+        let host_fragment = DelayedMarker::HostFragment {
+            range: 0..1,
+            fragment: HostFragment::inline("host", "x").to_owned(),
+        };
+        assert!(host_fragment.runtime_literal().is_none());
+        assert!(host_fragment.runtime_scalar().is_none());
+        assert_eq!(marker_range(&host_fragment), Some(&(0..1)));
+        assert_eq!(
+            host_fragment
+                .host_fragment()
+                .map(|fragment| fragment.name.as_ref()),
+            Some("host"),
+        );
     }
 
     #[test]
@@ -616,6 +996,666 @@ mod targeted_tests {
         assert!(matches!(
             rewritten.delayed_markers().get(&3),
             Some(DelayedMarker::RuntimeLiteral(range)) if range == &(3..4)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod host_fragment_binding_tests {
+    use super::*;
+    use crate::data::PageInfo;
+    use crate::layout::Layout;
+    use crate::settings::{WikitextMode, WikitextSettings};
+    use crate::tree::{
+        AttributeMap, Container, ContainerType, Element, HostFragment, Module,
+    };
+
+    fn span<'t>(
+        source: &'t str,
+        literal: &'t str,
+        name: &'t str,
+    ) -> HostFragmentSpan<'t> {
+        let start = source.find(literal).expect("literal in source");
+        HostFragmentSpan::new(
+            start..start + literal.len(),
+            HostFragment::inline(name, literal),
+        )
+    }
+
+    fn host_paths(
+        elements: &[Element<'_>],
+        parents: &mut Vec<ContainerType>,
+        paths: &mut Vec<(String, Vec<ContainerType>)>,
+    ) {
+        for element in elements {
+            match element {
+                Element::Container(container) => {
+                    parents.push(container.ctype());
+                    host_paths(container.elements(), parents, paths);
+                    parents.pop();
+                }
+                Element::Module(module) => {
+                    if let Module::HostFragment(fragment) = module.as_ref() {
+                        paths.push((fragment.name.to_string(), parents.clone()));
+                        host_paths(&fragment.children, parents, paths);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn find_host_fragment<'a, 't>(
+        elements: &'a [Element<'t>],
+        name: &str,
+    ) -> Option<&'a HostFragment<'t>> {
+        for element in elements {
+            match element {
+                Element::Container(container) => {
+                    if let Some(fragment) = find_host_fragment(container.elements(), name)
+                    {
+                        return Some(fragment);
+                    }
+                }
+                Element::Module(module) => {
+                    if let Module::HostFragment(fragment) = module.as_ref() {
+                        if fragment.name == name {
+                            return Some(fragment);
+                        }
+                        if let Some(nested) = find_host_fragment(&fragment.children, name)
+                        {
+                            return Some(nested);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn multiple_fragments_bind_inside_inline_format_and_quote_contexts() {
+        let mut source = "**before [[one]] after**\n\n> quoted [[two]] text".to_owned();
+        crate::preprocess(&mut source);
+        let tokenization = tokenize(&source)
+            .with_host_fragments(vec![
+                span(&source, "[[one]]", "one"),
+                span(&source, "[[two]]", "two"),
+            ])
+            .expect("valid source bindings");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (tree, errors) =
+            crate::parse(&tokenization, &PageInfo::dummy(), &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut paths = Vec::new();
+        host_paths(&tree.elements, &mut Vec::new(), &mut paths);
+        assert_eq!(paths.len(), 2, "{paths:?}");
+        assert_eq!(paths[0].0, "one");
+        assert!(paths[0].1.contains(&ContainerType::Bold), "{paths:?}");
+        assert_eq!(paths[1].0, "two");
+        assert!(paths[1].1.contains(&ContainerType::Blockquote), "{paths:?}");
+    }
+
+    #[test]
+    fn wrapper_fragment_carries_nested_body_fragments_in_lexical_order() {
+        let body = "漢字 before [[timer]] after";
+        let body_tokenization = tokenize(body)
+            .with_host_fragments(vec![span(body, "[[timer]]", "timer")])
+            .expect("valid nested source binding");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (body_tree, body_errors) =
+            crate::parse(&body_tokenization, &PageInfo::dummy(), &settings).into();
+        assert!(body_errors.is_empty(), "{body_errors:?}");
+
+        let source = "lead\n[[figure]]before [[timer]] after[[/figure]]\ntail";
+        let opener = "[[figure]]";
+        let closer = "[[/figure]]";
+        let start = source.find(opener).expect("figure opener");
+        let body_start = start + opener.len();
+        let close_start = source.find(closer).expect("figure closer");
+        let body_source = &source[body_start..close_start];
+        let fragment = HostFragment::block("figure", opener)
+            .with_body(body_source)
+            .with_closing_source(closer)
+            .with_children(body_tree.elements);
+        let tokenization = tokenize(source)
+            .with_host_fragments(vec![HostFragmentSpan::new(
+                start..close_start + closer.len(),
+                fragment,
+            )])
+            .expect("valid wrapper binding");
+        let (tree, errors) =
+            crate::parse(&tokenization, &PageInfo::dummy(), &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut paths = Vec::new();
+        host_paths(&tree.elements, &mut Vec::new(), &mut paths);
+        assert_eq!(
+            paths.iter().map(|path| path.0.as_str()).collect::<Vec<_>>(),
+            ["figure", "timer"]
+        );
+        let figure = find_host_fragment(&tree.elements, "figure")
+            .expect("figure host fragment in parsed tree");
+        assert_eq!(figure.body.as_deref(), Some(body_source));
+        assert_eq!(figure.closing_source.as_deref(), Some(closer));
+        assert_eq!(figure.placement, crate::tree::HostFragmentPlacement::Block);
+    }
+
+    #[test]
+    fn binding_rejects_stale_overlapping_unaligned_and_literal_ranges() {
+        let stale = "a[[one]]b";
+        assert_eq!(
+            tokenize(stale)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    1..8,
+                    HostFragment::inline("one", "[[two]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::SourceMismatch,
+        );
+
+        let overlapping = "[[one]][[two]]";
+        assert_eq!(
+            tokenize(overlapping)
+                .with_host_fragments(vec![
+                    HostFragmentSpan::new(0..7, HostFragment::inline("one", "[[one]]")),
+                    HostFragmentSpan::new(0..7, HostFragment::inline("one", "[[one]]")),
+                ])
+                .unwrap_err(),
+            HostFragmentSpanError::OverlappingRanges,
+        );
+
+        let unicode = "😀[[one]]";
+        assert_eq!(
+            tokenize(unicode)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    1..5,
+                    HostFragment::inline("one", "😀"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::InvalidUtf8Boundary,
+        );
+
+        let split_token = "prefix[[one]]";
+        assert_eq!(
+            tokenize(split_token)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    1..5,
+                    HostFragment::inline("word", "refi"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::TokenBoundary,
+        );
+
+        let literal = "[[code]]\n[[one]]\n[[/code]]";
+        let start = literal.find("[[one]]").expect("literal widget");
+        assert_eq!(
+            tokenize(literal)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+
+        let comment = "[!-- [[one]] --]";
+        let start = comment.find("[[one]]").expect("commented widget");
+        assert_eq!(
+            tokenize(comment)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+    }
+
+    #[test]
+    fn binding_rejects_empty_out_of_bounds_existing_and_over_limit_ranges() {
+        assert_eq!(
+            tokenize("a")
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..0,
+                    HostFragment::inline("empty", ""),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::EmptyRange,
+        );
+        assert_eq!(
+            tokenize("a")
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..2,
+                    HostFragment::inline("long", "a"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::RangeOutOfBounds,
+        );
+
+        let delayed = tokenize_delayed_segments(
+            "ab",
+            &[InputSegment::text(0..2, TextOrigin::RuntimeScalar)],
+        );
+        assert_eq!(
+            delayed
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..2,
+                    HostFragment::inline("occupied", "ab"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::ExistingDelayedInput,
+        );
+
+        let too_many = (0..=MAX_HOST_FRAGMENT_SPANS)
+            .map(|_| HostFragmentSpan::new(0..1, HostFragment::inline("many", "a")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            tokenize("a").with_host_fragments(too_many).unwrap_err(),
+            HostFragmentSpanError::TooManySpans,
+        );
+
+        for error in [
+            HostFragmentSpanError::TooManySpans,
+            HostFragmentSpanError::EmptyRange,
+            HostFragmentSpanError::RangeOutOfBounds,
+            HostFragmentSpanError::InvalidUtf8Boundary,
+            HostFragmentSpanError::SourceMismatch,
+            HostFragmentSpanError::OverlappingRanges,
+            HostFragmentSpanError::LiteralContext,
+            HostFragmentSpanError::TokenBoundary,
+            HostFragmentSpanError::ExistingDelayedInput,
+            HostFragmentSpanError::UnboundDelayedChild,
+        ] {
+            assert!(!error.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn fragment_span_accessors_keep_the_exact_byte_range_and_payload() {
+        let span =
+            HostFragmentSpan::new(4..13, HostFragment::inline("timer", "[[timer]]"));
+        assert_eq!(span.range(), 4..13);
+        assert_eq!(span.fragment().name, "timer");
+        assert_eq!(span.fragment().source, "[[timer]]");
+    }
+
+    #[test]
+    fn empty_binding_preserves_the_existing_tokenization() {
+        let tokenization = tokenize("plain text");
+        let tokens = tokenization.tokens().to_vec();
+        let rebound = tokenization
+            .with_host_fragments(Vec::new())
+            .expect("empty binding is valid");
+        assert_eq!(rebound.tokens(), tokens);
+    }
+
+    #[test]
+    fn empty_binding_matches_default_parse() {
+        let source = "**bold** [[one]] [!-- hidden --]";
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (plain, plain_errors) =
+            crate::parse(&tokenize(source), &PageInfo::dummy(), &settings).into();
+        let rebound_tokenization = tokenize(source)
+            .with_host_fragments(Vec::new())
+            .expect("empty binding is valid");
+        let (rebound, rebound_errors) =
+            crate::parse(&rebound_tokenization, &PageInfo::dummy(), &settings).into();
+        assert_eq!(plain_errors, rebound_errors);
+        assert_eq!(plain.elements, rebound.elements);
+    }
+
+    #[test]
+    fn binding_rejects_partial_literal_and_comment_overlaps() {
+        let literal = "x\n[[code]]\nbody\n[[/code]]";
+        assert_eq!(
+            tokenize(literal)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..4,
+                    HostFragment::inline("split-literal", "x\n[["),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+
+        let comment = "x[!-- [[one]] --]";
+        assert_eq!(
+            tokenize(comment)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..6,
+                    HostFragment::inline("split-comment", "x[!-- "),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+    }
+
+    #[test]
+    fn binding_rejects_comment_content_around_literal_closers() {
+        let closed = "[!--\n[[code]]\n--]\n[[/code]]\n[[one]] --]";
+        let start = closed.find("[[one]]").expect("commented widget");
+        assert_eq!(
+            tokenize(closed)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+
+        let unclosed = "[!--\n[[code]]\n--]\n[[/code]]\n[[one]]";
+        let start = unclosed.find("[[one]]").expect("commented widget");
+        assert_eq!(
+            tokenize(unclosed)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::LiteralContext,
+        );
+
+        let literal_opener = "[[code]]\n[!-- hidden --]\n[[/code]]\n[[one]]";
+        let start = literal_opener
+            .find("[[one]]")
+            .expect("widget after literal");
+        assert!(
+            tokenize(literal_opener)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn binding_allows_spans_outside_or_enclosing_literal_and_comment_regions() {
+        let after = "[[code]]\nbody\n[[/code]] [[one]]";
+        let start = after.find("[[one]]").expect("widget after literal");
+        assert!(
+            tokenize(after)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .is_ok()
+        );
+
+        let before = "[[one]]\n[[code]]\nbody\n[[/code]]";
+        assert!(
+            tokenize(before)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0.."[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .is_ok()
+        );
+
+        let after_comment = "[!-- hidden --] [[one]]";
+        let start = after_comment.find("[[one]]").expect("widget after comment");
+        assert!(
+            tokenize(after_comment)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    start..start + "[[one]]".len(),
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .is_ok()
+        );
+
+        let wrapper = "[[figure]]\n[[code]]\nbody\n[[/code]]\n[[/figure]]";
+        let opener = "[[figure]]";
+        let closer = "[[/figure]]";
+        let body_start = opener.len();
+        let close_start = wrapper.find(closer).expect("figure closer");
+        let fragment = HostFragment::block("figure", opener)
+            .with_body(&wrapper[body_start..close_start])
+            .with_closing_source(closer);
+        assert!(
+            tokenize(wrapper)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..wrapper.len(),
+                    fragment,
+                )])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn binding_rejects_utf8_end_boundaries_and_source_component_mismatches() {
+        assert_eq!(
+            tokenize("😀")
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..1,
+                    HostFragment::inline("emoji", "😀"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::InvalidUtf8Boundary,
+        );
+
+        let source = "[[figure]]body[[/figure]]";
+        let opener = "[[figure]]";
+        let closer = "[[/figure]]";
+        let range = 0..source.len();
+        assert_eq!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    range.clone(),
+                    HostFragment::block("figure", opener)
+                        .with_body("wrong")
+                        .with_closing_source(closer),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::SourceMismatch,
+        );
+        assert_eq!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    range.clone(),
+                    HostFragment::block("figure", opener)
+                        .with_body("body")
+                        .with_closing_source("[[/other]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::SourceMismatch,
+        );
+        assert_eq!(
+            tokenize("[[one]]x")
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..8,
+                    HostFragment::inline("one", "[[one]]"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::SourceMismatch,
+        );
+        assert!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    range,
+                    HostFragment::block("figure", opener)
+                        .with_body("body")
+                        .with_closing_source(closer),
+                )])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn adjacent_spans_bind_in_lexical_order() {
+        let source = "[[one]][[two]]";
+        let tokenization = tokenize(source)
+            .with_host_fragments(vec![
+                HostFragmentSpan::new(0..7, HostFragment::inline("one", "[[one]]")),
+                HostFragmentSpan::new(7..14, HostFragment::inline("two", "[[two]]")),
+            ])
+            .expect("adjacent spans bind");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (tree, errors) =
+            crate::parse(&tokenization, &PageInfo::dummy(), &settings).into();
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let mut paths = Vec::new();
+        host_paths(&tree.elements, &mut Vec::new(), &mut paths);
+        assert_eq!(
+            paths.iter().map(|path| path.0.as_str()).collect::<Vec<_>>(),
+            ["one", "two"]
+        );
+        let runtime_spans = tokenization
+            .tokens()
+            .iter()
+            .filter(|token| token.token == Token::RuntimeText)
+            .map(|token| token.span())
+            .collect::<Vec<_>>();
+        assert_eq!(runtime_spans, [0..7, 7..14]);
+    }
+
+    #[test]
+    fn binding_rejects_unbound_delayed_children_and_allows_invisible_boundaries() {
+        let source = "[[figure]]x[[/figure]]";
+        let build = |children| {
+            HostFragment::block("figure", "[[figure]]")
+                .with_body("x")
+                .with_closing_source("[[/figure]]")
+                .with_children(children)
+        };
+        let nested = Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            vec![Element::Delayed(
+                crate::delayed::DelayedElement::runtime_text("unbound"),
+            )],
+            AttributeMap::new(),
+        )));
+        assert_eq!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..source.len(),
+                    build(vec![nested]),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::UnboundDelayedChild,
+        );
+
+        let nested_fragment = HostFragment::inline("inner", "x")
+            .with_children(vec![Element::Delayed(
+                crate::delayed::DelayedElement::runtime_text("unbound"),
+            )])
+            .into_element();
+        assert_eq!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..source.len(),
+                    build(vec![nested_fragment]),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::UnboundDelayedChild,
+        );
+
+        let boundaries = vec![
+            Element::Delayed(crate::delayed::DelayedElement::typography_boundary()),
+            Element::Delayed(crate::delayed::DelayedElement::discarded_control_boundary()),
+            Element::Delayed(crate::delayed::DelayedElement::wikidot_line_leading_space()),
+        ];
+        assert!(
+            tokenize(source)
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..source.len(),
+                    build(boundaries),
+                )])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn binding_rejects_span_covering_empty_delayed_marker() {
+        let delayed = tokenize_delayed_segments(
+            "ab",
+            &[
+                InputSegment::text(0..0, TextOrigin::RuntimeLiteral),
+                InputSegment::text(0..2, TextOrigin::Authored),
+            ],
+        );
+        assert_eq!(
+            delayed
+                .with_host_fragments(vec![HostFragmentSpan::new(
+                    0..2,
+                    HostFragment::inline("ab", "ab"),
+                )])
+                .unwrap_err(),
+            HostFragmentSpanError::ExistingDelayedInput,
+        );
+    }
+
+    #[test]
+    fn binding_charges_work_and_respects_work_limits() {
+        let body = "before [[timer]] after";
+        let timer_start = body.find("[[timer]]").expect("timer in body");
+        let body_tokenization = tokenize(body)
+            .with_host_fragments(vec![HostFragmentSpan::new(
+                timer_start..timer_start + "[[timer]]".len(),
+                HostFragment::inline("timer", "[[timer]]"),
+            )])
+            .expect("body binding");
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let (body_tree, body_errors) =
+            crate::parse(&body_tokenization, &PageInfo::dummy(), &settings).into();
+        assert!(body_errors.is_empty(), "{body_errors:?}");
+
+        let source = "[[figure]]before [[timer]] after[[/figure]]";
+        let fragment = HostFragment::block("figure", "[[figure]]")
+            .with_body(body)
+            .with_closing_source("[[/figure]]")
+            .with_children(body_tree.elements);
+        let bound = tokenize(source)
+            .with_host_fragments(vec![HostFragmentSpan::new(0..source.len(), fragment)])
+            .expect("wrapper binding");
+        let plain = tokenize(source);
+        let (_, plain_cost) = crate::work::measure(|| plain.prepare());
+        let (_, bound_cost) = crate::work::measure(|| bound.prepare());
+        assert!(bound_cost > plain_cost, "{bound_cost} <= {plain_cost}");
+        assert_eq!(
+            crate::work::with_limits(None, Some(bound_cost - 1), || bound.prepare()),
+            Err(crate::work::Exhaustion::WorkBudgetExceeded),
+        );
+        assert_eq!(
+            crate::work::with_limits(None, Some(bound_cost), || bound.prepare()),
+            Ok(()),
+        );
+
+        let exhausted = crate::work::with_limits(None, Some(0), || {
+            tokenize("a").with_host_fragments(vec![HostFragmentSpan::new(
+                0..1,
+                HostFragment::inline("a", "a"),
+            )])
+        });
+        assert!(matches!(
+            exhausted,
+            Err(crate::work::Exhaustion::WorkBudgetExceeded)
+        ));
+    }
+
+    #[test]
+    fn source_removal_remaps_host_fragment_association_with_its_token() {
+        let source = "x[[one]]";
+        let bound = tokenize(source)
+            .with_host_fragments(vec![HostFragmentSpan::new(
+                1..8,
+                HostFragment::inline("one", "[[one]]"),
+            )])
+            .expect("valid source binding");
+        let stripped = "[[one]]";
+        let remapped = tokenize(stripped).with_tokens_remapped_after_removal(
+            &bound,
+            0..1,
+            tokenize(stripped).tokens().to_vec(),
+        );
+
+        assert!(matches!(
+            remapped.delayed_markers().get(&0),
+            Some(DelayedMarker::HostFragment { range, fragment })
+                if range == &(0..7) && fragment.name == "one"
         ));
     }
 }

@@ -1416,7 +1416,7 @@ fn wikidot_element_closes_anchor_scope<'t>(
 fn wrap_post_module_span_size_runs<'t>(elements: &mut [Element<'t>]) {
     let mut index = 1;
     while index < elements.len() {
-        if matches!(elements[index - 1], Element::Module(_))
+        if elements[index - 1].is_block_module()
             && matches!(
                 &elements[index],
                 Element::Container(c)
@@ -3796,11 +3796,9 @@ fn lower_root_paragraph_element<'t>(
         && state.output.last().is_some_and(|element| {
             matches!(
                 element,
-                Element::HorizontalRule
-                    | Element::ClearFloat(_)
-                    | Element::Module(_)
-                    | Element::Style(_)
-            ) || is_wikidot_clear_float_div(element)
+                Element::HorizontalRule | Element::ClearFloat(_) | Element::Style(_)
+            ) || element.is_block_module()
+                || is_wikidot_clear_float_div(element)
                 || element.is_content_separator()
         });
     let follows_table = matches!(
@@ -5666,14 +5664,12 @@ fn flush_root_pending<'t>(
     let fostered_note_segment = fostered_note_segment_before_div(output, next, &sequence);
     if scope_open_at_start
         && !fostered_note_segment
-        && matches!(
-            output.last(),
-            Some(
-                Element::Table(_)
-                    | Element::BibliographyBlock { .. }
-                    | Element::Module(_)
-            )
-        )
+        && output.last().is_some_and(|element| {
+            matches!(
+                element,
+                Element::Table(_) | Element::BibliographyBlock { .. }
+            ) || element.is_block_module()
+        })
     {
         if wrap_crossed_head {
             // PR #1256's crossed-head wrap (above) already produced the
@@ -8095,7 +8091,9 @@ fn lower_block_or_container_in_sequence<'t, I>(
                     trim_next_break,
                 ) {
                     skip_lower_children = true;
-                } else if matches!(element, Element::Module(_) | Element::Style(_)) {
+                } else if matches!(element, Element::Style(_))
+                    || element.is_block_module()
+                {
                     *trim_next_break = true;
                     if active.has_anchor_scope()
                         && let Some(position) = active.anchor_position()
@@ -12476,10 +12474,9 @@ fn lower_children<'t>(
         // `trim_next_break` set leaks out and drops the `<br />` after `</div>`.
         if (frame_children || panel_edge)
             && *trim_next_break
-            && matches!(
-                children.last(),
-                Some(Element::Module(_) | Element::Style(_))
-            )
+            && children.last().is_some_and(|last| {
+                matches!(last, Element::Style(_)) || last.is_block_module()
+            })
         {
             *trim_next_break = false;
         }

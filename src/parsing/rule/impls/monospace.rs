@@ -236,9 +236,7 @@ fn try_consume_fn<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && elements
-            .iter()
-            .any(|element| matches!(element, Element::Module(_)))
+        && elements.iter().any(|element| element.is_block_module())
     {
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }

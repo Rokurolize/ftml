@@ -7379,9 +7379,7 @@ impl<'r, 't> Parser<'r, 't> {
             }
 
             if scan.current().token != Token::LineBreak {
-                unreachable!(
-                    "has_native_blockquote_body_end_with_mode verified LineBreak"
-                );
+                unreachable!("body end scan verified LineBreak");
             }
 
             let content_end = scan.current().span_start();

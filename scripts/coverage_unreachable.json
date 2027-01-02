@@ -1943,9 +1943,9 @@
       "Loop top breaks on Token::InputEnd or span.start >= body_end, so walk.step() cannot fail."
     ],
     [
-      7187,
+      7382,
       "get_native_blockquote_body_text",
-      "ba213808d2f97eee",
+      "0be72ae05e5b31be",
       "has_native_blockquote_body_end_with_mode already verified every non-closing line up to the closing line ends with Token::LineBreak."
     ],
     [

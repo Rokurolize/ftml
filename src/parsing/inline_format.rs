@@ -354,13 +354,14 @@ pub(crate) fn unwrap_frame_cut_marker_paragraphs(elements: &mut [Element<'_>]) {
 /// the preceding paragraph-safe run already joins. Runs before child
 /// normalization, while a raw `--` still reads as a strike marker.
 fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
-    for index in 0..elements.len() {
-        let Element::Container(paragraph) = &elements[index] else {
+    for index in 0..elements.len().saturating_sub(1) {
+        let (head, tail) = elements.split_at_mut(index + 1);
+        let Element::Container(paragraph) = &mut head[index] else {
             continue;
         };
         if paragraph.ctype() != ContainerType::Paragraph
             || !matches!(
-                elements.get(index + 1),
+                tail.first(),
                 Some(Element::List {
                     wikidot_explicit_block: true,
                     ..
@@ -372,12 +373,9 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
         if !stream_has_pairing_material(paragraph.elements()) {
             continue;
         }
-        let (head, tail) = elements.split_at_mut(index + 1);
-        if let Element::Container(paragraph) = &mut head[index] {
-            let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
-            segments.extend(segment_vecs_mut(&mut tail[0]));
-            normalize_segments(&mut segments, 0);
-        }
+        let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
+        segments.extend(segment_vecs_mut(&mut tail[0]));
+        normalize_segments(&mut segments, 0);
     }
 }
 
@@ -1085,38 +1083,35 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
             let mut segments = segment_vecs_mut(&mut head[index]);
             segments.extend(segment_vecs_mut(&mut tail[0]));
             normalize_segments(&mut segments, 1);
-        } else if current_is_native
-            && let Some(bridge) = elements.get(index + 1).and_then(scored_bare_bridge)
-        {
-            let bridge_empty = bridge.elements().is_empty();
-            if bridge_empty
-                && matches!(
-                    elements.get(index + 2),
-                    Some(Element::List {
-                        wikidot_explicit_block: false,
-                        ..
-                    })
-                )
-            {
-                let (head, rest) = elements.split_at_mut(index + 2);
-                let mut segments = segment_vecs_mut(&mut head[index]);
-                segments.extend(segment_vecs_mut(&mut rest[0]));
-                normalize_segments(&mut segments, 1);
-            } else if !bridge_empty {
-                let (head, tail) = elements.split_at_mut(index + 1);
-                let mut segments = segment_vecs_mut(&mut head[index]);
-                if let Some(container) = scored_bare_bridge_mut(&mut tail[0]) {
-                    segments.push(container.elements_mut());
+        } else if current_is_native && index + 1 < elements.len() {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            let (bridge_part, following) = tail.split_at_mut(1);
+            let bridge_element = &mut bridge_part[0];
+            if let Some(bridge) = scored_bare_bridge_mut(bridge_element) {
+                if bridge.elements().is_empty() {
+                    if matches!(
+                        following.first(),
+                        Some(Element::List {
+                            wikidot_explicit_block: false,
+                            ..
+                        })
+                    ) {
+                        let mut segments = segment_vecs_mut(&mut head[index]);
+                        segments.extend(segment_vecs_mut(&mut following[0]));
+                        normalize_segments(&mut segments, 1);
+                    }
+                } else {
+                    let mut segments = segment_vecs_mut(&mut head[index]);
+                    segments.push(bridge.elements_mut());
                     normalize_segments(&mut segments, 1);
                 }
             }
-        } else if let Some(bridge) = scored_bare_bridge(&elements[index])
-            && next_is_native
-            && !bridge.elements().is_empty()
-        {
+        } else if next_is_native {
             let (head, tail) = elements.split_at_mut(index + 1);
-            let mut segments = Vec::new();
-            if let Some(container) = scored_bare_bridge_mut(&mut head[index]) {
+            if let Some(container) = scored_bare_bridge_mut(&mut head[index])
+                && !container.elements().is_empty()
+            {
+                let mut segments = Vec::new();
                 segments.push(container.elements_mut());
                 segments.extend(segment_vecs_mut(&mut tail[0]));
                 normalize_segments(&mut segments, 1);
@@ -3239,36 +3234,29 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
     let mut index = 1;
 
     while index < elements.len() {
-        let is_scheme_link = match &elements[index] {
+        if let [
+            Element::Text(value),
             Element::Link {
                 link,
                 label,
                 target,
                 ..
-            } => {
-                target.is_none()
-                    && matches!(label.as_ref(), LinkLabel::Url)
-                    && matches!(
-                        link.as_ref(),
-                        LinkLocation::Url(url) if is_wikidot_only_autolink_url(url)
-                    )
-            }
-            _ => false,
-        };
-        let has_star =
-            matches!(&elements[index - 1], Element::Text(value) if value.ends_with('*'));
-        if is_scheme_link
-            && has_star
-            && let Some(Element::Text(value)) = elements.get_mut(index - 1)
+            },
+        ] = &mut elements[index - 1..=index]
+            && target.is_none()
+            && matches!(label.as_ref(), LinkLabel::Url)
+            && matches!(
+                link.as_ref(),
+                LinkLocation::Url(url) if is_wikidot_only_autolink_url(url)
+            )
             && let Some(stripped) = value.strip_suffix('*')
         {
+            let remove_empty_prefix = stripped.is_empty();
+            *target = Some(AnchorTarget::NewTab);
             *value = Cow::Owned(stripped.to_owned());
-            if matches!(&elements[index - 1], Element::Text(value) if value.is_empty()) {
+            if remove_empty_prefix {
                 elements.remove(index - 1);
                 index -= 1;
-            }
-            if let Element::Link { target, .. } = &mut elements[index] {
-                *target = Some(AnchorTarget::NewTab);
             }
             changed = true;
         }
@@ -6756,31 +6744,31 @@ pub(crate) fn lower_wikidot_root_dash_runs(elements: &mut Vec<Element<'_>>) {
 }
 
 fn unwrap_wikidot_bare_color_ol_lead_paragraphs(elements: &mut Vec<Element<'_>>) {
-    let mut unwrap_indices = Vec::new();
+    let mut unwrap_paragraphs = Vec::new();
     for index in 0..elements.len() {
         let Element::List { attributes, .. } = &mut elements[index] else {
             continue;
         };
         if attributes
             .remove(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER)
-            .is_some()
-            && index > 0
-            && matches!(
-                &elements[index - 1],
-                Element::Container(paragraph)
-                    if paragraph.ctype() == ContainerType::Paragraph
-                        && paragraph.attributes().get().is_empty()
-            )
+            .is_none()
+            || index == 0
         {
-            unwrap_indices.push(index - 1);
+            continue;
         }
+        let Element::Container(paragraph) = &mut elements[index - 1] else {
+            continue;
+        };
+        if paragraph.ctype() != ContainerType::Paragraph
+            || !paragraph.attributes().get().is_empty()
+        {
+            continue;
+        }
+        unwrap_paragraphs.push((index - 1, mem::take(paragraph.elements_mut())));
     }
-    for index in unwrap_indices.into_iter().rev() {
-        if let Element::Container(mut paragraph) = elements.remove(index) {
-            let mut inner = Vec::new();
-            inner.append(paragraph.elements_mut());
-            elements.splice(index..index, inner);
-        }
+    for (index, inner) in unwrap_paragraphs.into_iter().rev() {
+        elements.remove(index);
+        elements.splice(index..index, inner);
     }
 }
 
@@ -7576,6 +7564,19 @@ mod tests {
         )))
     }
 
+    fn bare_color_lead_list() -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER, Cow::Borrowed(""));
+        Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: Box::new(Vec::new()),
+            attributes,
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
     #[test]
     fn targeted_inline_format_shell_and_walk_helpers() {
         assert!(FormatShell::into_parts(text("plain")).is_err());
@@ -7698,6 +7699,14 @@ mod tests {
         join_native_list_with_next_scored_explicit_list(&mut empty_bridge);
         assert!(!empty_bridge.iter().any(is_scored_bare_bridge));
 
+        let mut empty_bridge_before_text = vec![
+            list_element(vec![list_item(vec![text("a")])], false),
+            scored_bridge(Vec::new()),
+            text("tail"),
+        ];
+        join_native_list_with_next_scored_explicit_list(&mut empty_bridge_before_text);
+        assert!(!empty_bridge_before_text.iter().any(is_scored_bare_bridge));
+
         let mut paragraph_and_bridge = vec![
             container_element(ContainerType::Paragraph, vec![text("|| row")]),
             scored_bridge(vec![text("tail")]),
@@ -7707,6 +7716,35 @@ mod tests {
             paragraph_and_bridge.first(),
             Some(Element::Text(_))
         ));
+    }
+
+    #[test]
+    fn bare_color_lead_only_unwraps_plain_paragraphs() {
+        let mut non_container = vec![text("before"), bare_color_lead_list()];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut non_container);
+        assert_eq!(non_container[0], text("before"));
+        assert!(matches!(
+            &non_container[1],
+            Element::List { attributes, .. }
+                if !attributes.get().contains_key(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER)
+        ));
+
+        let mut non_paragraph = vec![
+            container_element(ContainerType::Bold, vec![text("before")]),
+            bare_color_lead_list(),
+        ];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut non_paragraph);
+        assert!(matches!(
+            &non_paragraph[0],
+            Element::Container(container) if container.ctype() == ContainerType::Bold
+        ));
+
+        let mut paragraph = vec![
+            container_element(ContainerType::Paragraph, vec![text("before")]),
+            bare_color_lead_list(),
+        ];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut paragraph);
+        assert_eq!(paragraph[0], text("before"));
     }
 
     #[test]

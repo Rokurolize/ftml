@@ -979,62 +979,6 @@
       "InputEnd sentinel guarantees step() succeeds on Whitespace or LeftComment tokens."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/anchor/lookahead.rs": [
-    [
-      119,
-      "wikidot_scored_anchor_leads_explicit_list_with_scored_tail",
-      "460408edb3ebf895",
-      "Preceding guard already returned false unless tag_rest.ends_with(\"]]\")."
-    ],
-    [
-      244,
-      "wikidot_immediately_after_explicit_list",
-      "770a799ae5bf9173",
-      "last_end <= opener_start <= source.len() on valid token spans."
-    ],
-    [
-      826,
-      "wikidot_unshielded_anchor_has_closer",
-      "6eedeaeb5fe4a7f5",
-      "find matched ASCII \"[[/\", so start is a valid UTF-8 boundary."
-    ],
-    [
-      851,
-      "wikidot_unshielded_anchor_has_closer",
-      "cd383c972b4c8913",
-      "ASCII b'/' byte verified at idx + 2, so name_start is a valid UTF-8 boundary."
-    ],
-    [
-      866,
-      "wikidot_unshielded_anchor_has_closer",
-      "28b4e60d7e067ebb",
-      "find matched ASCII \"[[\" at idx, so idx + 2 is a valid UTF-8 boundary."
-    ],
-    [
-      901,
-      "anchor_closers_eaten_by_code_token",
-      "1fdc23caa9b9b4a8",
-      "find matched ASCII \"[[/\" at start, so start + 3 is a valid UTF-8 boundary."
-    ],
-    [
-      1389,
-      "wikidot_simulate_anchor_opener",
-      "cc20fcb901568d51",
-      "By induction on pass, no Claimed(_) token can exist strictly inside a Free island on pass > 0."
-    ],
-    [
-      1491,
-      "wikidot_simulate_anchor_opener",
-      "3c5b719688aa492b",
-      "idx >= close_count implies close_count < num_inner."
-    ],
-    [
-      1848,
-      "wikidot_next_line_is_scored_anchor_inline_cont",
-      "81a9e234f6ec804c",
-      "after_nl_start = parser.current().span.end <= source.len()."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/anchor/mod.rs": [
     [
       523,

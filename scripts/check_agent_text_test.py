@@ -78,6 +78,21 @@ class AgentTextTest(unittest.TestCase):
         rows = parse_name_status("A\0src/lib.rs\0M\0AGENTS.md\0")
         self.assertEqual(rows, [{"status": "A", "path": "src/lib.rs"}, {"status": "M", "path": "AGENTS.md"}])
 
+    def test_coverage_dodge_rust_idioms_are_rejected(self):
+        bad = patch("src/example.rs", [
+            "let _ = (a == b).then(|| step());",
+            "let _ = (a == b).then(|| step()).transpose()?.map(|_| ());",
+            "rows.last_mut().into_iter().for_each(|row| row.clear());",
+        ])
+        violations = lint_change_set([], bad)
+        self.assertEqual(len(violations), 4)
+        good = patch("src/example.rs", [
+            "// External reference: https://example.test mentions let _ = (a == b).then(|| step())",
+            "if a == b { let _ = step(); }",
+            "if let Some(row) = rows.last_mut() { row.clear(); }",
+        ])
+        self.assertEqual(lint_change_set([], good), [])
+
 
 if __name__ == "__main__":
     unittest.main()

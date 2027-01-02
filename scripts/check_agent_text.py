@@ -147,6 +147,30 @@ def forbidden_comment_reason(body):
     return None
 
 
+COVERAGE_DODGE_PATTERNS = [
+    (re.compile(r"\blet\s+_\s*=\s*.*\.then\("), "do not rewrite an `if` into `let _ = (...).then(...)` to hide its false-branch coverage; write a real test or remove the redundant branch"),
+    (re.compile(r"\.transpose\(\)\?\.map\(\|_\| \(\)\)"), "do not chain `.transpose()?.map(|_| ())` to hide an `if` false-branch counter; keep an idiomatic `if` and cover its false branch"),
+    (re.compile(r"\.last_mut\(\)\.into_iter\(\)\.for_each\("), "do not rewrite `if let Some(...)` into `.last_mut().into_iter().for_each(...)` to hide branch coverage; use `if let Some(...)`"),
+]
+
+
+def coverage_dodge_violations(file_entry):
+    if Path(file_entry["path"]).suffix != ".rs":
+        return []
+    violations = []
+    for hunk in file_entry["hunks"]:
+        for row in hunk:
+            if row["kind"] != "added":
+                continue
+            stripped = row["line"].strip()
+            if stripped.startswith("//"):
+                continue
+            for pattern, message in COVERAGE_DODGE_PATTERNS:
+                if pattern.search(row["line"]):
+                    violations.append({"path": file_entry["path"], "line": row["number"], "message": message})
+    return violations
+
+
 def comment_violations(file_entry):
     extension = Path(file_entry["path"]).suffix
     if extension not in SOURCE_EXTENSIONS:
@@ -240,6 +264,7 @@ def lint_change_set(rows, files, prose_inputs=(), root=None):
         if Path(file_entry["path"]).suffix in MARKDOWN_EXTENSIONS:
             violations.extend(markdown_violations(file_entry))
         violations.extend(comment_violations(file_entry))
+        violations.extend(coverage_dodge_violations(file_entry))
         violations.extend(bulk_wiki_violation(file_entry, removed_counts))
     violations.extend(instruction_reference_violations([entry for entry in files if entry["path"]], root))
     for input_row in prose_inputs:

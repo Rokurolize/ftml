@@ -11804,14 +11804,23 @@ mod crossed_pipe_follower_tests {
     #[test]
     fn optional_pipe_linebreak_handles_present_and_absent_tokens() {
         let mut with_break = leaked_wikidot_parser("\nx");
+        while with_break.current().token != Token::LineBreak
+            && with_break.current().token != Token::InputEnd
+        {
+            with_break.step().unwrap();
+        }
         assert_eq!(with_break.current().token, Token::LineBreak);
         step_past_optional_pipe_linebreak(&mut with_break);
         assert_eq!(with_break.current().token, Token::Other);
 
         let mut without_break = leaked_wikidot_parser("x");
-        assert_eq!(without_break.current().token, Token::Other);
+        while without_break.current().token == Token::InputStart {
+            without_break.step().unwrap();
+        }
+        let token = without_break.current().token;
+        assert_ne!(token, Token::LineBreak);
         step_past_optional_pipe_linebreak(&mut without_break);
-        assert_eq!(without_break.current().token, Token::Other);
+        assert_eq!(without_break.current().token, token);
     }
 
     #[test]

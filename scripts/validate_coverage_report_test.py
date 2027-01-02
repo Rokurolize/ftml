@@ -200,7 +200,10 @@ class ValidateCoverageReportTest(unittest.TestCase):
             "/* Module header */\n"
             "mod table;\n"
             "mod prelude { pub use crate::parser::Parser; }\n"
+            "#[cfg(test)]\n"
             "pub(crate) use self::table::{\n    rule, renamed_rule as rule_alias,\n};\n"
+            "#[cfg(feature = \"html\")]\n"
+            "pub use self::table::html_rule;\n"
         )
         source.write_text(reexports, encoding="utf-8")
         validation = validator.Validation()

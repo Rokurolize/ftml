@@ -35,10 +35,11 @@ EXCEPTION_KINDS = {"declarative", "generated", "non-executable", "target-gated"}
 UNINSTRUMENTABLE_KINDS = {"generated", "target-gated"}
 DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 RUST_VISIBILITY = r"(?:pub(?:\s*\(\s*[\w:\s]+\))?\s+)?"
+RUST_CFG = r"#\[\s*cfg\s*\([^\]\"]*(?:\"[^\"]*\"[^\]\"]*)*\)\s*\]"
 RUST_MODULE = RUST_VISIBILITY + r"mod\s+(?:r#)?\w+\s*"
 RUST_DECLARATION = re.compile(
     r"\s+|//[^\n]*|/\*(?:[^*/]|/(?!\*)|\*(?!/))*\*/|"
-    rf"{RUST_VISIBILITY}use\b[\w\s:#{{}},*]+;|{RUST_MODULE};|"
+    rf"{RUST_CFG}|{RUST_VISIBILITY}use\b[\w\s:#{{}},*]+;|{RUST_MODULE};|"
     rf"(?P<open_module>{RUST_MODULE}\{{)|(?P<close_module>\}})"
 )
 

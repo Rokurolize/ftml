@@ -166,4 +166,26 @@ mod targeted_tests {
         });
         assert!(result.is_err());
     }
+
+    #[test]
+    fn host_fragment_children_use_bounded_tree_stack_and_invocation_walks() {
+        let mut element = Element::Text(cow!("leaf"));
+        for _ in 0..BOUNDED_TREE_DEPTH_THRESHOLD {
+            element = crate::tree::HostFragment::block("nested", "[[nested]]")
+                .with_children(vec![element])
+                .into_element();
+        }
+
+        assert!(element_requires_bounded_tree_stack(&element));
+        let tree = SyntaxTree {
+            elements: vec![element],
+            ..SyntaxTree::default()
+        };
+        assert!(tree_requires_bounded_tree_stack(&tree));
+        assert_eq!(
+            tree.module_invocations(crate::layout::Layout::Wikijump)
+                .len(),
+            BOUNDED_TREE_DEPTH_THRESHOLD,
+        );
+    }
 }

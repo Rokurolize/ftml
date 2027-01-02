@@ -32,8 +32,8 @@ use crate::settings::WikitextSettings;
 #[cfg(feature = "html")]
 use crate::tree::EmbedCandidate;
 use crate::tree::{
-    CodeBlock, Embed, EmbedVideo, FileSource, Gallery, ImageSize, LinkLabel,
-    LinkLocation, Module, SocialButtons,
+    CodeBlock, Embed, EmbedVideo, FileSource, Gallery, HostFragment, ImageSize,
+    LinkLabel, LinkLocation, Module, SocialButtons,
 };
 #[cfg(any(feature = "html", test))]
 use crate::url::BuildSiteUrl;
@@ -198,6 +198,18 @@ pub enum ModuleRenderOutcome {
     Unhandled,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostFragmentOutcome {
+    /// Emits trusted host HTML before any parsed child elements.
+    Html(String),
+    /// Emits trusted opening and closing HTML around parsed child elements.
+    Wrap { open: String, close: String },
+    /// Emits no host HTML and leaves parsed child elements in place.
+    Empty,
+    /// Leaves the source literal visible and renders parsed child elements.
+    Unhandled,
+}
+
 /// Synchronous host renderer for `Element::Module` nodes.
 pub trait ModuleRenderer: Send + Sync {
     fn render_module(
@@ -207,6 +219,16 @@ pub trait ModuleRenderer: Send + Sync {
     ) -> ModuleRenderOutcome {
         let _ = (module, ctx);
         ModuleRenderOutcome::Unhandled
+    }
+
+    /// Renders only trusted fragments inserted through `HostFragment`.
+    fn render_host_fragment(
+        &self,
+        fragment: &HostFragment<'_>,
+        ctx: &mut ModuleRenderContext<'_>,
+    ) -> HostFragmentOutcome {
+        let _ = (fragment, ctx);
+        HostFragmentOutcome::Unhandled
     }
 }
 

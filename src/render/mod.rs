@@ -45,9 +45,9 @@ pub use self::resource::*;
 
 use self::handle::Handle;
 pub use self::handle::{
-    EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
-    ModuleRenderer, PageExistenceResolver, RenderHandle, ResourcePolicyResolver,
-    UserInfoResolver, wikidot_user_slug,
+    EmbedPolicyOutcome, HostFragmentOutcome, ModuleInvocationId, ModuleRenderContext,
+    ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver, RenderHandle,
+    ResourcePolicyResolver, UserInfoResolver, wikidot_user_slug,
 };
 #[cfg(feature = "html")]
 pub(crate) use self::handle::{LegacyResolverHandle, RenderHandleRef};

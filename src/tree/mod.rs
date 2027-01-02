@@ -749,6 +749,13 @@ impl<'a, 't> ModuleInvocationPlanner<'a, 't> {
         match element {
             Element::Module(module) => {
                 self.push(module, inside_footnote, inside_bibliography);
+                if let Module::HostFragment(fragment) = module.as_ref() {
+                    self.walk_elements(
+                        &fragment.children,
+                        inside_footnote,
+                        inside_bibliography,
+                    );
+                }
             }
             Element::FootnoteBlock {
                 hide,

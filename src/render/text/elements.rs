@@ -91,7 +91,19 @@ pub fn render_element(ctx: &mut TextContext, element: &Element) {
             }
         }
         Element::Module(module) => {
-            if ctx.settings().layout.legacy()
+            if let Module::HostFragment(fragment) = module.as_ref() {
+                ctx.push_str(&fragment.source);
+                if fragment.children.is_empty() {
+                    if let Some(body) = &fragment.body {
+                        ctx.push_str(body);
+                    }
+                } else {
+                    render_elements(ctx, &fragment.children);
+                }
+                if let Some(closing_source) = &fragment.closing_source {
+                    ctx.push_str(closing_source);
+                }
+            } else if ctx.settings().layout.legacy()
                 && let Module::Runtime { name, .. } = module.as_ref()
                 && !Module::is_wikidot_standard_runtime_name(name)
             {
@@ -630,7 +642,9 @@ mod targeted_text_tests {
     use crate::render::Render;
     use crate::render::text::{TextRender, TitleRefs};
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{Bibliography, BibliographyList, PartialElement, SyntaxTree};
+    use crate::tree::{
+        Bibliography, BibliographyList, HostFragment, PartialElement, SyntaxTree,
+    };
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
 
@@ -691,5 +705,61 @@ mod targeted_text_tests {
             ..SyntaxTree::default()
         };
         let _ = TextRender.render(&tree, &info, &settings);
+    }
+
+    #[test]
+    fn host_fragments_keep_authored_source_in_text_rendering() {
+        let info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        let tree = SyntaxTree {
+            elements: vec![
+                HostFragment::block("widget", "[[widget]]")
+                    .with_body("<raw>")
+                    .with_closing_source("[[/widget]]")
+                    .into_element(),
+                HostFragment::block("figure", "[[figure]]")
+                    .with_body("not rendered twice")
+                    .with_children(vec![Element::Text(cow!("child"))])
+                    .with_closing_source("[[/figure]]")
+                    .into_element(),
+                HostFragment::inline("button", "[[button]]")
+                    .without_body()
+                    .into_element(),
+                Element::Module(Box::new(Module::Runtime {
+                    name: cow!("ordinary"),
+                    arguments: Vec::new(),
+                    body: cow!(""),
+                })),
+            ],
+            ..SyntaxTree::default()
+        };
+
+        assert_eq!(
+            TextRender.render(&tree, &info, &settings),
+            "[[widget]]<raw>[[/widget]][[figure]]child[[/figure]][[button]]",
+        );
+
+        let legacy_settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let legacy_tree = SyntaxTree {
+            elements: vec![
+                Element::Module(Box::new(Module::Runtime {
+                    name: cow!("ordinary"),
+                    arguments: Vec::new(),
+                    body: cow!(""),
+                })),
+                Element::Module(Box::new(Module::Runtime {
+                    name: cow!("Pages"),
+                    arguments: Vec::new(),
+                    body: cow!(""),
+                })),
+            ],
+            ..SyntaxTree::default()
+        };
+        assert!(
+            TextRender
+                .render(&legacy_tree, &info, &legacy_settings)
+                .contains("[[module ordinary]] No such module")
+        );
     }
 }

@@ -7390,7 +7390,9 @@ impl<'r, 't> Parser<'r, 't> {
         required_depth: usize,
     ) -> Result<(Cow<'t, str>, Vec<std::ops::Range<usize>>), ParseError> {
         let mut close_scan = self.clone();
-        let _ = (close_scan.current().token == Token::LineBreak).then(|| close_scan.step()).transpose()?.map(|_| ());
+        if close_scan.current().token == Token::LineBreak {
+            close_scan.step()?;
+        }
         let has_close = close_scan.has_native_blockquote_body_end_with_mode(block_rule, required_depth, true);
         if !has_close {
             return Err(self.make_err(ParseErrorKind::RuleFailed));
@@ -7400,9 +7402,11 @@ impl<'r, 't> Parser<'r, 't> {
         let mut runtime_text_ranges: Vec<std::ops::Range<usize>> = Vec::new();
         let mut trailing_line_break_len = 0;
 
-        let _ = (self.current().token == Token::LineBreak).then(|| self.step()).transpose()?.map(|_| ());
+        if self.current().token == Token::LineBreak {
+            self.step()?;
+        }
 
-        'body: loop {
+        loop {
             let mut outer_prepared = self.clone();
             if outer_prepared.prepare_quote_body_line()? != QuoteBodyLineStatus::Prepared
             {
@@ -7415,35 +7419,35 @@ impl<'r, 't> Parser<'r, 't> {
             while !token_is_body_boundary(scan.current().token) {
                 let marker_start = scan.current().span_start();
                 let mut end = scan.clone();
-                let is_matching_end = absolute_depth == required_depth
-                    && end.get_end_block().is_ok_and(|name| {
+                if absolute_depth == required_depth
+                    && let Ok(name) = end.get_end_block()
+                {
                     let name = name.strip_suffix('_').unwrap_or(&name);
-                    block_rule_accepts_end_name(
+                    if block_rule_accepts_end_name(
                         block_rule,
                         name,
                         self.settings().layout.legacy(),
-                    )
-                });
-                if is_matching_end {
-                    if marker_start == content_start {
-                        body.truncate(body.len() - trailing_line_break_len);
-                        let body_end = body.len();
-                        runtime_text_ranges.retain(|range| range.start < body_end);
-                        for range in &mut runtime_text_ranges {
-                            range.end = range.end.min(body_end);
+                    ) {
+                        if marker_start == content_start {
+                            body.truncate(body.len() - trailing_line_break_len);
+                            let body_end = body.len();
+                            runtime_text_ranges.retain(|range| range.start < body_end);
+                            for range in &mut runtime_text_ranges {
+                                range.end = range.end.min(body_end);
+                            }
+                        } else {
+                            self.append_native_blockquote_body_source(
+                                &mut body,
+                                &mut runtime_text_ranges,
+                                content_start..marker_start,
+                            );
                         }
-                    } else {
-                        self.append_native_blockquote_body_source(
-                            &mut body,
-                            &mut runtime_text_ranges,
-                            content_start..marker_start,
-                        );
+                        self.update(&end);
+                        return Ok((Cow::Owned(body), runtime_text_ranges));
                     }
-                    self.update(&end);
-                } else {
-                    scan.step()?;
                 }
-                if is_matching_end { break 'body; }
+
+                scan.step()?;
             }
 
             if scan.current().token != Token::LineBreak {
@@ -7466,7 +7470,6 @@ impl<'r, 't> Parser<'r, 't> {
             self.update(&scan);
             self.step()?;
         }
-        Ok((Cow::Owned(body), runtime_text_ranges))
     }
 
     fn append_native_blockquote_body_source(

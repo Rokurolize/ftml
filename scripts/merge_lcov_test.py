@@ -359,6 +359,101 @@ class MergeLcovTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("not observed (no upload from this run matched the staged report within the polling window)", summary)
 
+    def test_strip_closing_delimiter_lines_drops_non_empty_rs_delimiters_only(self):
+        repo_posix = self.dir.resolve().as_posix()
+        rs_source = (
+            "fn demo(flag: bool) {\n"
+            "    if flag {\n"
+            "        work();\n"
+            "    }\n"
+            "    if flag {\n"
+            "    }\n"
+            "    if flag {\n"
+            "        // comment only\n"
+            "    }\n"
+            "    call(\n"
+            "        arg,\n"
+            "    );\n"
+            "    empty(\n"
+            "    );\n"
+            "    ;\n"
+            "    let x = 1; }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.write("demo.rs", rs_source)
+        self.write("demo.py", "def f():\n    return 1\n}\n")
+        lcov_in = self.write(
+            "raw.lcov",
+            f"SF:{repo_posix}/demo.rs\n"
+            "DA:2,1\nDA:3,1\nDA:4,0\nDA:5,1\nDA:6,0\nDA:7,1\nDA:9,0\n"
+            "DA:11,1\nDA:12,0\nDA:13,1\nDA:14,0\nDA:15,0\nDA:16,1\nDA:17,0\nDA:18,2\n"
+            "end_of_record\n"
+            f"SF:{repo_posix}/demo.py\nDA:3,0\nend_of_record\n"
+            f"SF:{repo_posix}/missing.rs\nDA:1,0\nend_of_record\n",
+        )
+        out_lcov = self.dir / "stripped.lcov"
+        out_xml = self.dir / "stripped.xml"
+        rc = merge_lcov.main(
+            [
+                "--strip-closing-delimiters",
+                "--repo-root",
+                str(self.dir),
+                "--output",
+                str(out_lcov),
+                "--cobertura-out",
+                str(out_xml),
+                str(lcov_in),
+            ]
+        )
+        self.assertEqual(rc, 0)
+        merged = {}
+        merge_lcov.parse_and_merge_file(out_lcov, merged)
+        demo_rs = merged[f"{repo_posix}/demo.rs"]
+        self.assertEqual(
+            sorted(demo_rs.da_hits),
+            [2, 3, 5, 6, 7, 9, 11, 13, 14, 15, 16],
+        )
+        self.assertIn(3, merged[f"{repo_posix}/demo.py"].da_hits)
+        self.assertIn(1, merged[f"{repo_posix}/missing.rs"].da_hits)
+        self.assertEqual(coverage_receipt.parse_lcov(out_lcov), coverage_receipt.parse_cobertura(out_xml))
+
+    def test_strip_closing_delimiter_lines_retains_empty_match_arm_and_sof(self):
+        self.write("edge.rs", "}\nmatch x {\n    A =>\n    }\n}\n")
+        record = merge_lcov.FileRecord("edge.rs")
+        record.da_hits = {1: 0, 4: 0, 5: 0}
+        excluded = merge_lcov.strip_closing_delimiter_lines({"edge.rs": record}, self.dir)
+        self.assertEqual(excluded, 1)
+        self.assertEqual(sorted(record.da_hits), [1, 4])
+
+    def test_strip_closing_delimiter_lines_handles_comment_trivia_after_opener(self):
+        source = (
+            "fn demo(flag: bool) {\n"
+            "    if flag { // trailing note\n"
+            "    }\n"
+            "    if flag {\n"
+            "        /* single-line block comment */\n"
+            "    }\n"
+            "    if flag { /* outer\n"
+            "        /* nested */\n"
+            "        end */\n"
+            "    }\n"
+            "    if flag {\n"
+            "        let url = \"http://example.com\"; // note\n"
+            "    }\n"
+            "}\n"
+        )
+        self.write("trivia.rs", source)
+        record = merge_lcov.FileRecord("trivia.rs")
+        record.da_hits = {3: 0, 6: 0, 10: 0, 13: 0, 14: 0}
+        excluded = merge_lcov.strip_closing_delimiter_lines({"trivia.rs": record}, self.dir)
+        self.assertEqual(excluded, 2)
+        self.assertEqual(sorted(record.da_hits), [3, 6, 10])
+
+    def test_codecov_workflow_strips_closing_delimiters(self):
+        text = (ROOT / ".github" / "workflows" / "codecov.yml").read_text(encoding="utf-8")
+        self.assertIn("--strip-closing-delimiters", text)
+
     def test_codecov_review_job_skips_when_cancelled(self):
         text = (ROOT / ".github" / "workflows" / "codecov.yml").read_text(encoding="utf-8")
         _, _, block = text.partition("  coverage-review:\n")

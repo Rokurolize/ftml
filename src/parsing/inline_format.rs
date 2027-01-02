@@ -82,7 +82,7 @@ impl FormatKind {
 #[derive(Clone, Debug)]
 enum FormatShell<'t> {
     Container {
-        kind: FormatKind,
+        kind: InlineFormatKind,
         ctype: ContainerType,
         attributes: AttributeMap<'t>,
     },
@@ -93,9 +93,17 @@ enum FormatShell<'t> {
 }
 
 impl<'t> FormatShell<'t> {
+    fn from_inline_kind(kind: InlineFormatKind) -> Self {
+        FormatShell::Container {
+            kind,
+            ctype: kind.container_type(),
+            attributes: AttributeMap::new(),
+        }
+    }
+
     fn kind(&self) -> FormatKind {
         match self {
-            FormatShell::Container { kind, .. } => *kind,
+            FormatShell::Container { kind, .. } => format_kind_from_inline(*kind),
             FormatShell::Color { .. } => FormatKind::Color,
         }
     }
@@ -132,36 +140,53 @@ impl<'t> FormatShell<'t> {
     }
 
     fn from_element(element: &Element<'t>) -> Option<Self> {
+        Self::from_element_parts(element).map(|(shell, _)| shell)
+    }
+
+    fn from_element_parts<'a>(
+        element: &'a Element<'t>,
+    ) -> Option<(Self, &'a [Element<'t>])> {
         match element {
             Element::Container(container) => {
                 let kind = kind_from_container(container.ctype())?;
-                Some(FormatShell::Container {
-                    kind,
-                    ctype: container.ctype(),
-                    attributes: container.attributes().clone(),
-                })
+                Some((
+                    FormatShell::Container {
+                        kind,
+                        ctype: container.ctype(),
+                        attributes: container.attributes().clone(),
+                    },
+                    container.elements(),
+                ))
             }
             Element::Color(color) => {
                 let ColorElement {
-                    color, background, ..
+                    color,
+                    background,
+                    elements,
+                    ..
                 } = color.as_ref();
-                Some(FormatShell::Color {
-                    color: color.clone(),
-                    background: *background,
-                })
+                Some((
+                    FormatShell::Color {
+                        color: color.clone(),
+                        background: *background,
+                    },
+                    elements.as_slice(),
+                ))
             }
             _ => None,
         }
     }
 
-    fn into_parts(element: Element<'t>) -> Option<(Self, Vec<Element<'t>>)> {
+    fn into_parts(element: Element<'t>) -> Result<(Self, Vec<Element<'t>>), Element<'t>> {
         match element {
             Element::Container(container) => {
-                let kind = kind_from_container(container.ctype())?;
+                let Some(kind) = kind_from_container(container.ctype()) else {
+                    return Err(Element::Container(container));
+                };
                 let ctype = container.ctype();
                 let attributes = container.attributes().clone();
                 let elements = (*container).into();
-                Some((
+                Ok((
                     FormatShell::Container {
                         kind,
                         ctype,
@@ -177,9 +202,9 @@ impl<'t> FormatShell<'t> {
                     elements,
                     ..
                 } = *color;
-                Some((FormatShell::Color { color, background }, elements))
+                Ok((FormatShell::Color { color, background }, elements))
             }
-            _ => None,
+            element => Err(element),
         }
     }
 }
@@ -329,13 +354,14 @@ pub(crate) fn unwrap_frame_cut_marker_paragraphs(elements: &mut [Element<'_>]) {
 /// the preceding paragraph-safe run already joins. Runs before child
 /// normalization, while a raw `--` still reads as a strike marker.
 fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
-    for index in 0..elements.len() {
-        let Element::Container(paragraph) = &elements[index] else {
+    for index in 0..elements.len().saturating_sub(1) {
+        let (head, tail) = elements.split_at_mut(index + 1);
+        let Element::Container(paragraph) = &mut head[index] else {
             continue;
         };
         if paragraph.ctype() != ContainerType::Paragraph
             || !matches!(
-                elements.get(index + 1),
+                tail.first(),
                 Some(Element::List {
                     wikidot_explicit_block: true,
                     ..
@@ -347,10 +373,6 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
         if !stream_has_pairing_material(paragraph.elements()) {
             continue;
         }
-        let (head, tail) = elements.split_at_mut(index + 1);
-        let Element::Container(paragraph) = &mut head[index] else {
-            unreachable!();
-        };
         let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
         segments.extend(segment_vecs_mut(&mut tail[0]));
         normalize_segments(&mut segments, 0);
@@ -706,12 +728,11 @@ fn deinject_resumed_segment_spaces(elements: &mut Vec<Element<'_>>) {
             .collect();
         for pair in positions.chunks(2) {
             let opener: &Vec<usize> = pair[0];
-            let Some(last) = opener.last() else {
-                unreachable!();
-            };
+            let Some(last) = opener.last() else { continue };
             let next = last + 1;
             let mut path = opener.clone();
-            *path.last_mut().expect("marker path is non-empty") = next;
+            path.pop();
+            path.push(next);
             if is_lone_space_at(elements, &path) {
                 remove_paths.push(path);
             }
@@ -999,16 +1020,40 @@ fn is_scored_no_blank_explicit_list(element: &Element<'_>) -> bool {
     )
 }
 
-fn is_scored_bare_bridge(element: &Element<'_>) -> bool {
-    matches!(
-        element,
+fn scored_bare_bridge<'a, 't>(element: &'a Element<'t>) -> Option<&'a Container<'t>> {
+    match element {
         Element::Container(container)
             if container.ctype() == ContainerType::Span
                 && container
                     .attributes()
                     .get()
-                    .contains_key(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER)
-    )
+                    .contains_key(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER) =>
+        {
+            Some(container)
+        }
+        _ => None,
+    }
+}
+
+fn scored_bare_bridge_mut<'a, 't>(
+    element: &'a mut Element<'t>,
+) -> Option<&'a mut Container<'t>> {
+    match element {
+        Element::Container(container)
+            if container.ctype() == ContainerType::Span
+                && container
+                    .attributes()
+                    .get()
+                    .contains_key(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER) =>
+        {
+            Some(container)
+        }
+        _ => None,
+    }
+}
+
+fn is_scored_bare_bridge(element: &Element<'_>) -> bool {
+    scored_bare_bridge(element).is_some()
 }
 
 fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Element<'t>>) {
@@ -1038,50 +1083,39 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
             let mut segments = segment_vecs_mut(&mut head[index]);
             segments.extend(segment_vecs_mut(&mut tail[0]));
             normalize_segments(&mut segments, 1);
-        } else if current_is_native
-            && elements.get(index + 1).is_some_and(is_scored_bare_bridge)
-        {
-            let bridge_empty = matches!(
-                &elements[index + 1],
-                Element::Container(container) if container.elements().is_empty()
-            );
-            if bridge_empty
-                && matches!(
-                    elements.get(index + 2),
-                    Some(Element::List {
-                        wikidot_explicit_block: false,
-                        ..
-                    })
-                )
+        } else if current_is_native && index + 1 < elements.len() {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            let (bridge_part, following) = tail.split_at_mut(1);
+            let bridge_element = &mut bridge_part[0];
+            if let Some(bridge) = scored_bare_bridge_mut(bridge_element) {
+                if bridge.elements().is_empty() {
+                    if matches!(
+                        following.first(),
+                        Some(Element::List {
+                            wikidot_explicit_block: false,
+                            ..
+                        })
+                    ) {
+                        let mut segments = segment_vecs_mut(&mut head[index]);
+                        segments.extend(segment_vecs_mut(&mut following[0]));
+                        normalize_segments(&mut segments, 1);
+                    }
+                } else {
+                    let mut segments = segment_vecs_mut(&mut head[index]);
+                    segments.push(bridge.elements_mut());
+                    normalize_segments(&mut segments, 1);
+                }
+            }
+        } else if next_is_native {
+            let (head, tail) = elements.split_at_mut(index + 1);
+            if let Some(container) = scored_bare_bridge_mut(&mut head[index])
+                && !container.elements().is_empty()
             {
-                let (head, rest) = elements.split_at_mut(index + 2);
-                let mut segments = segment_vecs_mut(&mut head[index]);
-                segments.extend(segment_vecs_mut(&mut rest[0]));
-                normalize_segments(&mut segments, 1);
-            } else if !bridge_empty {
-                let (head, tail) = elements.split_at_mut(index + 1);
-                let mut segments = segment_vecs_mut(&mut head[index]);
-                let Element::Container(container) = &mut tail[0] else {
-                    unreachable!();
-                };
+                let mut segments = Vec::new();
                 segments.push(container.elements_mut());
+                segments.extend(segment_vecs_mut(&mut tail[0]));
                 normalize_segments(&mut segments, 1);
             }
-        } else if is_scored_bare_bridge(&elements[index])
-            && next_is_native
-            && matches!(
-                &elements[index],
-                Element::Container(container) if !container.elements().is_empty()
-            )
-        {
-            let (head, tail) = elements.split_at_mut(index + 1);
-            let mut segments = Vec::new();
-            let Element::Container(container) = &mut head[index] else {
-                unreachable!();
-            };
-            segments.push(container.elements_mut());
-            segments.extend(segment_vecs_mut(&mut tail[0]));
-            normalize_segments(&mut segments, 1);
         }
     }
     // REFCORR229 #590: absorb separator LineBreak between a literal pipe row
@@ -1116,10 +1150,9 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
                         )
                 })
             {
-                let Element::Container(mut para) = element else {
-                    unreachable!();
-                };
-                let Some(Element::Container(mut bridge)) = iter.next() else {
+                let (Element::Container(mut para), Some(Element::Container(mut bridge))) =
+                    (element, iter.next())
+                else {
                     unreachable!();
                 };
                 let mut combined = Vec::new();
@@ -1434,28 +1467,128 @@ fn normalize_sequence_passes<'t>(
     any_changed
 }
 
-fn sequence_has_inline_repair_material(elements: &[Element<'_>]) -> bool {
-    if elements
-        .iter()
-        .any(|element| !matches!(element, Element::Text(_)))
-    {
-        return true;
+struct TextRun<'t> {
+    parts: Vec<Cow<'t, str>>,
+}
+
+struct TextRunRef<'a> {
+    parts: Vec<&'a str>,
+}
+
+impl<'a> TextRunRef<'a> {
+    fn from_elements(elements: &'a [Element<'_>]) -> Option<Self> {
+        let parts = elements
+            .iter()
+            .map(|element| match element {
+                Element::Text(text) => Some(text.as_ref()),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { parts })
     }
 
+    fn at(elements: &'a [Element<'_>], start: usize) -> Option<(usize, Self)> {
+        if !matches!(elements.get(start), Some(Element::Text(_))) {
+            return None;
+        }
+        let mut end = start + 1;
+        while matches!(elements.get(end), Some(Element::Text(_))) {
+            end += 1;
+        }
+        Some((end, Self::from_elements(&elements[start..end])?))
+    }
+
+    fn joined(&self) -> Cow<'_, str> {
+        if let [text] = self.parts.as_slice() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(self.parts.concat())
+        }
+    }
+
+    fn without_ascii_prefix<'t>(&self, prefix_len: usize) -> Vec<Element<'t>> {
+        let mut remaining = prefix_len;
+        let mut replacement = Vec::new();
+        for value in &self.parts {
+            if remaining == 0 {
+                replacement.push(Element::Text(Cow::Owned((*value).to_owned())));
+            } else if value.len() <= remaining {
+                remaining -= value.len();
+            } else if let Some(tail) = value.get(remaining..) {
+                replacement.push(Element::Text(Cow::Owned(tail.to_owned())));
+                remaining = 0;
+            } else {
+                return self
+                    .parts
+                    .iter()
+                    .map(|value| Element::Text(Cow::Owned((*value).to_owned())))
+                    .collect();
+            }
+        }
+        if remaining != 0 {
+            return self
+                .parts
+                .iter()
+                .map(|value| Element::Text(Cow::Owned((*value).to_owned())))
+                .collect();
+        }
+        replacement
+    }
+}
+
+impl<'t> TextRun<'t> {
+    fn from_run(run: &TextRunRef<'_>) -> Self {
+        Self {
+            parts: run
+                .parts
+                .iter()
+                .map(|text| Cow::Owned((*text).to_owned()))
+                .collect(),
+        }
+    }
+}
+
+struct TextRunMut<'a, 't> {
+    parts: Vec<&'a mut Cow<'t, str>>,
+}
+
+impl<'a, 't> TextRunMut<'a, 't> {
+    fn at(elements: &'a mut [Element<'t>], start: usize) -> Option<(usize, Self)> {
+        if !matches!(elements.get(start), Some(Element::Text(_))) {
+            return None;
+        }
+        let mut end = start + 1;
+        while matches!(elements.get(end), Some(Element::Text(_))) {
+            end += 1;
+        }
+        let parts = elements[start..end]
+            .iter_mut()
+            .filter_map(text_cow_mut)
+            .collect();
+        Some((end, Self { parts }))
+    }
+
+    fn joined(&self) -> String {
+        self.parts.iter().map(|text| &***text).collect()
+    }
+}
+
+fn sequence_has_inline_repair_material(elements: &[Element<'_>]) -> bool {
+    let Some(run) = TextRunRef::from_elements(elements) else {
+        return true;
+    };
     let mut previous = None::<char>;
     let mut before_previous = None::<char>;
-    for (index, element) in elements.iter().enumerate() {
-        let Element::Text(value) = element else {
-            unreachable!("the sequence was checked to be all text");
-        };
-        let value = value.as_ref();
+    for (index, value) in run.parts.iter().enumerate() {
+        let value = *value;
         if matches!(value, "**" | "//" | "__" | "{{" | "}}" | "##") {
             return true;
         }
         if matches!(value, "--" | ",," | "^^") {
-            let next_starts_with_space = elements
+            let next_starts_with_space = run
+                .parts
                 .get(index + 1)
-                .is_some_and(element_starts_with_ascii_space);
+                .is_some_and(|text| text.starts_with(' '));
             if !next_starts_with_space {
                 return true;
             }
@@ -1480,45 +1613,20 @@ fn sequence_has_inline_repair_material(elements: &[Element<'_>]) -> bool {
 fn substitute_number_unit_spaces<'t>(elements: &mut [Element<'t>]) {
     let mut start = 0;
     while start < elements.len() {
-        if !matches!(elements[start], Element::Text(_)) {
+        let Some((end, mut run)) = TextRunMut::at(elements, start) else {
             start += 1;
             continue;
-        }
-        let mut end = start + 1;
-        while end < elements.len() && matches!(elements[end], Element::Text(_)) {
-            end += 1;
-        }
-        if !elements[start..end].iter().any(|element| {
-            matches!(element, Element::Text(text) if text.as_bytes().contains(&b' '))
-        }) {
+        };
+        if !run.parts.iter().any(|text| text.as_bytes().contains(&b' ')) {
             start = end;
             continue;
         }
-        let joined_owned;
-        let joined: &str = if end == start + 1 {
-            let Element::Text(text) = &elements[start] else {
-                unreachable!();
-            };
-            text
-        } else {
-            let mut buf = String::new();
-            for element in &elements[start..end] {
-                let Element::Text(text) = element else {
-                    unreachable!();
-                };
-                buf.push_str(text);
-            }
-            joined_owned = buf;
-            &joined_owned
-        };
-        let positions = crate::preproc::typography::wikidot_nbsp_space_positions(joined);
+        let joined = run.joined();
+        let positions = crate::preproc::typography::wikidot_nbsp_space_positions(&joined);
         if !positions.is_empty() {
             let mut position_iter = positions.into_iter().peekable();
             let mut base = 0usize;
-            for element in &mut elements[start..end] {
-                let Element::Text(text) = element else {
-                    unreachable!();
-                };
+            for text in &mut run.parts {
                 let span_end = base + text.len();
                 let mut local = Vec::new();
                 while let Some(&position) = position_iter.peek() {
@@ -1529,24 +1637,32 @@ fn substitute_number_unit_spaces<'t>(elements: &mut [Element<'t>]) {
                     local.extend(position.checked_sub(base));
                 }
                 if !local.is_empty() {
-                    let mut substituted = String::with_capacity(text.len() + local.len());
-                    let mut last = 0usize;
-                    for position in local {
-                        debug_assert_eq!(text.as_bytes()[position], b' ');
-                        substituted.push_str(&text[last..position]);
-                        substituted.push(
-                            crate::preproc::typography::WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL,
-                        );
-                        last = position + 1;
+                    if let Some(substituted) =
+                        substitute_text_space_positions(text, &local)
+                    {
+                        **text = Cow::Owned(substituted);
                     }
-                    substituted.push_str(&text[last..]);
-                    *text = Cow::Owned(substituted);
                 }
                 base = span_end;
             }
         }
         start = end;
     }
+}
+
+fn substitute_text_space_positions(text: &str, positions: &[usize]) -> Option<String> {
+    let mut substituted = String::with_capacity(text.len() + positions.len());
+    let mut last = 0usize;
+    for &position in positions {
+        if text.as_bytes().get(position) != Some(&b' ') {
+            return None;
+        }
+        substituted.push_str(text.get(last..position)?);
+        substituted.push(crate::preproc::typography::WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL);
+        last = position + 1;
+    }
+    substituted.push_str(text.get(last..)?);
+    Some(substituted)
 }
 
 fn is_suppression_seam(element: &Element<'_>) -> bool {
@@ -1556,14 +1672,10 @@ fn is_suppression_seam(element: &Element<'_>) -> bool {
 fn substitute_ellipses(elements: &mut Vec<Element<'_>>) {
     let mut start = 0;
     while start < elements.len() {
-        if !matches!(elements[start], Element::Text(_)) {
+        let Some((end, run_ref)) = TextRunRef::at(elements, start) else {
             start += 1;
             continue;
-        }
-        let mut end = start + 1;
-        while end < elements.len() && matches!(elements[end], Element::Text(_)) {
-            end += 1;
-        }
+        };
         let touches_seam = elements[..start].last().is_some_and(is_suppression_seam)
             || elements[end..].first().is_some_and(is_suppression_seam);
         if touches_seam
@@ -1574,29 +1686,14 @@ fn substitute_ellipses(elements: &mut Vec<Element<'_>>) {
             start = end;
             continue;
         }
-        let joined_owned;
-        let joined: &str = if end == start + 1 {
-            let Element::Text(text) = &elements[start] else {
-                unreachable!();
-            };
-            text
-        } else {
-            let mut buf = String::new();
-            for element in &elements[start..end] {
-                let Element::Text(text) = element else {
-                    unreachable!();
-                };
-                buf.push_str(text);
-            }
-            joined_owned = buf;
-            &joined_owned
-        };
-        let matches = ellipsis_match_ranges(joined);
+        let joined = run_ref.joined();
+        let matches = ellipsis_match_ranges(&joined);
         if matches.is_empty() {
             start = end;
             continue;
         }
-        let run: Vec<Element> = elements.drain(start..end).collect();
+        let run = TextRun::from_run(&run_ref);
+        elements.drain(start..end);
         let rebuilt = ellipsis_rebuilt_run(run, &matches);
         let rebuilt_len = rebuilt.len();
         elements.splice(start..start, rebuilt).for_each(drop);
@@ -1627,56 +1724,57 @@ fn ellipsis_match_ranges(text: &str) -> Vec<Range<usize>> {
 }
 
 fn ellipsis_rebuilt_run<'t>(
-    run: Vec<Element<'t>>,
+    run: TextRun<'t>,
     matches: &[Range<usize>],
 ) -> Vec<Element<'t>> {
-    let mut spans = Vec::with_capacity(run.len());
+    let mut spans = Vec::with_capacity(run.parts.len());
     let mut base = 0usize;
-    for element in &run {
-        let Element::Text(text) = element else {
-            unreachable!();
-        };
+    for text in &run.parts {
         spans.push(base..base + text.len());
         base += text.len();
     }
 
-    let mut output = Vec::with_capacity(run.len());
+    let mut output = Vec::with_capacity(run.parts.len());
     let mut cursor = 0usize;
     for range in matches {
-        push_ellipsis_gap(&mut output, &run, &spans, cursor..range.start);
+        if !push_ellipsis_gap(&mut output, &run.parts, &spans, cursor..range.start) {
+            return run.parts.into_iter().map(Element::Text).collect();
+        }
         output.push(Element::Text(Cow::Borrowed("\u{2026}")));
         cursor = range.end;
     }
-    push_ellipsis_gap(&mut output, &run, &spans, cursor..base);
+    if !push_ellipsis_gap(&mut output, &run.parts, &spans, cursor..base) {
+        return run.parts.into_iter().map(Element::Text).collect();
+    }
     output
 }
 
 fn push_ellipsis_gap<'t>(
     output: &mut Vec<Element<'t>>,
-    run: &[Element<'t>],
+    run: &[Cow<'t, str>],
     spans: &[Range<usize>],
     gap: Range<usize>,
-) {
+) -> bool {
     if gap.is_empty() {
-        return;
+        return true;
     }
-    for (element, span) in run.iter().zip(spans.iter()) {
+    for (text, span) in run.iter().zip(spans.iter()) {
         let overlap_start = gap.start.max(span.start);
         let overlap_end = gap.end.min(span.end);
         if overlap_start >= overlap_end {
             continue;
         }
-        let Element::Text(text) = element else {
-            unreachable!();
-        };
         if overlap_start == span.start && overlap_end == span.end {
-            output.push(element.clone());
+            output.push(Element::Text(text.clone()));
+        } else if let Some(piece) =
+            text.get(overlap_start - span.start..overlap_end - span.start)
+        {
+            output.push(Element::Text(Cow::Owned(piece.to_owned())));
         } else {
-            output.push(Element::Text(Cow::Owned(
-                text[overlap_start - span.start..overlap_end - span.start].to_owned(),
-            )));
+            return false;
         }
     }
+    true
 }
 
 #[inline]
@@ -1729,9 +1827,9 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             index += 1;
             continue;
         };
-        let Some(inner_shell) = input[inner_index]
+        let Some((inner_shell, children)) = input[inner_index]
             .as_ref()
-            .and_then(FormatShell::from_element)
+            .and_then(FormatShell::from_element_parts)
         else {
             unreachable!();
         };
@@ -1746,10 +1844,6 @@ fn repair_fifo_triples_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             index += 1;
             continue;
         }
-        let Some(children) = input[inner_index].as_ref().and_then(formatter_children)
-        else {
-            unreachable!();
-        };
         let Some(outer_close) = find_text_marker(children, outer_kind.close_marker())
         else {
             output.push(take_element(&mut input, index));
@@ -1917,7 +2011,7 @@ fn repair_trapped_opener_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 
 fn trapped_opener_at(elements: &[Element<'_>], index: usize) -> bool {
     let Some(FormatShell::Container {
-        kind: FormatKind::Strike,
+        kind: InlineFormatKind::Strikethrough,
         attributes,
         ..
     }) = FormatShell::from_element(&elements[index])
@@ -2555,18 +2649,17 @@ fn repair_strike_empty_raw_at_residue_pass<'t>(elements: &mut Vec<Element<'t>>) 
             continue;
         }
 
+        let Some((run_end, run)) = TextRunRef::at(elements, index + 1) else {
+            index += 1;
+            continue;
+        };
         let mut at_count = 0usize;
-        let mut cursor = index + 1;
-        while cursor < elements.len() {
-            let Element::Text(value) = &elements[cursor] else {
-                break;
-            };
+        for value in &run.parts {
             let leading = value.bytes().take_while(|byte| *byte == b'@').count();
             at_count += leading;
             if leading < value.len() {
                 break;
             }
-            cursor += 1;
         }
 
         if at_count != 2 && at_count != 3 {
@@ -2574,20 +2667,8 @@ fn repair_strike_empty_raw_at_residue_pass<'t>(elements: &mut Vec<Element<'t>>) 
             continue;
         }
 
-        let mut remaining = at_count;
-        while remaining > 0 {
-            let Element::Text(value) = &mut elements[index + 1] else {
-                unreachable!("counted `@` bytes came from contiguous text elements");
-            };
-            if value.len() <= remaining {
-                remaining -= value.len();
-                elements.remove(index + 1);
-            } else {
-                let tail = value[remaining..].to_owned();
-                *value = Cow::Owned(tail);
-                remaining = 0;
-            }
-        }
+        let replacement = run.without_ascii_prefix(at_count);
+        elements.splice(index + 1..run_end, replacement);
 
         let (shell, mut children) = FormatShell::into_parts(elements[index].clone())
             .expect("strike container has a shell");
@@ -2759,19 +2840,6 @@ pub(crate) fn monospace_close_split(value: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn script_shell<'t>(kind: FormatKind) -> FormatShell<'t> {
-    let ctype = match kind {
-        FormatKind::Superscript => ContainerType::Superscript,
-        FormatKind::Subscript => ContainerType::Subscript,
-        _ => unreachable!("script shell requested for non-script kind"),
-    };
-    FormatShell::Container {
-        kind,
-        ctype,
-        attributes: AttributeMap::new(),
-    }
-}
-
 fn repair_script_split_close_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
     if !elements.iter().any(|element| {
         matches!(
@@ -2881,25 +2949,25 @@ fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
         return false;
     }
     let mut input = take_elements(elements);
-    let next_superscript = script_pair_candidates(&input, FormatKind::Superscript);
-    let next_subscript = script_pair_candidates(&input, FormatKind::Subscript);
+    let next_superscript = script_pair_candidates(&input, InlineFormatKind::Superscript);
+    let next_subscript = script_pair_candidates(&input, InlineFormatKind::Subscript);
     let mut output = Vec::with_capacity(input.len());
     let mut changed = false;
     let mut index = 0;
 
     while index < input.len() {
-        let kind = match input[index].as_ref() {
-            Some(element) if is_exact_text(element, "^^") => FormatKind::Superscript,
-            Some(element) if is_exact_text(element, ",,") => FormatKind::Subscript,
+        let (kind, candidates) = match input[index].as_ref() {
+            Some(element) if is_exact_text(element, "^^") => {
+                (InlineFormatKind::Superscript, &next_superscript)
+            }
+            Some(element) if is_exact_text(element, ",,") => {
+                (InlineFormatKind::Subscript, &next_subscript)
+            }
             _ => {
                 output.push(take_element(&mut input, index));
                 index += 1;
                 continue;
             }
-        };
-        let candidates = match kind {
-            FormatKind::Superscript => &next_superscript,
-            _ => &next_subscript,
         };
         let Some(InlineSplitClose {
             index: close,
@@ -2917,7 +2985,7 @@ fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
             contents.push(Element::Text(Cow::Owned(prefix)));
         }
         discard_range(&mut input, close..close + 1);
-        output.push(script_shell(kind).build(contents));
+        output.push(FormatShell::from_inline_kind(kind).build(contents));
         if !suffix.is_empty() {
             output.push(Element::Text(Cow::Owned(suffix)));
         }
@@ -2931,7 +2999,7 @@ fn repair_script_pairs_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool {
 
 fn script_pair_candidates(
     input: &[Option<Element<'_>>],
-    kind: FormatKind,
+    kind: InlineFormatKind,
 ) -> Vec<Option<usize>> {
     let marker = kind.close_marker();
     next_matching_indices(input, |index, element| {
@@ -2964,7 +3032,7 @@ fn shed_text_pair_at<'a>(
 fn script_pair_close(
     input: &[Option<Element<'_>>],
     index: usize,
-    kind: FormatKind,
+    kind: InlineFormatKind,
     next_candidates: &[Option<usize>],
 ) -> Option<InlineSplitClose> {
     let next = input.get(index + 1)?.as_ref()?;
@@ -3166,38 +3234,30 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
     let mut index = 1;
 
     while index < elements.len() {
-        let is_scheme_link = match &elements[index] {
+        if let [
+            Element::Text(value),
             Element::Link {
                 link,
                 label,
                 target,
                 ..
-            } => {
-                target.is_none()
-                    && matches!(label.as_ref(), LinkLabel::Url)
-                    && matches!(
-                        link.as_ref(),
-                        LinkLocation::Url(url) if is_wikidot_only_autolink_url(url)
-                    )
-            }
-            _ => false,
-        };
-        let has_star =
-            matches!(&elements[index - 1], Element::Text(value) if value.ends_with('*'));
-        if is_scheme_link
-            && has_star
-            && let Some(Element::Text(value)) = elements.get_mut(index - 1)
+            },
+        ] = &mut elements[index - 1..=index]
+            && target.is_none()
+            && matches!(label.as_ref(), LinkLabel::Url)
+            && matches!(
+                link.as_ref(),
+                LinkLocation::Url(url) if is_wikidot_only_autolink_url(url)
+            )
             && let Some(stripped) = value.strip_suffix('*')
         {
+            let remove_empty_prefix = stripped.is_empty();
+            *target = Some(AnchorTarget::NewTab);
             *value = Cow::Owned(stripped.to_owned());
-            if matches!(&elements[index - 1], Element::Text(value) if value.is_empty()) {
+            if remove_empty_prefix {
                 elements.remove(index - 1);
                 index -= 1;
             }
-            let Element::Link { target, .. } = &mut elements[index] else {
-                unreachable!();
-            };
-            *target = Some(AnchorTarget::NewTab);
             changed = true;
         }
         index += 1;
@@ -4418,11 +4478,12 @@ fn apply_marker_roles<'t>(
     let mut output = Vec::with_capacity(elements.len());
     for element in elements {
         if let Some(expansion) = expansion_of(&element) {
+            let (shell, children) = match FormatShell::into_parts(element) {
+                Ok(parts) => parts,
+                Err(_) => unreachable!("expansion requires a formatter shell"),
+            };
             let open_index = *cursor;
             *cursor += 1;
-            let Some((shell, children)) = FormatShell::into_parts(element) else {
-                unreachable!("expansion requires a formatter shell");
-            };
             let children = apply_marker_roles(children, roles, cursor);
             let close_index = *cursor;
             *cursor += 1;
@@ -4537,13 +4598,13 @@ fn expansion_of(element: &Element<'_>) -> Option<Expansion> {
         && !subtree_has_barrier(element)
     {
         match kind_from_container(container.ctype()) {
-            Some(FormatKind::Bold) => {
+            Some(InlineFormatKind::Bold) => {
                 return Some(Expansion::Format(InlineFormatKind::Bold));
             }
-            Some(FormatKind::Italics) => {
+            Some(InlineFormatKind::Italics) => {
                 return Some(Expansion::Format(InlineFormatKind::Italics));
             }
-            Some(FormatKind::Underline) => {
+            Some(InlineFormatKind::Underline) => {
                 return Some(Expansion::Format(InlineFormatKind::Underline));
             }
             _ => {}
@@ -4566,26 +4627,7 @@ fn expansion_of(element: &Element<'_>) -> Option<Expansion> {
             if !container.attributes().get().is_empty() {
                 return None;
             }
-            match kind_from_container(container.ctype())? {
-                FormatKind::Bold => Some(Expansion::Format(InlineFormatKind::Bold)),
-                FormatKind::Italics => Some(Expansion::Format(InlineFormatKind::Italics)),
-                FormatKind::Underline => {
-                    Some(Expansion::Format(InlineFormatKind::Underline))
-                }
-                FormatKind::Subscript => {
-                    Some(Expansion::Format(InlineFormatKind::Subscript))
-                }
-                FormatKind::Superscript => {
-                    Some(Expansion::Format(InlineFormatKind::Superscript))
-                }
-                FormatKind::Monospace => {
-                    Some(Expansion::Format(InlineFormatKind::Monospace))
-                }
-                FormatKind::Strike => {
-                    Some(Expansion::Format(InlineFormatKind::Strikethrough))
-                }
-                FormatKind::Color => unreachable!(),
-            }
+            Some(Expansion::Format(kind_from_container(container.ctype())?))
         }
         _ => None,
     }
@@ -5130,10 +5172,7 @@ fn pair_color_markers<'t>(
                 // Empty color pair crossing an item boundary: live consumes
                 // both markers and renders nothing (unlike the same-item
                 // empty body, which stays literal).
-                let head_kind = pending.take().expect("checked above").2;
-                let ColorHead::Literal(..) = head_kind else {
-                    unreachable!("literal head checked above")
-                };
+                pending = None;
                 if roles[head].is_none() && roles[index].is_none() {
                     for slot in &mut roles[head..=index] {
                         *slot = Some(PairRole::Drop);
@@ -5197,7 +5236,8 @@ fn repair_crossed_dash_shell_boundary_pass<'t>(elements: &mut Vec<Element<'t>>) 
     fn boundary_shell(element: &Element<'_>) -> bool {
         matches!(
             FormatShell::from_element(element),
-            Some(FormatShell::Container { kind, .. }) if kind != FormatKind::Strike
+            Some(FormatShell::Container { kind, .. })
+                if kind != InlineFormatKind::Strikethrough
         )
     }
 
@@ -5226,11 +5266,7 @@ fn repair_crossed_dash_shell_boundary_pass<'t>(elements: &mut Vec<Element<'t>>) 
             continue;
         }
 
-        let mut strike = strike_shell();
-        let FormatShell::Container { attributes, .. } = &mut strike else {
-            unreachable!();
-        };
-        attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
+        let strike = strike_shell_with_retained_control();
         first_children.push(strike.build(Vec::new()));
         if second_children.is_empty()
             && let FormatShell::Container { attributes, .. } = &mut second_shell
@@ -5264,8 +5300,7 @@ fn strip_cross_boundary_dash_open(elements: &mut Vec<Element<'_>>) -> bool {
     if before.contains("---") || before.matches("--").count() % 2 == 1 {
         return false;
     }
-    strip_trailing_dash_marker(elements);
-    true
+    strip_trailing_dash_marker(elements)
 }
 
 fn strip_cross_boundary_dash_close(elements: &mut Vec<Element<'_>>) -> bool {
@@ -5275,35 +5310,39 @@ fn strip_cross_boundary_dash_close(elements: &mut Vec<Element<'_>>) -> bool {
     if !value.starts_with("--") || value.starts_with("---") {
         return false;
     }
-    strip_leading_dash_marker(elements);
-    true
+    strip_leading_dash_marker(elements)
 }
 
-fn strip_trailing_dash_marker(elements: &mut Vec<Element<'_>>) {
+fn strip_trailing_dash_marker(elements: &mut Vec<Element<'_>>) -> bool {
     let Some(Element::Text(value)) = elements.last_mut() else {
-        unreachable!("checked by caller");
+        return false;
     };
-    let rest = value
-        .strip_suffix("--")
-        .expect("checked dash suffix")
-        .to_owned();
+    let Some(rest) = value.strip_suffix("--") else {
+        return false;
+    };
+    let rest = rest.to_owned();
     if rest.is_empty() {
         elements.pop();
     } else {
         *value = Cow::Owned(rest);
     }
+    true
 }
 
-fn strip_leading_dash_marker(elements: &mut Vec<Element<'_>>) {
+fn strip_leading_dash_marker(elements: &mut Vec<Element<'_>>) -> bool {
     let Some(Element::Text(value)) = elements.first_mut() else {
-        unreachable!("checked by caller");
+        return false;
     };
-    let rest = value[2..].to_owned();
+    let Some(rest) = value.strip_prefix("--") else {
+        return false;
+    };
+    let rest = rest.to_owned();
     if rest.is_empty() {
         elements.remove(0);
     } else {
         *value = Cow::Owned(rest);
     }
+    true
 }
 
 const DASH_ATOM_CHAR: char = '\u{1}';
@@ -6261,12 +6300,25 @@ fn expand_dash_strike_container<'t>(
 }
 
 fn dash_flatten_shell<'t>(element: &Element<'t>) -> Option<FormatShell<'t>> {
-    if let Element::Container(container) = element
-        && !container.attributes().get().is_empty()
-    {
-        return None;
-    }
-    let shell = FormatShell::from_element(element)?;
+    dash_flatten_shell_parts(element).map(|(shell, _)| shell)
+}
+
+fn dash_flatten_shell_parts<'a, 't>(
+    element: &'a Element<'t>,
+) -> Option<(FormatShell<'t>, &'a [Element<'t>])> {
+    let (shell, children) = match element {
+        Element::Container(container) => {
+            if !container.attributes().get().is_empty() {
+                return None;
+            }
+            (FormatShell::from_element(element)?, container.elements())
+        }
+        Element::Color(color) => {
+            let ColorElement { elements, .. } = color.as_ref();
+            (FormatShell::from_element(element)?, elements.as_slice())
+        }
+        _ => return None,
+    };
     if shell.kind() == FormatKind::Strike {
         return None;
     }
@@ -6289,24 +6341,13 @@ fn dash_flatten_shell<'t>(element: &Element<'t>) -> Option<FormatShell<'t>> {
     if !has_dash_material || subtree_has_barrier(element) {
         return None;
     }
-    Some(shell)
+    Some((shell, children))
 }
 
 fn dash_flatten_edge<'t>(shell: &FormatShell<'t>, open: bool) -> Element<'t> {
     match shell {
         FormatShell::Container { kind, .. } => {
-            let kind = match kind {
-                FormatKind::Bold => InlineFormatKind::Bold,
-                FormatKind::Italics => InlineFormatKind::Italics,
-                FormatKind::Underline => InlineFormatKind::Underline,
-                FormatKind::Strike => InlineFormatKind::Strikethrough,
-                FormatKind::Subscript => InlineFormatKind::Subscript,
-                FormatKind::Superscript => InlineFormatKind::Superscript,
-                FormatKind::Monospace => InlineFormatKind::Monospace,
-                FormatKind::Color => {
-                    unreachable!("container shells never hold the color kind")
-                }
-            };
+            let kind = *kind;
             Element::Partial(if open {
                 PartialElement::InlineFormatOpen(kind)
             } else {
@@ -6408,15 +6449,7 @@ fn expand_dash_format_container<'t>(
 ) -> Option<usize> {
     let container_index = scan.end;
     let container = input.get(container_index).and_then(Option::as_ref)?;
-    let shell = dash_flatten_shell(container)?;
-    let children: &[Element<'t>] = match container {
-        Element::Container(container) => container.elements(),
-        Element::Color(color) => {
-            let ColorElement { elements, .. } = color.as_ref();
-            elements
-        }
-        _ => unreachable!(),
-    };
+    let (shell, children) = dash_flatten_shell_parts(container)?;
     let child_stream = dash_flatten_scan(children)?;
     let continuation = build_dash_scan(
         &|element_index| {
@@ -6621,11 +6654,10 @@ fn next_crossed_indices(
     let mut next = [None; FORMAT_KIND_COUNT];
     for index in (0..elements.len()).rev() {
         result[index] = next;
-        let Some(inner_shell) = FormatShell::from_element(&elements[index]) else {
+        let Some((inner_shell, children)) =
+            FormatShell::from_element_parts(&elements[index])
+        else {
             continue;
-        };
-        let Some(children) = formatter_children(&elements[index]) else {
-            unreachable!();
         };
         for outer_kind in FormatKind::ALL {
             if outer_kind == inner_shell.kind() {
@@ -6712,31 +6744,30 @@ pub(crate) fn lower_wikidot_root_dash_runs(elements: &mut Vec<Element<'_>>) {
 }
 
 fn unwrap_wikidot_bare_color_ol_lead_paragraphs(elements: &mut Vec<Element<'_>>) {
-    let mut unwrap_indices = Vec::new();
+    let mut unwrap_paragraphs = Vec::new();
     for index in 0..elements.len() {
         let Element::List { attributes, .. } = &mut elements[index] else {
             continue;
         };
         if attributes
             .remove(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER)
-            .is_some()
-            && index > 0
-            && matches!(
-                &elements[index - 1],
-                Element::Container(paragraph)
-                    if paragraph.ctype() == ContainerType::Paragraph
-                        && paragraph.attributes().get().is_empty()
-            )
+            .is_none()
+            || index == 0
         {
-            unwrap_indices.push(index - 1);
+            continue;
         }
-    }
-    for index in unwrap_indices.into_iter().rev() {
-        let Element::Container(mut paragraph) = elements.remove(index) else {
-            unreachable!();
+        let Element::Container(paragraph) = &mut elements[index - 1] else {
+            continue;
         };
-        let mut inner = Vec::new();
-        inner.append(paragraph.elements_mut());
+        if paragraph.ctype() != ContainerType::Paragraph
+            || !paragraph.attributes().get().is_empty()
+        {
+            continue;
+        }
+        unwrap_paragraphs.push((index - 1, mem::take(paragraph.elements_mut())));
+    }
+    for (index, inner) in unwrap_paragraphs.into_iter().rev() {
+        elements.remove(index);
         elements.splice(index..index, inner);
     }
 }
@@ -6873,13 +6904,21 @@ fn outer_candidate<'t>(
         return None;
     }
     let simple = match marker {
-        "**" => Some((FormatKind::Bold, ContainerType::Bold, "**")),
-        "//" => Some((FormatKind::Italics, ContainerType::Italics, "//")),
-        "__" => Some((FormatKind::Underline, ContainerType::Underline, "__")),
-        "--" => Some((FormatKind::Strike, ContainerType::Strikethrough, "--")),
-        ",," => Some((FormatKind::Subscript, ContainerType::Subscript, ",,")),
-        "^^" => Some((FormatKind::Superscript, ContainerType::Superscript, "^^")),
-        "{{" => Some((FormatKind::Monospace, ContainerType::Monospace, "{{")),
+        "**" => Some((InlineFormatKind::Bold, ContainerType::Bold, "**")),
+        "//" => Some((InlineFormatKind::Italics, ContainerType::Italics, "//")),
+        "__" => Some((InlineFormatKind::Underline, ContainerType::Underline, "__")),
+        "--" => Some((
+            InlineFormatKind::Strikethrough,
+            ContainerType::Strikethrough,
+            "--",
+        )),
+        ",," => Some((InlineFormatKind::Subscript, ContainerType::Subscript, ",,")),
+        "^^" => Some((
+            InlineFormatKind::Superscript,
+            ContainerType::Superscript,
+            "^^",
+        )),
+        "{{" => Some((InlineFormatKind::Monospace, ContainerType::Monospace, "{{")),
         _ => None,
     };
     if let Some((kind, ctype, literal_marker)) = simple {
@@ -6937,32 +6976,46 @@ fn formatter_children<'a, 't>(element: &'a Element<'t>) -> Option<&'a [Element<'
     }
 }
 
-fn kind_from_container(ctype: ContainerType) -> Option<FormatKind> {
+fn kind_from_container(ctype: ContainerType) -> Option<InlineFormatKind> {
     match ctype {
-        ContainerType::Bold => Some(FormatKind::Bold),
-        ContainerType::Italics => Some(FormatKind::Italics),
-        ContainerType::Underline => Some(FormatKind::Underline),
-        ContainerType::Strikethrough => Some(FormatKind::Strike),
-        ContainerType::Subscript => Some(FormatKind::Subscript),
-        ContainerType::Superscript => Some(FormatKind::Superscript),
-        ContainerType::Monospace => Some(FormatKind::Monospace),
+        ContainerType::Bold => Some(InlineFormatKind::Bold),
+        ContainerType::Italics => Some(InlineFormatKind::Italics),
+        ContainerType::Underline => Some(InlineFormatKind::Underline),
+        ContainerType::Strikethrough => Some(InlineFormatKind::Strikethrough),
+        ContainerType::Subscript => Some(InlineFormatKind::Subscript),
+        ContainerType::Superscript => Some(InlineFormatKind::Superscript),
+        ContainerType::Monospace => Some(InlineFormatKind::Monospace),
         _ => None,
     }
 }
 
-fn monospace_shell<'t>() -> FormatShell<'t> {
-    FormatShell::Container {
-        kind: FormatKind::Monospace,
-        ctype: ContainerType::Monospace,
-        attributes: AttributeMap::new(),
+const fn format_kind_from_inline(kind: InlineFormatKind) -> FormatKind {
+    match kind {
+        InlineFormatKind::Bold => FormatKind::Bold,
+        InlineFormatKind::Italics => FormatKind::Italics,
+        InlineFormatKind::Underline => FormatKind::Underline,
+        InlineFormatKind::Superscript => FormatKind::Superscript,
+        InlineFormatKind::Subscript => FormatKind::Subscript,
+        InlineFormatKind::Strikethrough => FormatKind::Strike,
+        InlineFormatKind::Monospace => FormatKind::Monospace,
     }
 }
 
+fn monospace_shell<'t>() -> FormatShell<'t> {
+    FormatShell::from_inline_kind(InlineFormatKind::Monospace)
+}
+
 fn strike_shell<'t>() -> FormatShell<'t> {
+    FormatShell::from_inline_kind(InlineFormatKind::Strikethrough)
+}
+
+fn strike_shell_with_retained_control<'t>() -> FormatShell<'t> {
+    let mut attributes = AttributeMap::new();
+    attributes.insert("data-ftml-retain-control-format", Cow::Borrowed(""));
     FormatShell::Container {
-        kind: FormatKind::Strike,
+        kind: InlineFormatKind::Strikethrough,
         ctype: ContainerType::Strikethrough,
-        attributes: AttributeMap::new(),
+        attributes,
     }
 }
 
@@ -7007,6 +7060,13 @@ fn dash_run_len(element: &Element<'_>) -> Option<usize> {
 }
 
 fn text<'a, 't>(element: &'a Element<'t>) -> Option<&'a str> {
+    match element {
+        Element::Text(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn text_cow_mut<'a, 't>(element: &'a mut Element<'t>) -> Option<&'a mut Cow<'t, str>> {
     match element {
         Element::Text(value) => Some(value),
         _ => None,
@@ -7487,10 +7547,46 @@ mod tests {
         }
     }
 
+    fn list_item(children: Vec<Element<'static>>) -> ListItem<'static> {
+        ListItem::Elements {
+            elements: Box::new(children),
+            attributes: AttributeMap::new(),
+        }
+    }
+
+    fn scored_bridge(children: Vec<Element<'static>>) -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_LIST_SCORED_BARE_BRIDGE_MARKER, Cow::Borrowed(""));
+        Element::Container(Box::new(Container::new(
+            ContainerType::Span,
+            children,
+            attributes,
+        )))
+    }
+
+    fn bare_color_lead_list() -> Element<'static> {
+        let mut attributes = AttributeMap::new();
+        attributes.insert(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER, Cow::Borrowed(""));
+        Element::List {
+            ltype: crate::tree::ListType::Bullet,
+            items: Box::new(Vec::new()),
+            attributes,
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        }
+    }
+
     #[test]
     fn targeted_inline_format_shell_and_walk_helpers() {
-        assert!(FormatShell::into_parts(text("plain")).is_none());
-        assert!(FormatShell::into_parts(color_element(vec![text("x")])).is_some());
+        assert!(FormatShell::into_parts(text("plain")).is_err());
+        let unsupported_container =
+            container_element(ContainerType::Paragraph, vec![text("x")]);
+        assert!(matches!(
+            FormatShell::into_parts(unsupported_container),
+            Err(Element::Container(container)) if container.ctype() == ContainerType::Paragraph
+        ));
+        assert!(FormatShell::into_parts(color_element(vec![text("x")])).is_ok());
         assert!(is_rendered_frame_block(&container_element(
             ContainerType::Note,
             Vec::new()
@@ -7569,6 +7665,86 @@ mod tests {
         assert!(!segment_partials_balanced(&[Element::DefinitionList(
             Vec::new()
         )]));
+    }
+
+    #[test]
+    fn inline_format_scored_bridge_and_paragraph_joins() {
+        let bridge = scored_bridge(vec![text("x")]);
+        assert!(scored_bare_bridge(&bridge).is_some());
+        assert!(scored_bare_bridge(&text("x")).is_none());
+        let mut mutable_bridge = scored_bridge(vec![text("x")]);
+        assert!(scored_bare_bridge_mut(&mut mutable_bridge).is_some());
+        assert!(scored_bare_bridge_mut(&mut text("x")).is_none());
+
+        let mut paragraph_and_list = vec![
+            container_element(ContainerType::Paragraph, vec![text("**"), text("x")]),
+            list_element(vec![list_item(vec![text("**")])], true),
+        ];
+        join_paragraph_tail_with_next_explicit_list(&mut paragraph_and_list);
+        assert_eq!(paragraph_and_list.len(), 2);
+
+        let mut native_and_bridge = vec![
+            list_element(vec![list_item(vec![text("**"), text("x")])], false),
+            scored_bridge(vec![text("**"), text("y")]),
+            list_element(vec![list_item(vec![text("z")])], false),
+        ];
+        join_native_list_with_next_scored_explicit_list(&mut native_and_bridge);
+        assert!(!native_and_bridge.iter().any(is_scored_bare_bridge));
+
+        let mut empty_bridge = vec![
+            list_element(vec![list_item(vec![text("a")])], false),
+            scored_bridge(Vec::new()),
+            list_element(vec![list_item(vec![text("b")])], false),
+        ];
+        join_native_list_with_next_scored_explicit_list(&mut empty_bridge);
+        assert!(!empty_bridge.iter().any(is_scored_bare_bridge));
+
+        let mut empty_bridge_before_text = vec![
+            list_element(vec![list_item(vec![text("a")])], false),
+            scored_bridge(Vec::new()),
+            text("tail"),
+        ];
+        join_native_list_with_next_scored_explicit_list(&mut empty_bridge_before_text);
+        assert!(!empty_bridge_before_text.iter().any(is_scored_bare_bridge));
+
+        let mut paragraph_and_bridge = vec![
+            container_element(ContainerType::Paragraph, vec![text("|| row")]),
+            scored_bridge(vec![text("tail")]),
+        ];
+        join_native_list_with_next_scored_explicit_list(&mut paragraph_and_bridge);
+        assert!(matches!(
+            paragraph_and_bridge.first(),
+            Some(Element::Text(_))
+        ));
+    }
+
+    #[test]
+    fn bare_color_lead_only_unwraps_plain_paragraphs() {
+        let mut non_container = vec![text("before"), bare_color_lead_list()];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut non_container);
+        assert_eq!(non_container[0], text("before"));
+        assert!(matches!(
+            &non_container[1],
+            Element::List { attributes, .. }
+                if !attributes.get().contains_key(WIKIDOT_LIST_BARE_COLOR_LEAD_EOF_MARKER)
+        ));
+
+        let mut non_paragraph = vec![
+            container_element(ContainerType::Bold, vec![text("before")]),
+            bare_color_lead_list(),
+        ];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut non_paragraph);
+        assert!(matches!(
+            &non_paragraph[0],
+            Element::Container(container) if container.ctype() == ContainerType::Bold
+        ));
+
+        let mut paragraph = vec![
+            container_element(ContainerType::Paragraph, vec![text("before")]),
+            bare_color_lead_list(),
+        ];
+        unwrap_wikidot_bare_color_ol_lead_paragraphs(&mut paragraph);
+        assert_eq!(paragraph[0], text("before"));
     }
 
     #[test]
@@ -7662,6 +7838,32 @@ mod tests {
 
     #[test]
     fn targeted_inline_format_leading_space_and_ellipsis_helpers() {
+        assert!(TextRunRef::from_elements(&[text("日本語"), text(" text")]).is_some());
+        assert!(
+            TextRunRef::from_elements(&[text("日本語"), Element::LineBreak]).is_none()
+        );
+        let mut non_text_run = [text("日本語"), Element::LineBreak];
+        assert!(TextRunMut::at(&mut non_text_run, 0).is_some());
+        assert!(TextRunMut::at(&mut non_text_run, 1).is_none());
+        assert!(text_cow_mut(&mut non_text_run[0]).is_some());
+        assert!(text_cow_mut(&mut non_text_run[1]).is_none());
+        let single_text = [text("日本語")];
+        let text_run = TextRunRef::from_elements(&single_text).unwrap();
+        assert_eq!(text_run.without_ascii_prefix(0), vec![text("日本語")]);
+        assert_eq!(text_run.without_ascii_prefix(1), vec![text("日本語")]);
+        assert_eq!(text_run.without_ascii_prefix(4), vec![text("日本語")]);
+        assert_eq!(text_run.without_ascii_prefix(10), vec![text("日本語")]);
+
+        assert_eq!(
+            substitute_text_space_positions("12 kg", &[2]),
+            Some(format!(
+                "12{}kg",
+                crate::preproc::typography::WIKIDOT_TYPOGRAPHY_NBSP_SENTINEL
+            ))
+        );
+        assert_eq!(substitute_text_space_positions("12 kg", &[1]), None);
+        assert_eq!(substitute_text_space_positions("12 kg", &[99]), None);
+
         let mut children = vec![text(" --x")];
         assert!(strip_kept_leading_run(&mut children));
         assert_eq!(children, vec![text("--x")]);
@@ -7691,6 +7893,54 @@ mod tests {
         let mut elements = vec![text("a...b")];
         substitute_ellipses(&mut elements);
         assert_eq!(elements.len(), 3);
+        assert_eq!(
+            ellipsis_rebuilt_run(
+                TextRun {
+                    parts: vec![Cow::Owned("日本語".to_owned())],
+                },
+                &[1..2],
+            ),
+            vec![text("日本語")]
+        );
+        assert_eq!(
+            ellipsis_rebuilt_run(
+                TextRun {
+                    parts: vec![Cow::Owned("日本語".to_owned())],
+                },
+                &[0..1],
+            ),
+            vec![text("日本語")]
+        );
+        let mut invalid_gap = Vec::new();
+        assert!(!push_ellipsis_gap(
+            &mut invalid_gap,
+            &[Cow::Borrowed("日本語")],
+            &[0.."日本語".len()],
+            1..2,
+        ));
+        assert!(invalid_gap.is_empty());
+        let mut gap_output = Vec::new();
+        assert!(push_ellipsis_gap(
+            &mut gap_output,
+            &[Cow::Borrowed(""), Cow::Borrowed("a")],
+            &[0..0, 0..1],
+            0..1,
+        ));
+        assert_eq!(gap_output, vec![text("a")]);
+
+        let mut elements = vec![text("日...語"), Element::LineBreak, text(" . . .")];
+        substitute_ellipses(&mut elements);
+        assert_eq!(
+            elements,
+            vec![
+                text("日"),
+                text("…"),
+                text("語"),
+                Element::LineBreak,
+                text(" "),
+                text("…"),
+            ]
+        );
     }
 
     #[test]
@@ -7701,12 +7951,21 @@ mod tests {
         assert!(!repair_strike_empty_raw_at_residue_pass(&mut vec![text(
             "x"
         )]));
+        assert!(!repair_strike_empty_raw_at_residue_pass(&mut vec![
+            strike(vec![Element::Partial(
+                PartialElement::WikidotEmptyInlineOwner
+            )]),
+            Element::LineBreak,
+        ]));
         assert!(!repair_wikidot_scheme_star_pass(&mut vec![text("x")]));
         assert!(!repair_crossed_pass(&mut vec![text("x")]));
         assert!(!repair_fifo_triples_pass(&mut vec![text("x")]));
         assert!(!repair_same_family_pass(&mut vec![text("x")]));
         assert!(!repair_script_split_close_pass(&mut vec![text("x")]));
         assert!(!repair_monospace_link_close_pass(&mut vec![text("x")]));
+
+        let mut trapped = vec![strike(vec![text("**"), text("x")]), text("**")];
+        assert!(repair_trapped_opener_pass(&mut trapped));
 
         let mut elements = vec![text(" a"), text("x")];
         assert!(take_leading_ascii_space(&mut elements));
@@ -7936,7 +8195,7 @@ mod tests {
             &Some(PairRole::Drop),
             Expansion::Format(InlineFormatKind::Bold),
             &FormatShell::Container {
-                kind: FormatKind::Bold,
+                kind: InlineFormatKind::Bold,
                 ctype: ContainerType::Bold,
                 attributes: AttributeMap::new(),
             },
@@ -8014,7 +8273,7 @@ mod tests {
         assert!(repair_crossed_dash_shell_boundary_pass(&mut elements));
 
         let edge = FormatShell::Container {
-            kind: FormatKind::Strike,
+            kind: InlineFormatKind::Strikethrough,
             ctype: ContainerType::Strikethrough,
             attributes: AttributeMap::new(),
         };
@@ -8023,6 +8282,14 @@ mod tests {
             Element::Partial(PartialElement::InlineFormatOpen(
                 InlineFormatKind::Strikethrough
             ))
+        ));
+        let color_edge = FormatShell::Color {
+            color: Cow::Borrowed("red"),
+            background: true,
+        };
+        assert!(matches!(
+            dash_flatten_edge(&color_edge, true),
+            Element::Partial(PartialElement::InlineColorOpen(_, true))
         ));
         assert!(matches!(
             expansion_of(&color_element(vec![text("##")])),
@@ -8469,13 +8736,29 @@ mod tests {
 
     #[test]
     fn targeted_inline_format_color_and_dash_edge_helpers() {
+        assert!(dash_flatten_shell_parts(&text("plain")).is_none());
+        let mut attributes = AttributeMap::new();
+        attributes.insert("data-test", Cow::Borrowed(""));
+        let attributed_container = Element::Container(Box::new(Container::new(
+            ContainerType::Bold,
+            vec![text("--")],
+            attributes,
+        )));
+        assert!(dash_flatten_shell_parts(&attributed_container).is_none());
+        assert!(!strip_trailing_dash_marker(&mut vec![text("x")]));
+        assert!(!strip_trailing_dash_marker(&mut vec![Element::LineBreak]));
+        assert!(!strip_leading_dash_marker(&mut vec![text("x")]));
+        assert!(!strip_leading_dash_marker(&mut vec![Element::LineBreak]));
+        let mut trailing_marker = vec![text("--")];
+        assert!(strip_trailing_dash_marker(&mut trailing_marker));
+        assert!(trailing_marker.is_empty());
         let mut output = Vec::new();
         push_edge_replacement(
             &mut output,
             &None,
             Expansion::Color,
             &FormatShell::Container {
-                kind: FormatKind::Bold,
+                kind: InlineFormatKind::Bold,
                 ctype: ContainerType::Bold,
                 attributes: AttributeMap::new(),
             },

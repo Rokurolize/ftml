@@ -2383,6 +2383,31 @@ mod tests {
     }
 
     #[test]
+    fn unsplit_scored_anchor_unwraps_paragraph_with_terminal_closes() {
+        let mut attrs = AttributeMap::new();
+        attrs.insert_raw(cow!("data-ftml-unsplit-scored-anchor"), cow!(""));
+        attrs.insert_raw(
+            cow!(crate::parsing::inline_scope::WIKIDOT_SCORE_ANCHOR_ATTRIBUTE),
+            cow!(""),
+        );
+        let mut elements = vec![paragraph(vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(attrs, None)),
+            text!("inner"),
+            anchor_close(),
+            anchor_close(),
+        ])];
+
+        lower_wikidot_unsplit_and_distant_scored_anchors(&mut elements);
+
+        assert_eq!(elements.len(), 3);
+        assert!(
+            elements
+                .iter()
+                .all(|element| !matches!(element, Element::Container(_)))
+        );
+    }
+
+    #[test]
     fn unscored_outer_blockquote_inner_scored_lowers_paragraph_shape() {
         let mut scored_attributes = AttributeMap::new();
         scored_attributes.insert(
@@ -2622,6 +2647,21 @@ mod tests {
             Element::Partial(PartialElement::InlineAnchorOpen(literal_attrs, None));
         assert!(inspect_trailing_open_anchor(&[literal_open, text!("x")]).is_none());
         assert!(inspect_trailing_open_anchor(&[unscored_open(), text!("x")]).is_some());
+        assert!(
+            inspect_trailing_open_anchor(&[unscored_open(), unscored_open(), text!("x")])
+                .is_none()
+        );
+        let depth_drop = [
+            container(
+                ContainerType::Blockquote,
+                vec![scored_open(), text!("tail")],
+            ),
+            paragraph(vec![text!("continuation")]),
+        ];
+        assert_eq!(
+            inspect_scored_depth_drop_chain(&depth_drop).map(|(depth, _, _)| depth),
+            Some(1)
+        );
         assert!(
             para_anchor_close_before_continuation(&[
                 text!("a"),
@@ -3092,6 +3132,11 @@ mod tests {
     #[test]
     fn unscored_outer_bq_inner_scored_lowers_case_a_and_b() {
         assert!(!lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut [],
+            &AttributeMap::new(),
+            None,
+        ));
+        assert!(!lower_wikidot_unscored_outer_bq_inner_scored(
             &mut [Element::LineBreak, Element::LineBreak],
             &AttributeMap::new(),
             None,
@@ -3117,6 +3162,31 @@ mod tests {
         ));
         assert!(matches!(
             &pair[1],
+            Element::Container(bq) if bq.elements().len() == 4
+        ));
+
+        let mut bare_pair = vec![
+            paragraph(vec![text!("outer")]),
+            container(
+                ContainerType::Blockquote,
+                vec![
+                    scored_open(),
+                    text!("inner"),
+                    anchor_close(),
+                    container(
+                        ContainerType::Blockquote,
+                        vec![paragraph(vec![text!("child"), anchor_close()])],
+                    ),
+                ],
+            ),
+        ];
+        assert!(lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut bare_pair,
+            &AttributeMap::new(),
+            None,
+        ));
+        assert!(matches!(
+            &bare_pair[1],
             Element::Container(bq) if bq.elements().len() == 4
         ));
 
@@ -3676,6 +3746,35 @@ mod coverage_batch5_scored_anchor_tests {
             Some(Element::Container(c))
                 if matches!(c.elements(), [Element::Anchor { .. }])
         ));
+
+        let table = Element::Table(Box::new(crate::tree::Table {
+            table_type: crate::tree::TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: vec![crate::tree::TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![crate::tree::TableCell {
+                    header: false,
+                    column_span: std::num::NonZeroU32::new(1).unwrap(),
+                    align: None,
+                    attributes: AttributeMap::new(),
+                    elements: vec![Element::Anchor {
+                        elements: Box::new(Vec::new()),
+                        attributes: AttributeMap::new(),
+                        target: None,
+                    }],
+                }],
+            }],
+        }));
+        let mut elements = vec![
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            table,
+            Element::Partial(PartialElement::InlineAnchorOpen(AttributeMap::new(), None)),
+            text!("x"),
+            Element::LineBreak,
+            Element::DefinitionList(Vec::new()),
+        ];
+        lower_wikidot_anchor_table_and_tail_fixes(&mut elements);
+        assert!(matches!(elements.first(), Some(Element::Anchor { .. })));
     }
 
     #[test]

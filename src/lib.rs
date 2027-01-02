@@ -173,8 +173,8 @@ pub mod prelude {
         UrlPolicyOutcome,
     };
     pub use super::render::{
-        EmbedPolicyOutcome, ModuleInvocationId, ModuleRenderContext, ModuleRenderOutcome,
-        ModuleRenderer, PageExistenceResolver, Render, RenderHandle,
+        EmbedPolicyOutcome, HostFragmentOutcome, ModuleInvocationId, ModuleRenderContext,
+        ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver, Render, RenderHandle,
         ResourcePolicyResolver, UserInfoResolver,
     };
     #[cfg(feature = "html")]
@@ -187,7 +187,10 @@ pub mod prelude {
         WikitextMode, WikitextSettings,
     };
     pub use super::tokenizer::{Tokenization, tokenize};
-    pub use super::tree::{Element, ModuleInvocationRef, ResourceRef, SyntaxTree};
+    pub use super::tree::{
+        Element, HostFragment, HostFragmentPlacement, Module, ModuleInvocationRef,
+        ResourceRef, SyntaxTree,
+    };
     pub use super::{
         WikidotParserFunctionOptions, WikidotZeroOperatorPolicy, preprocess,
         resolve_wikidot_parser_functions, resolve_wikidot_parser_functions_with_options,

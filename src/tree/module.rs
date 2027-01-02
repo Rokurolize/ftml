@@ -18,8 +18,8 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-use super::AttributeMap;
 use super::clone::{option_string_to_owned, string_to_owned};
+use super::{AttributeMap, Element};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::num::NonZeroU32;
@@ -30,6 +30,138 @@ use strum_macros::IntoStaticStr;
 pub struct RawModuleArgument<'t> {
     pub name: Cow<'t, str>,
     pub value: Cow<'t, str>,
+}
+
+/// Paragraph placement classification used before rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostFragmentPlacement {
+    /// The node remains safe inside a paragraph.
+    Inline,
+    /// The node owns block placement and breaks paragraph grouping.
+    Block,
+}
+
+/// A trusted caller-inserted render node that preserves source boundaries.
+/// The host must recognize and authorize the source before constructing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostFragment<'t> {
+    /// Host dispatch key for this fragment.
+    pub name: Cow<'t, str>,
+    /// Paragraph placement selected before rendering.
+    pub placement: HostFragmentPlacement,
+    /// Exact opener or inline literal.
+    pub source: Cow<'t, str>,
+    /// Ordered raw arguments; duplicate names are retained.
+    pub arguments: Vec<RawModuleArgument<'t>>,
+    /// Exact body literal, distinct from an absent body and an empty body.
+    pub body: Option<Cow<'t, str>>,
+    /// Exact closing literal, when present.
+    pub closing_source: Option<Cow<'t, str>>,
+    /// Parsed body elements used for nested rendering and host effects.
+    pub children: Vec<Element<'t>>,
+}
+
+impl<'t> HostFragment<'t> {
+    /// Creates a paragraph-safe fragment.
+    pub fn inline(
+        name: impl Into<Cow<'t, str>>,
+        source: impl Into<Cow<'t, str>>,
+    ) -> Self {
+        Self::new(name, HostFragmentPlacement::Inline, source)
+    }
+
+    /// Creates a block fragment that breaks paragraph grouping.
+    pub fn block(name: impl Into<Cow<'t, str>>, source: impl Into<Cow<'t, str>>) -> Self {
+        Self::new(name, HostFragmentPlacement::Block, source)
+    }
+
+    /// Creates a fragment with an explicit paragraph placement and opener literal.
+    pub fn new(
+        name: impl Into<Cow<'t, str>>,
+        placement: HostFragmentPlacement,
+        source: impl Into<Cow<'t, str>>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            placement,
+            source: source.into(),
+            arguments: Vec::new(),
+            body: None,
+            closing_source: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// Appends an ordered raw argument, retaining duplicate names.
+    pub fn with_argument(
+        mut self,
+        name: impl Into<Cow<'t, str>>,
+        value: impl Into<Cow<'t, str>>,
+    ) -> Self {
+        self.arguments.push(RawModuleArgument {
+            name: name.into(),
+            value: value.into(),
+        });
+        self
+    }
+
+    /// Replaces the ordered raw argument list without normalizing duplicates.
+    pub fn with_arguments(mut self, arguments: Vec<RawModuleArgument<'t>>) -> Self {
+        self.arguments = arguments;
+        self
+    }
+
+    /// Stores an exact body literal; an empty body remains distinct from no body.
+    pub fn with_body(mut self, body: impl Into<Cow<'t, str>>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// Leaves the body literal absent.
+    pub fn without_body(mut self) -> Self {
+        self.body = None;
+        self
+    }
+
+    /// Stores the exact closing literal.
+    pub fn with_closing_source(
+        mut self,
+        closing_source: impl Into<Cow<'t, str>>,
+    ) -> Self {
+        self.closing_source = Some(closing_source.into());
+        self
+    }
+
+    /// Supplies already parsed children for nested rendering and effects.
+    pub fn with_children(mut self, children: Vec<Element<'t>>) -> Self {
+        self.children = children;
+        self
+    }
+
+    /// Boxes this fragment under the existing module element payload.
+    pub fn into_element(self) -> Element<'t> {
+        Element::Module(Box::new(Module::HostFragment(self)))
+    }
+
+    /// Copies this fragment and its child tree into owned storage.
+    pub fn to_owned(&self) -> HostFragment<'static> {
+        HostFragment {
+            name: string_to_owned(&self.name),
+            placement: self.placement,
+            source: string_to_owned(&self.source),
+            arguments: self
+                .arguments
+                .iter()
+                .map(RawModuleArgument::to_owned)
+                .collect(),
+            body: self.body.as_ref().map(|body| string_to_owned(body)),
+            closing_source: self
+                .closing_source
+                .as_ref()
+                .map(|source| string_to_owned(source)),
+            children: self.children.iter().map(Element::to_owned).collect(),
+        }
+    }
 }
 
 impl RawModuleArgument<'_> {
@@ -90,6 +222,9 @@ pub enum Module<'t> {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
     },
+
+    /// A caller-inserted host fragment that is never created by parsing or deserialization.
+    HostFragment(HostFragment<'t>),
 
     /// Lists the structure of pages as connected by parenthood.
     ///
@@ -304,6 +439,11 @@ impl Serialize for Module<'_> {
                 arguments,
                 body,
             },
+            Module::HostFragment(_) => {
+                return Err(serde::ser::Error::custom(
+                    "host fragments cannot be serialized",
+                ));
+            }
             Module::PageTree {
                 root,
                 show_root,
@@ -462,7 +602,12 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "WhoInvited",
 ];
 
-impl Module<'_> {
+impl<'t> Module<'t> {
+    /// Wraps a trusted host fragment in the module variant used by the renderers.
+    pub fn host_fragment(fragment: HostFragment<'t>) -> Self {
+        Self::HostFragment(fragment)
+    }
+
     #[inline]
     pub const fn rate() -> Self {
         Self::Rate {
@@ -531,6 +676,7 @@ impl Module<'_> {
                 arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
                 body: string_to_owned(body),
             },
+            Module::HostFragment(fragment) => Module::HostFragment(fragment.to_owned()),
             Module::PageTree {
                 root,
                 show_root,
@@ -551,6 +697,81 @@ impl Module<'_> {
                 arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod host_fragment_tests {
+    use super::*;
+
+    #[test]
+    fn host_fragment_builder_preserves_source_arguments_body_and_children() {
+        let fragment = HostFragment::block("figure", "[[figure align='center']]")
+            .with_arguments(vec![RawModuleArgument {
+                name: Cow::Borrowed("class"),
+                value: Cow::Borrowed("wide"),
+            }])
+            .with_argument("class", "featured")
+            .with_body("caption: 漢字 😀")
+            .with_closing_source("[[/figure]]")
+            .with_children(vec![Element::Text(Cow::Borrowed("inside"))]);
+
+        assert_eq!(fragment.name, "figure");
+        assert_eq!(fragment.placement, HostFragmentPlacement::Block);
+        assert_eq!(fragment.source, "[[figure align='center']]");
+        assert_eq!(fragment.arguments.len(), 2);
+        assert_eq!(fragment.arguments[0].name, "class");
+        assert_eq!(fragment.arguments[0].value, "wide");
+        assert_eq!(fragment.arguments[1].value, "featured");
+        assert_eq!(fragment.body.as_deref(), Some("caption: 漢字 😀"));
+        assert_eq!(fragment.closing_source.as_deref(), Some("[[/figure]]"));
+        assert_eq!(fragment.children, [Element::Text(Cow::Borrowed("inside"))]);
+
+        let module = Module::host_fragment(fragment.clone());
+        assert!(matches!(module, Module::HostFragment(_)));
+        assert_eq!(module.to_owned(), module);
+        let block_element = fragment.clone().into_element();
+        assert!(matches!(block_element, Element::Module(_)));
+        assert!(!block_element.paragraph_safe());
+    }
+
+    #[test]
+    fn host_fragments_are_not_serializable_or_deserializable() {
+        let fragment = HostFragment::inline("timer", "[[timer target=2030]]");
+        let module = Module::host_fragment(fragment);
+
+        assert!(serde_json::to_string(&module).is_err());
+        assert!(
+            serde_json::from_str::<Module<'static>>(
+                r#"{"module":"host-fragment","data":{"name":"timer"}}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn host_fragment_without_body_keeps_body_absent() {
+        let fragment = HostFragment::inline("footnote-ref", "[[footnote 1]]")
+            .with_body("discarded")
+            .without_body();
+        let empty_body =
+            HostFragment::inline("figure-caption", "[[figure]]").with_body("");
+
+        assert_eq!(fragment.placement, HostFragmentPlacement::Inline);
+        assert_eq!(fragment.body, None);
+        assert_eq!(fragment.closing_source, None);
+        assert!(fragment.children.is_empty());
+        assert_eq!(empty_body.body.as_deref(), Some(""));
+        assert_eq!(fragment.to_owned().body, None);
+        assert_eq!(fragment.to_owned().closing_source, None);
+        assert!(fragment.into_element().paragraph_safe());
+    }
+
+    #[test]
+    fn host_fragment_types_are_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+
+        assert_send_sync::<HostFragment<'static>>();
     }
 }
 

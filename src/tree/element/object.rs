@@ -24,9 +24,9 @@ use crate::tree::clone::*;
 use crate::tree::{
     Alignment, AnchorTarget, AttributeMap, BibliographyScopeWrapper, ClearFloat,
     CodeBlock, Container, DateItem, DefinitionListItem, Embed, EmbedVideo, FileSource,
-    FloatAlignment, Gallery, ImageSource, LinkLabel, LinkLocation, LinkType, ListItem,
-    ListType, Module, PartialElement, SocialButtons, StandaloneButton, TabViewItem,
-    Table, VariableMap,
+    FloatAlignment, Gallery, HostFragmentPlacement, ImageSource, LinkLabel, LinkLocation,
+    LinkType, ListItem, ListType, Module, PartialElement, SocialButtons,
+    StandaloneButton, TabViewItem, Table, VariableMap,
 };
 use crate::tree::{
     element_requires_bounded_tree_stack, on_bounded_tree_stack, run_on_bounded_tree_stack,
@@ -596,6 +596,11 @@ impl<'t> Element<'t> {
         mut visit: impl FnMut(&'a [Element<'t>]),
     ) {
         match self {
+            Element::Module(module) => {
+                if let Module::HostFragment(fragment) = module.as_ref() {
+                    visit(&fragment.children);
+                }
+            }
             Element::Container(container) => visit(container.elements()),
             Element::Table(table) => {
                 for row in &table.rows {
@@ -673,6 +678,11 @@ impl<'t> Element<'t> {
         mut visit: impl FnMut(&mut [Element<'t>]),
     ) {
         match self {
+            Element::Module(module) => {
+                if let Module::HostFragment(fragment) = module.as_mut() {
+                    visit(&mut fragment.children);
+                }
+            }
             Element::Container(container) => visit(container.elements_mut()),
             Element::Table(table) => {
                 for row in &mut table.rows {
@@ -772,7 +782,11 @@ impl<'t> Element<'t> {
     pub fn paragraph_safe(&self) -> bool {
         match self {
             Element::Container(container) => container.ctype().paragraph_safe(),
-            Element::Module(_) => false,
+            Element::Module(module) => matches!(
+                module.as_ref(),
+                Module::HostFragment(fragment)
+                    if fragment.placement == HostFragmentPlacement::Inline
+            ),
             Element::Text(_)
             | Element::LiteralText(_)
             | Element::Raw(_)
@@ -1442,7 +1456,7 @@ mod targeted_tests {
     use crate::data::PageInfo;
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
-    use crate::tree::{RubyText, SourceSha256, Tab};
+    use crate::tree::{HostFragment, RubyText, SourceSha256, Tab};
 
     fn exercise<'t>(element: &mut Element<'t>) {
         let _name = element.name();
@@ -1459,7 +1473,7 @@ mod targeted_tests {
     }
 
     #[test]
-    fn element_names_paragraph_safety_and_child_visits_cover_variants() {
+    fn host_fragments_and_modules_cover_element_helpers() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         let source = "[[module Rate]]\n@<angle>@\n[[email test@example.com]]x[[/email]]\n\
@@ -1547,6 +1561,16 @@ mod targeted_tests {
             .unwrap(),
         );
         exercise(&mut gallery);
+        let mut host_fragment = HostFragment::block("figure", "[[figure]]")
+            .with_children(vec![Element::Text(cow!("child"))])
+            .into_element();
+        exercise(&mut host_fragment);
+        let mut ordinary_module = Element::Module(Box::new(Module::Runtime {
+            name: cow!("ordinary"),
+            arguments: Vec::new(),
+            body: cow!(""),
+        }));
+        exercise(&mut ordinary_module);
     }
 
     #[test]

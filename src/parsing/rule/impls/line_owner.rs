@@ -1086,6 +1086,7 @@ fn parse_lost_owner_block<'r, 't>(
     }
 
     let control = match head {
+        BlockHead::Note => None,
         _ if matches!(owner, LineOwner::DefinitionList) => None,
         BlockHead::Div(attributes) => {
             // Live keeps an empty shell only when the authored head carries a
@@ -1107,7 +1108,6 @@ fn parse_lost_owner_block<'r, 't>(
             ))))
         }
         BlockHead::Collapsible(head) => Some(head.into_element(Vec::new())),
-        BlockHead::Note => unreachable!(),
     };
     if matches!(owner, LineOwner::List { .. })
         && lost_div
@@ -1495,32 +1495,76 @@ fn seal_hoisted_bare<'t>(
     }
 }
 
+struct HoistedList<'t> {
+    items: Box<Vec<ListItem<'t>>>,
+    wikidot_explicit_block: bool,
+}
+
 enum HoistedSeq<'t> {
-    List(Box<Element<'t>>),
+    List(HoistedList<'t>),
     Rest(Vec<Element<'t>>),
 }
 
-fn push_hoisted_seq<'t>(out: &mut Vec<HoistedSeq<'t>>, element: Element<'t>) {
+#[derive(Default)]
+struct HoistedSeqBuilder<'t> {
+    parts: Vec<HoistedSeq<'t>>,
+    rest: Vec<Element<'t>>,
+}
+
+impl<'t> HoistedSeqBuilder<'t> {
+    fn push_rest(&mut self, element: Element<'t>) {
+        self.rest.push(element);
+    }
+
+    fn push_list(&mut self, list: HoistedList<'t>) {
+        if !self.rest.is_empty() {
+            self.parts
+                .push(HoistedSeq::Rest(std::mem::take(&mut self.rest)));
+        }
+        self.parts.push(HoistedSeq::List(list));
+    }
+
+    fn flush_rest(&mut self) {
+        if !self.rest.is_empty() {
+            self.parts
+                .push(HoistedSeq::Rest(std::mem::take(&mut self.rest)));
+        }
+    }
+}
+
+fn push_hoisted_seq<'t>(builder: &mut HoistedSeqBuilder<'t>, element: Element<'t>) {
     match element {
-        Element::List { .. } => out.push(HoistedSeq::List(Box::new(element))),
+        Element::List {
+            items,
+            wikidot_explicit_block,
+            ..
+        } => builder.push_list(HoistedList {
+            items,
+            wikidot_explicit_block,
+        }),
         Element::Partial(PartialElement::ListItem(ListItem::Elements {
             elements,
             ..
         })) => {
             for element in elements.into_iter() {
                 crate::work::record_work(1);
-                push_hoisted_seq(out, element);
+                push_hoisted_seq(builder, element);
             }
         }
         Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
-            if matches!(*element, Element::List { .. }) {
-                out.push(HoistedSeq::List(element));
+            if let Element::List {
+                items,
+                wikidot_explicit_block,
+                ..
+            } = *element
+            {
+                builder.push_list(HoistedList {
+                    items,
+                    wikidot_explicit_block,
+                });
             }
         }
-        other => match out.last_mut() {
-            Some(HoistedSeq::Rest(run)) => run.push(other),
-            _ => out.push(HoistedSeq::Rest(vec![other])),
-        },
+        other => builder.push_rest(other),
     }
 }
 
@@ -1565,64 +1609,48 @@ fn collect_hoisted_chunk_item<'t>(
             attributes,
             elements,
         } => {
-            let mut sequence = Vec::new();
+            let mut builder = HoistedSeqBuilder::default();
             for element in elements.into_iter() {
                 crate::work::record_work(1);
-                push_hoisted_seq(&mut sequence, element);
+                push_hoisted_seq(&mut builder, element);
             }
-            if !sequence
-                .iter()
-                .any(|part| matches!(part, HoistedSeq::List(_)))
-            {
-                let elements: Vec<Element<'t>> = sequence
-                    .into_iter()
-                    .flat_map(|part| match part {
-                        HoistedSeq::Rest(run) => run,
-                        HoistedSeq::List(_) => unreachable!("checked lists above"),
-                    })
-                    .collect();
+            if builder.parts.is_empty() {
                 current.push(ListItem::Elements {
                     attributes,
-                    elements: Box::new(elements),
+                    elements: Box::new(builder.rest),
                 });
                 return;
             }
+            builder.flush_rest();
             let mut rest_run: Vec<Element<'t>> = Vec::new();
-            for part in sequence {
+            for part in builder.parts {
                 crate::work::record_work(1);
                 match part {
                     HoistedSeq::List(list) => {
                         seal_hoisted_bare(parts, current, &mut rest_run);
-                        match *list {
-                            Element::List {
-                                items,
-                                wikidot_explicit_block: false,
-                                ..
-                            } => {
-                                if *armed
-                                    || items.iter().any(hoisted_item_contains_collapsible)
-                                {
+                        if !list.wikidot_explicit_block {
+                            if *armed
+                                || list
+                                    .items
+                                    .iter()
+                                    .any(hoisted_item_contains_collapsible)
+                            {
+                                start_new_hoisted_chunk(parts, current);
+                                *armed = true;
+                            }
+                            for sub in list.items.into_iter() {
+                                crate::work::record_work(1);
+                                let frame = hoisted_item_contains_frame(&sub);
+                                collect_hoisted_chunk_item(sub, parts, current, armed);
+                                if frame {
                                     start_new_hoisted_chunk(parts, current);
-                                    *armed = true;
-                                }
-                                for sub in items.into_iter() {
-                                    crate::work::record_work(1);
-                                    let frame = hoisted_item_contains_frame(&sub);
-                                    collect_hoisted_chunk_item(
-                                        sub, parts, current, armed,
-                                    );
-                                    if frame {
-                                        start_new_hoisted_chunk(parts, current);
-                                    }
                                 }
                             }
-                            Element::List { items, .. } => {
-                                for sub in items.into_iter() {
-                                    crate::work::record_work(1);
-                                    collect_hoisted_leaf_items(sub, current);
-                                }
+                        } else {
+                            for sub in list.items.into_iter() {
+                                crate::work::record_work(1);
+                                collect_hoisted_leaf_items(sub, current);
                             }
-                            _ => unreachable!("HoistedSeq::List wraps List"),
                         }
                     }
                     HoistedSeq::Rest(run) => rest_run.extend(run),
@@ -1724,11 +1752,8 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
                     elements: Box::new(rest),
                 });
             }
-            for list in lists {
+            for items in lists {
                 crate::work::record_work(1);
-                let Element::List { items, .. } = list else {
-                    unreachable!("partition_hoisted_elements only pushes List");
-                };
                 for sub in items.into_iter() {
                     crate::work::record_work(1);
                     collect_hoisted_leaf_items(sub, leaves);
@@ -1740,20 +1765,20 @@ fn collect_hoisted_leaf_items<'t>(item: ListItem<'t>, leaves: &mut Vec<ListItem<
 
 fn partition_hoisted_elements<'t>(
     elements: Vec<Element<'t>>,
-    lists: &mut Vec<Element<'t>>,
+    lists: &mut Vec<Box<Vec<ListItem<'t>>>>,
     rest: &mut Vec<Element<'t>>,
 ) {
     for element in elements {
         crate::work::record_work(1);
         match element {
-            Element::List { .. } => lists.push(element),
+            Element::List { items, .. } => lists.push(items),
             Element::Partial(PartialElement::ListItem(ListItem::Elements {
                 elements,
                 ..
             })) => partition_hoisted_elements(*elements, lists, rest),
             Element::Partial(PartialElement::ListItem(ListItem::SubList { element })) => {
-                if let Element::List { .. } = *element {
-                    lists.push(*element);
+                if let Element::List { items, .. } = *element {
+                    lists.push(items);
                 }
             }
             _ => rest.push(element),
@@ -2023,29 +2048,28 @@ fn parse_lost_owner_list_block<'r, 't>(
             elements.pop();
             popped_trailing_break = true;
         }
-        let Some(Element::List {
+        if let Some(Element::List {
             ltype,
             items,
             attributes,
             wikidot_unclosed,
             ..
         }) = elements.first_mut()
-        else {
-            unreachable!("flipped numbered list remains first");
-        };
-        *ltype = ListType::Bullet;
-        *wikidot_unclosed = true;
-        if implied {
-            let score = if scored_head { "scored" } else { "" };
-            attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, cow!(score));
-        }
-        if popped_trailing_break && !scored_head {
-            let mut item_attributes = AttributeMap::new();
-            item_attributes.insert("style", cow!("list-style: none"));
-            items.push(ListItem::Elements {
-                elements: Box::new(vec![Element::LineBreak]),
-                attributes: item_attributes,
-            });
+        {
+            *ltype = ListType::Bullet;
+            *wikidot_unclosed = true;
+            if implied {
+                let score = if scored_head { "scored" } else { "" };
+                attributes.insert(WIKIDOT_IMPLIED_LIST_MARKER, cow!(score));
+            }
+            if popped_trailing_break && !scored_head {
+                let mut item_attributes = AttributeMap::new();
+                item_attributes.insert("style", cow!("list-style: none"));
+                items.push(ListItem::Elements {
+                    elements: Box::new(vec![Element::LineBreak]),
+                    attributes: item_attributes,
+                });
+            }
         }
     }
     parser.update(&candidate);
@@ -2710,7 +2734,7 @@ mod targeted_line_owner_tests {
     use crate::settings::{WikitextMode, WikitextSettings};
     use crate::tree::{
         AttributeMap, CollapsibleElement, Container, ContainerType, Element, ListItem,
-        ListType, PartialElement,
+        ListType, PartialElement, WikidotBlockShell,
     };
 
     fn list(items: Vec<ListItem<'static>>) -> Element<'static> {
@@ -2845,26 +2869,39 @@ mod targeted_line_owner_tests {
         assert!(
             hoisted_split_lists(Element::Text(cow!("x")), ListType::Bullet).is_empty()
         );
-        let mut out = Vec::new();
+        let mut builder = HoistedSeqBuilder::default();
         push_hoisted_seq(
-            &mut out,
+            &mut builder,
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(list(Vec::new())),
             })),
         );
-        assert_eq!(out.len(), 1);
-        let mut out = Vec::new();
+        assert_eq!(builder.parts.len(), 1);
+        let mut builder = HoistedSeqBuilder::default();
         push_hoisted_seq(
-            &mut out,
+            &mut builder,
             Element::Partial(PartialElement::ListItem(ListItem::SubList {
                 element: Box::new(Element::Text(cow!("x"))),
             })),
         );
-        assert!(out.is_empty());
-        let mut out = Vec::new();
-        push_hoisted_seq(&mut out, Element::Text(cow!("x")));
-        push_hoisted_seq(&mut out, Element::Text(cow!("y")));
-        assert_eq!(out.len(), 1);
+        assert!(builder.parts.is_empty());
+        assert!(builder.rest.is_empty());
+        let mut builder = HoistedSeqBuilder::default();
+        push_hoisted_seq(&mut builder, Element::Text(cow!("x")));
+        push_hoisted_seq(&mut builder, Element::Text(cow!("y")));
+        assert!(builder.parts.is_empty());
+        builder.flush_rest();
+        assert_eq!(builder.parts.len(), 1);
+        let mut parts = Vec::new();
+        let mut current = Vec::new();
+        let mut armed = false;
+        collect_hoisted_chunk_item(
+            item(vec![Element::Text(cow!("x"))]),
+            &mut parts,
+            &mut current,
+            &mut armed,
+        );
+        assert_eq!(current.len(), 1);
         assert!(!hoisted_item_contains_frame(&ListItem::SubList {
             element: Box::new(Element::Text(cow!("x"))),
         }));
@@ -2999,6 +3036,107 @@ mod targeted_line_owner_tests {
             ),
             Ok(false)
         );
+    }
+
+    #[test]
+    fn hoisted_chunk_sequence_covers_list_and_explicit_paths() {
+        let mut builder = HoistedSeqBuilder::default();
+        push_hoisted_seq(&mut builder, Element::Text(cow!("a")));
+        push_hoisted_seq(
+            &mut builder,
+            list(vec![item(vec![Element::Text(cow!("b"))])]),
+        );
+        push_hoisted_seq(&mut builder, Element::Text(cow!("c")));
+        assert_eq!(builder.parts.len(), 2);
+        assert_eq!(builder.rest.len(), 1);
+
+        let mut builder = HoistedSeqBuilder::default();
+        push_hoisted_seq(
+            &mut builder,
+            Element::Partial(PartialElement::ListItem(ListItem::Elements {
+                elements: Box::new(vec![
+                    Element::Text(cow!("nested")),
+                    list(vec![item(vec![Element::Text(cow!("inner"))])]),
+                ]),
+                attributes: AttributeMap::new(),
+            })),
+        );
+        assert_eq!(builder.parts.len(), 2);
+        assert!(builder.rest.is_empty());
+
+        let collapsible = || {
+            Element::Collapsible(Box::new(CollapsibleElement {
+                elements: Vec::new(),
+                unfolded_tail_start: None,
+                wikidot_label_spans: Vec::new(),
+                wikidot_bottom_label_spans: None,
+                wikidot_block_open_elements: Vec::new(),
+                attributes: AttributeMap::new(),
+                start_open: false,
+                show_text: None,
+                hide_text: None,
+                show_top: true,
+                show_bottom: true,
+            }))
+        };
+        let frame = || {
+            Element::Partial(PartialElement::WikidotBlockOpen(WikidotBlockShell::Note {
+                head: 0,
+                outer_close_eof: false,
+            }))
+        };
+
+        let mut parts = Vec::new();
+        let mut current = Vec::new();
+        let mut armed = false;
+        collect_hoisted_chunk_item(
+            item(vec![
+                Element::Text(cow!("pre")),
+                list(vec![
+                    item(vec![collapsible()]),
+                    item(vec![frame()]),
+                    item(vec![Element::Text(cow!("leaf"))]),
+                ]),
+                Element::Text(cow!("post")),
+            ]),
+            &mut parts,
+            &mut current,
+            &mut armed,
+        );
+        assert!(armed);
+
+        let mut parts = Vec::new();
+        let mut current = Vec::new();
+        let mut armed = false;
+        collect_hoisted_chunk_item(
+            item(vec![
+                Element::Text(cow!("pre")),
+                list(vec![item(vec![Element::Text(cow!("plain"))])]),
+            ]),
+            &mut parts,
+            &mut current,
+            &mut armed,
+        );
+        assert!(!armed);
+
+        let explicit = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![item(vec![Element::Text(cow!("explicit"))])]),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: true,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let mut parts = Vec::new();
+        let mut current = Vec::new();
+        let mut armed = true;
+        collect_hoisted_chunk_item(
+            item(vec![explicit]),
+            &mut parts,
+            &mut current,
+            &mut armed,
+        );
+        assert!(armed);
     }
 }
 
@@ -3182,6 +3320,57 @@ mod targeted_line_owner_batch5_tests {
                 },
             );
             let _ = Element::LineBreak;
+        }
+    }
+
+    #[test]
+    fn line_owner_batch5_implied_flipped_numbered_list() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        for (source, expected_score, has_trailing_break) in [
+            (
+                "\u{5b}\u{5b}ol]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n",
+                "",
+                true,
+            ),
+            (
+                "\u{5b}\u{5b}ol_]]\n\u{5b}\u{5b}li]]a\u{5b}\u{5b}/li]]\n\u{5b}\u{5b}/ol]]\n",
+                "scored",
+                false,
+            ),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LeftBlock {
+                parser.step().expect("left block");
+            }
+            let lost = try_consume_lost_owner_block(
+                &mut parser,
+                LineOwner::List {
+                    depth: 1,
+                    ltype: ListType::Numbered,
+                },
+            )
+            .expect("parse")
+            .expect("lost list");
+            assert!(lost.hoisted_list);
+            assert_eq!(lost.body.len(), if has_trailing_break { 2 } else { 1 });
+            assert_eq!(
+                matches!(lost.body.get(1), Some(Element::LineBreak)),
+                has_trailing_break
+            );
+            assert!(matches!(
+                lost.body.first(),
+                Some(Element::List {
+                    ltype: ListType::Bullet,
+                    attributes,
+                    wikidot_unclosed: true,
+                    ..
+                }) if attributes
+                    .get()
+                    .get(WIKIDOT_IMPLIED_LIST_MARKER)
+                    .is_some_and(|value| value == expected_score)
+            ));
         }
     }
 

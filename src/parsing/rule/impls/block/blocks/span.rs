@@ -528,13 +528,9 @@ fn parse_fn<'r, 't>(
         paragraph_safe,
     );
 
-    let mut result =
-        success_elements_with_paragraph_safety(paragraph_safe, elements, errors);
-    let Ok(success) = result.as_mut() else {
-        unreachable!("success_elements_with_paragraph_safety always returns Ok");
-    };
+    let mut success = ParseSuccess::new(elements, errors, paragraph_safe);
     success.paragraph_split = paragraph_split;
-    result
+    Ok(success)
 }
 
 fn wikidot_span_has_sufficient_closers<'r, 't>(

@@ -62,25 +62,26 @@ where
     }
 
     let mut output = Vec::with_capacity(elements.len());
-    let mut group = Vec::new();
+    let mut group: Vec<GroupItem<'t>> = Vec::new();
     for element in elements.drain(..) {
-        let is_text = matches!(element, Element::Text(_));
-        let is_suppression = match &element {
-            Element::Delayed(delayed) => classify(delayed)?,
-            _ => false,
-        };
-        if is_text || is_suppression {
-            group.push((element, is_suppression));
-        } else {
-            let suppression_only = flush_group(&mut group, &mut output, apply_typography);
-            if suppression_only
-                && element == Element::LineBreak
-                && output.last() == Some(&Element::LineBreak)
-            {
-                continue;
-            }
-            output.push(element);
+        if let Element::Delayed(delayed) = &element
+            && classify(delayed)?
+        {
+            group.push(GroupItem { text: None });
+            continue;
         }
+        if let Element::Text(text) = element {
+            group.push(GroupItem { text: Some(text) });
+            continue;
+        }
+        let suppression_only = flush_group(&mut group, &mut output, apply_typography);
+        if suppression_only
+            && element == Element::LineBreak
+            && output.last() == Some(&Element::LineBreak)
+        {
+            continue;
+        }
+        output.push(element);
     }
     let suppression_only = flush_group(&mut group, &mut output, apply_typography);
     if apply_typography && suppression_only && output.last() == Some(&Element::LineBreak)
@@ -205,8 +206,12 @@ where
     Ok(())
 }
 
+struct GroupItem<'t> {
+    text: Option<Cow<'t, str>>,
+}
+
 fn flush_group<'t>(
-    group: &mut Vec<(Element<'t>, bool)>,
+    group: &mut Vec<GroupItem<'t>>,
     output: &mut Vec<Element<'t>>,
     apply_typography: bool,
 ) -> bool {
@@ -214,30 +219,32 @@ fn flush_group<'t>(
     if group.is_empty() {
         return false;
     }
-    let has_suppression = group.iter().any(|(_, suppression)| *suppression);
-
+    let has_suppression = group.iter().any(|item| item.text.is_none());
     if !has_suppression {
-        output.extend(group.drain(..).map(|(element, _)| element));
+        output.extend(
+            group
+                .drain(..)
+                .filter_map(|item| item.text)
+                .map(Element::Text),
+        );
         return false;
     }
 
     let mut pieces = Vec::new();
     let mut seams = Vec::new();
     let mut source = String::new();
-    for (element, suppression) in group.drain(..) {
-        if suppression {
-            seams.push(source.len());
-            continue;
+    for item in group.drain(..) {
+        match item.text {
+            None => seams.push(source.len()),
+            Some(text) => {
+                let start = source.len();
+                source.push_str(&text);
+                pieces.push(TextPiece {
+                    range: start..source.len(),
+                    text,
+                });
+            }
         }
-        let Element::Text(text) = element else {
-            unreachable!("suppression groups contain only text and markers");
-        };
-        let start = source.len();
-        source.push_str(&text);
-        pieces.push(TextPiece {
-            range: start..source.len(),
-            text,
-        });
     }
     seams.sort_unstable();
     seams.dedup();
@@ -428,6 +435,18 @@ fn emit_source_range<'t>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_only_group_flushes_without_typography() {
+        let mut group = vec![GroupItem {
+            text: Some(Cow::Borrowed("plain")),
+        }];
+        let mut output = Vec::new();
+
+        assert!(!flush_group(&mut group, &mut output, false));
+        assert_eq!(output, vec![Element::Text(Cow::Borrowed("plain"))]);
+        assert!(group.is_empty());
+    }
 
     #[test]
     fn bound_typography_boundary_is_consumed_like_static_suppression() {

@@ -132,9 +132,7 @@ fn try_fuse_own_line_attempt<'r, 't>(
         let attempt_start = parser.remaining();
         match rule.try_consume(parser) {
             Ok(success) => {
-                if parser.same_pointer(attempt_start) && parser.step().is_err() {
-                    unreachable!();
-                }
+                ensure_own_line_attempt_progress(parser, attempt_start)?;
                 return Some(Ok(success));
             }
             Err(_) => {
@@ -143,6 +141,16 @@ fn try_fuse_own_line_attempt<'r, 't>(
         }
     }
     None
+}
+
+fn ensure_own_line_attempt_progress<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    attempt_start: &'r [ExtractedToken],
+) -> Option<()> {
+    if parser.same_pointer(attempt_start) {
+        parser.step().ok()?;
+    }
+    Some(())
 }
 
 fn line_break<'r, 't>(parser: &mut Parser<'r, 't>) -> ParseResult<'r, 't, Elements<'t>> {
@@ -409,6 +417,26 @@ mod tests {
         parser.step().expect("line break");
         assert_eq!(parser.current().token, Token::LineBreak);
         assert!(!line_break_skipped_for_own_line_block(&mut parser));
+    }
+
+    #[test]
+    fn own_line_attempt_progress_advances_an_unconsumed_marker() {
+        use super::ensure_own_line_attempt_progress;
+        use crate::parsing::{Parser, Token};
+
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let tokenization = crate::tokenize("* item");
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::BulletItem {
+            parser.step().expect("list marker should exist");
+        }
+        let attempt_start = parser.remaining();
+
+        ensure_own_line_attempt_progress(&mut parser, attempt_start)
+            .expect("the input end token follows the list marker");
+
+        assert_eq!(parser.current().token, Token::Whitespace);
     }
 
     #[test]

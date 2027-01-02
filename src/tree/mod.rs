@@ -1443,22 +1443,21 @@ pub(crate) fn wikidot_footnote_separator_space(
 
 pub(crate) fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRenderTier> {
     let mut tiers = vec![FootnoteRenderTier::InsideFooter; contents.len()];
-    let list_positions: Vec<usize> = contents
+    let lists: Vec<(usize, &[ListItem])> = contents
         .iter()
         .enumerate()
-        .filter(|(_, element)| matches!(element, Element::List { .. }))
-        .map(|(index, _)| index)
+        .filter_map(|(index, element)| match element {
+            Element::List { items, .. } => Some((index, items.as_slice())),
+            _ => None,
+        })
         .collect();
-    let Some(frame_order) = list_positions
+    let Some(frame_order) = lists
         .iter()
-        .position(|&index| footnote_list_contains_frame(&contents[index]))
+        .position(|(index, _)| footnote_list_contains_frame(&contents[*index]))
     else {
         return tiers;
     };
-    let frame_index = list_positions[frame_order];
-    let Element::List { items, .. } = &contents[frame_index] else {
-        unreachable!();
-    };
+    let (frame_index, items) = lists[frame_order];
     let close_in_frame =
         items.len() == 1 || items.last().is_some_and(footnote_item_is_bare_marker);
     if close_in_frame {
@@ -1474,7 +1473,7 @@ pub(crate) fn wikidot_footnote_tiers(contents: &[Element]) -> Vec<FootnoteRender
             }
         }
     } else {
-        let Some(&following_index) = list_positions.get(frame_order + 1) else {
+        let Some(&(following_index, _)) = lists.get(frame_order + 1) else {
             return tiers;
         };
         let mut tier = FootnoteRenderTier::InsideFooter;

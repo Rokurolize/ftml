@@ -467,29 +467,26 @@ fn wikidot_format_body_post_list_blank<'r, 't>(
 fn collapse_post_list_break_pair(elements: &mut Vec<Element<'_>>) {
     let mut index = 0;
     while index + 2 < elements.len() {
-        if matches!(
-            &elements[index],
+        let marked = match &elements[index] {
             Element::List {
                 wikidot_explicit_block: true,
+                attributes,
                 ..
-            }
-        ) && elements[index + 1] == Element::LineBreak
-            && elements[index + 2] == Element::LineBreak
-        {
-            let marked = match &elements[index] {
-                Element::List { attributes, .. } => attributes
+            } if elements[index + 1] == Element::LineBreak
+                && elements[index + 2] == Element::LineBreak =>
+            {
+                attributes
                     .get()
-                    .contains_key(crate::tree::WIKIDOT_LIST_POST_BLANK_GAP_MARKER),
-                _ => unreachable!(),
-            };
-            if marked {
-                elements.remove(index + 2);
-            } else {
-                elements.remove(index + 2);
-                elements.remove(index + 1);
+                    .contains_key(crate::tree::WIKIDOT_LIST_POST_BLANK_GAP_MARKER)
             }
-        } else {
-            index += 1;
+            _ => {
+                index += 1;
+                continue;
+            }
+        };
+        elements.remove(index + 2);
+        if !marked {
+            elements.remove(index + 1);
         }
     }
 }

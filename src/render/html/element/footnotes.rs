@@ -391,13 +391,9 @@ fn render_wikidot_footnote_tier(
         match &contents[index] {
             Element::Text(_) => {
                 let mut run = String::new();
-                while index < contents.len()
-                    && tiers[index] == tier
-                    && matches!(contents[index], Element::Text(_))
+                while let Some(Element::Text(text)) =
+                    contents.get(index).filter(|_| tiers[index] == tier)
                 {
-                    let Element::Text(text) = &contents[index] else {
-                        unreachable!();
-                    };
                     run.push_str(text);
                     index += 1;
                 }

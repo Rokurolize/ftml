@@ -162,9 +162,6 @@ fn parse_with_wikidot_boundary<'r, 't>(
                         }
                         WikidotNestedModuleKind::NonEmptyInner => {
                             match wikidot_css_module_boundary(parser) {
-                                Some(CssModuleBoundary::Unclosed) => {
-                                    return ok!(false; ModuleParseOutput::None);
-                                }
                                 Some(CssModuleBoundary::Closed { nested_end_blocks }) => {
                                     let css =
                                         get_css_body_text_after_skipping_end_blocks(
@@ -177,7 +174,9 @@ fn parse_with_wikidot_boundary<'r, 't>(
                                         false,
                                     );
                                 }
-                                None => unreachable!("nested CSS module has boundary"),
+                                Some(CssModuleBoundary::Unclosed) | None => {
+                                    return ok!(false; ModuleParseOutput::None);
+                                }
                             }
                         }
                     }

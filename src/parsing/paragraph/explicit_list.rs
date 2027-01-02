@@ -96,15 +96,12 @@ pub(super) fn wikidot_unscored_explicit_list_bare_lead_at_boundary(
     let consumed = full_text.get(rule_start..after_start).unwrap_or("");
     let rest = full_text.get(after_start..).unwrap_or("");
     let at_eof = rest.bytes().all(|b| b == b'\n');
-    if !before.ends_with('\n') {
+    let Some(before_nl) = before.strip_suffix('\n') else {
         return false;
-    }
+    };
     if consumed.contains("\n\n") || consumed.contains("\r\n\r\n") {
         return false;
     }
-    let Some(before_nl) = before.strip_suffix('\n') else {
-        unreachable!();
-    };
     if before_nl.ends_with('\n') {
         return false;
     }

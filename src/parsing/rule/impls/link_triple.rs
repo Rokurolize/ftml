@@ -265,12 +265,10 @@ fn try_consume_link<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let result = match last.token {
-        Token::RightLink => {
-            build_same(parser, url, label_source, leading_space, authored, target)
-        }
-
-        Token::Pipe | Token::TableColumn => build_separate(
+    let result = if last.token == Token::RightLink {
+        build_same(parser, url, label_source, leading_space, authored, target)
+    } else {
+        build_separate(
             parser,
             rule,
             url,
@@ -280,9 +278,7 @@ fn try_consume_link<'r, 't>(
                 target,
                 double_pipe_separator: last.token == Token::TableColumn,
             },
-        ),
-
-        _ => unreachable!(),
+        )
     };
 
     if spare_openers == 0 {

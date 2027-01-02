@@ -171,9 +171,7 @@ fn quote_ends_block_argument<'r, 't>(parser: &Parser<'r, 't>) -> bool {
         | Token::InputEnd => true,
         Token::Whitespace | Token::LeftComment => {
             let mut probe = parser.clone();
-            if probe.step().is_err() {
-                unreachable!();
-            }
+            probe.step_to_remaining(0);
             let mut saw_key = false;
             loop {
                 match probe.current().token {

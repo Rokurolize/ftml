@@ -320,22 +320,23 @@ fn wikidot_padding_only_space_drops(parser: &Parser<'_, '_>) -> bool {
 }
 
 fn unform_strike_ate_close<'t>(elements: &mut Vec<Element<'t>>) -> bool {
-    let ate_close = matches!(
-        elements.last(),
-        Some(Element::Container(container))
-            if container.ctype() == ContainerType::Strikethrough
-                && container.attributes().get().is_empty()
-                && matches!(
-                    container.elements().last(),
-                    Some(Element::Text(text)) if text.as_ref() == "}}",
-                )
-    );
+    let Some(element) = elements.pop() else {
+        return false;
+    };
+    let Element::Container(strike) = element else {
+        elements.push(element);
+        return false;
+    };
+    let ate_close = strike.ctype() == ContainerType::Strikethrough
+        && strike.attributes().get().is_empty()
+        && matches!(
+            strike.elements().last(),
+            Some(Element::Text(text)) if text.as_ref() == "}}",
+        );
     if !ate_close {
+        elements.push(Element::Container(strike));
         return false;
     }
-    let Some(Element::Container(strike)) = elements.pop() else {
-        unreachable!();
-    };
     let mut children: Vec<Element<'t>> = (*strike).into();
     children.pop();
     elements.push(text!("--"));
@@ -683,6 +684,27 @@ mod targeted_monospace_tests {
         let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
         let html = HtmlRender.render(&tree, &page_info, &settings).body;
         (html, format!("{errors:?}"))
+    }
+
+    #[test]
+    fn unform_strike_ate_close_preserves_nonmatching_and_unforms_matching_containers() {
+        let mut ordinary = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Div,
+            vec![text!("body")],
+            AttributeMap::new(),
+        )))];
+        assert!(!unform_strike_ate_close(&mut ordinary));
+        assert!(
+            matches!(ordinary.last(), Some(Element::Container(container)) if container.ctype() == ContainerType::Div)
+        );
+
+        let mut strike = vec![Element::Container(Box::new(Container::new(
+            ContainerType::Strikethrough,
+            vec![text!("body"), text!("}}")],
+            AttributeMap::new(),
+        )))];
+        assert!(unform_strike_ate_close(&mut strike));
+        assert_eq!(strike, vec![text!("--"), text!("body")]);
     }
 
     #[test]

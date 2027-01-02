@@ -547,6 +547,7 @@ fn parse_owned_on_current_stack_with_source<'t>(
     if settings.layout.legacy()
         && !tokenization.row_conditionals_resolved()
         && !tokenization.has_generated()
+        && !tokenization_has_runtime_text(&tokenization)
     {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -614,11 +615,16 @@ fn parse_owned_inner_with_source<'t>(
     }
     if settings.layout.legacy()
         && let Some((start, end)) = inline_footnoteblock_strip_range(&tokenization)
+        && !footnoteblock_strip_overlaps_runtime_text(&tokenization, start..end)
     {
         let (stripped, remapped) =
             strip_footnoteblock_source_and_tokens(&tokenization, start..end);
+        let mut owned = crate::tokenize(&stripped).with_tokens_remapped_after_removal(
+            &tokenization,
+            start..end,
+            remapped,
+        );
         drop(tokenization);
-        let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
         owned.set_footnote_block_consumed();
         let (tree, errors) = parse_owned_with_depth_retry(
             owned,
@@ -633,13 +639,12 @@ fn parse_owned_inner_with_source<'t>(
     }
     if settings.layout.legacy()
         && let Some((start, end)) = single_bracket_url_footnoteblock_range(&tokenization)
+        && !footnoteblock_strip_overlaps_runtime_text(&tokenization, start..end)
     {
-        let stripped = {
-            let source = tokenization.full_text().inner();
-            format!("{}{}", &source[..start], &source[end..])
-        };
+        let stripped = strip_footnoteblock_source(&tokenization, start..end);
+        let mut owned =
+            tokenize_after_footnoteblock_strip(&stripped, &tokenization, start..end);
         drop(tokenization);
-        let mut owned = crate::tokenize(&stripped);
         if !budget::prepare_rewrite(&owned) {
             return (ParseOutcome::default(), None);
         }
@@ -793,6 +798,7 @@ fn parse_on_current_stack_with_source<'r, 't>(
     if settings.layout.legacy()
         && !tokenization.row_conditionals_resolved()
         && !tokenization.has_generated()
+        && !tokenization_has_runtime_text(tokenization)
     {
         match self::wikidot_iftags::resolve_wikidot_iftags(
             tokenization.full_text().inner(),
@@ -862,6 +868,7 @@ fn parse_on_current_stack_inner_with_source<'r, 't>(
         None => {
             if settings.layout.legacy()
                 && let Some((start, end)) = inline_footnoteblock_strip_range(tokenization)
+                && !footnoteblock_strip_overlaps_runtime_text(tokenization, start..end)
             {
                 return parse_with_stripped_footnoteblock(
                     tokenization,
@@ -876,6 +883,7 @@ fn parse_on_current_stack_inner_with_source<'r, 't>(
             if settings.layout.legacy()
                 && let Some((start, end)) =
                     single_bracket_url_footnoteblock_range(tokenization)
+                && !footnoteblock_strip_overlaps_runtime_text(tokenization, start..end)
             {
                 return parse_with_stripped_single_bracket_footnoteblock(
                     tokenization,
@@ -3353,8 +3361,7 @@ fn strip_footnoteblock_source_and_tokens(
     span: std::ops::Range<usize>,
 ) -> (String, Vec<ExtractedToken>) {
     let std::ops::Range { start, end } = span;
-    let source = tokenization.full_text().inner();
-    let stripped = format!("{}{}", &source[..start], &source[end..]);
+    let stripped = strip_footnoteblock_source(tokenization, start..end);
     let shift = end - start;
     let remapped: Vec<ExtractedToken> = tokenization
         .tokens()
@@ -3378,6 +3385,108 @@ fn strip_footnoteblock_source_and_tokens(
     (stripped, remapped)
 }
 
+fn strip_footnoteblock_source(
+    tokenization: &Tokenization<'_>,
+    range: std::ops::Range<usize>,
+) -> String {
+    let source = tokenization.full_text().inner();
+    format!("{}{}", &source[..range.start], &source[range.end..])
+}
+
+fn tokenize_after_footnoteblock_strip<'t>(
+    stripped: &'t str,
+    tokenization: &Tokenization<'_>,
+    removed: std::ops::Range<usize>,
+) -> Tokenization<'t> {
+    let remap_range = |range: &std::ops::Range<usize>| {
+        if range.end <= removed.start {
+            Some(range.clone())
+        } else if range.start >= removed.end {
+            let removed_len = removed.end - removed.start;
+            Some(range.start - removed_len..range.end - removed_len)
+        } else {
+            None
+        }
+    };
+    let delayed_segments = tokenization
+        .delayed_markers()
+        .values()
+        .filter_map(|marker| match marker {
+            crate::tokenizer::DelayedMarker::Generated(generated) => {
+                let source_range = remap_range(&generated.source_range)?;
+                let mut generated = generated.clone();
+                generated.source_range = source_range;
+                Some((
+                    generated.source_range.clone(),
+                    crate::delayed::InputSegment::generated(generated),
+                ))
+            }
+            crate::tokenizer::DelayedMarker::RuntimeLiteral(range) => {
+                let range = remap_range(range)?;
+                Some((
+                    range.clone(),
+                    crate::delayed::InputSegment::text(
+                        range,
+                        crate::delayed::TextOrigin::RuntimeLiteral,
+                    ),
+                ))
+            }
+            crate::tokenizer::DelayedMarker::RuntimeScalar(range) => {
+                let range = remap_range(range)?;
+                Some((
+                    range.clone(),
+                    crate::delayed::InputSegment::text(
+                        range,
+                        crate::delayed::TextOrigin::RuntimeScalar,
+                    ),
+                ))
+            }
+        })
+        .collect::<Vec<_>>();
+    let rewritten = if delayed_segments.is_empty() {
+        crate::tokenize(stripped)
+    } else {
+        let mut segments = Vec::new();
+        let mut cursor = 0;
+        for (range, segment) in delayed_segments {
+            if cursor < range.start {
+                segments.push(crate::delayed::InputSegment::text(
+                    cursor..range.start,
+                    crate::delayed::TextOrigin::Authored,
+                ));
+            }
+            segments.push(segment);
+            cursor = range.end;
+        }
+        if cursor < stripped.len() {
+            segments.push(crate::delayed::InputSegment::text(
+                cursor..stripped.len(),
+                crate::delayed::TextOrigin::Authored,
+            ));
+        }
+        crate::tokenizer::tokenize_delayed_segments(stripped, &segments)
+    };
+    rewritten.with_state_from(tokenization)
+}
+
+fn tokenization_has_runtime_text(tokenization: &Tokenization<'_>) -> bool {
+    tokenization
+        .tokens()
+        .iter()
+        .any(|token| token.token == Token::RuntimeText)
+}
+
+fn footnoteblock_strip_overlaps_runtime_text(
+    tokenization: &Tokenization<'_>,
+    range: std::ops::Range<usize>,
+) -> bool {
+    tokenization.tokens().iter().any(|token| {
+        token.token == Token::RuntimeText
+            && token.span_start() < range.end
+            && range.start < token.span_end()
+    })
+}
+
 fn parse_with_stripped_footnoteblock<'r, 't>(
     tokenization: &'r Tokenization<'t>,
     span: std::ops::Range<usize>,
@@ -3387,8 +3496,13 @@ fn parse_with_stripped_footnoteblock<'r, 't>(
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
 ) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
-    let (stripped, remapped) = strip_footnoteblock_source_and_tokens(tokenization, span);
-    let mut owned = crate::tokenize(&stripped).with_tokens(remapped);
+    let (stripped, remapped) =
+        strip_footnoteblock_source_and_tokens(tokenization, span.clone());
+    let mut owned = crate::tokenize(&stripped).with_tokens_remapped_after_removal(
+        tokenization,
+        span,
+        remapped,
+    );
     owned.set_footnote_block_consumed();
     let (tree, errors) = parse_and_convert(
         &owned,
@@ -3465,10 +3579,8 @@ fn parse_with_stripped_single_bracket_footnoteblock<'r, 't>(
     max_recursion_depth: usize,
     wikidot_pre_iftags_source: Option<&'r str>,
 ) -> (ParseOutcome<SyntaxTree<'t>>, Option<String>) {
-    let std::ops::Range { start, end } = span;
-    let source = tokenization.full_text().inner();
-    let stripped = format!("{}{}", &source[..start], &source[end..]);
-    let mut owned = crate::tokenize(&stripped);
+    let stripped = strip_footnoteblock_source(tokenization, span.clone());
+    let mut owned = tokenize_after_footnoteblock_strip(&stripped, tokenization, span);
     if !budget::prepare_rewrite(&owned) {
         return (ParseOutcome::default(), None);
     }
@@ -3501,7 +3613,7 @@ fn parse_repaired_tokenization<'r, 't>(
             ExtractedToken::new(token.token, &source[token.span()], token.span())
         })
         .collect();
-    let owned = crate::tokenize(&source).with_tokens(remapped);
+    let owned = crate::tokenize(&source).with_tokens_from(&repaired, remapped);
     let (tree, errors) = parse_and_convert(
         &owned,
         page_info,
@@ -9157,5 +9269,148 @@ mod targeted_batch3d_tests {
             crate::parse_owned(url_fn_tokens, &tagged, &wikidot).into();
         assert_eq!(owned_tree, borrowed_tree);
         assert_eq!(owned_errors, borrowed_errors);
+    }
+}
+
+#[cfg(test)]
+mod runtime_text_rewrite_regressions {
+    use super::*;
+    use crate::delayed::{
+        GeneratedInput, GeneratedKind, InputSegment, SlotId, TextOrigin,
+    };
+    use crate::layout::Layout;
+    use crate::settings::WikitextMode;
+    use std::ops::Range;
+
+    fn tokenization_with_runtime_text<'t>(
+        source: &'t str,
+        ranges: &[Range<usize>],
+    ) -> Tokenization<'t> {
+        let mut segments = Vec::new();
+        let mut cursor = 0;
+        for range in ranges {
+            if cursor < range.start {
+                segments.push(InputSegment::text(
+                    cursor..range.start,
+                    TextOrigin::Authored,
+                ));
+            }
+            segments.push(InputSegment::text(range.clone(), TextOrigin::RuntimeScalar));
+            cursor = range.end;
+        }
+        if cursor < source.len() {
+            segments.push(InputSegment::text(
+                cursor..source.len(),
+                TextOrigin::Authored,
+            ));
+        }
+        crate::tokenizer::tokenize_delayed_segments(source, &segments)
+    }
+
+    #[test]
+    fn runtime_text_survives_single_bracket_footnoteblock_rewrite() {
+        let value = "<img src=x onerror=alert(1)>";
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        let prefix = "runtime prefix";
+
+        for with_url_footnoteblock in [false, true] {
+            let footnoteblock = if with_url_footnoteblock {
+                "[http://example.com[[footnoteblock]] label]\n\n"
+            } else {
+                ""
+            };
+            let source =
+                format!("{prefix}\n\n{footnoteblock}[[html]]\n{value}\n[[/html]]");
+            let prefix_start = source.find(prefix).unwrap();
+            let value_start = source.find(value).unwrap();
+            let ranges = [
+                prefix_start..prefix_start + prefix.len(),
+                value_start..value_start + value.len(),
+            ];
+            let tokenization = tokenization_with_runtime_text(&source, &ranges);
+            let borrowed = crate::parse(&tokenization, &PageInfo::dummy(), &settings);
+            let owned = crate::parse_owned(
+                tokenization_with_runtime_text(&source, &ranges),
+                &PageInfo::dummy(),
+                &settings,
+            );
+            for outcome in [borrowed, owned] {
+                let (tree, errors) = outcome.into();
+                assert!(errors.is_empty(), "{errors:?}");
+                assert_eq!(tree.html_blocks.len(), 1, "{source:?}");
+                assert!(
+                    tree.html_blocks[0].contains("&lt;img src=x onerror=alert(1)&gt;"),
+                    "{:?}",
+                    tree.html_blocks[0]
+                );
+                assert!(!tree.html_blocks[0].contains("<img src=x"));
+            }
+        }
+    }
+
+    #[test]
+    fn stripped_runtime_text_overlaps_leave_the_source_tokenized() {
+        let source = "runtime";
+        let range = 0..source.len();
+        let tokenization =
+            tokenization_with_runtime_text(source, std::slice::from_ref(&range));
+        let rewritten =
+            tokenize_after_footnoteblock_strip("", &tokenization, 0..source.len());
+
+        assert!(
+            rewritten
+                .tokens()
+                .iter()
+                .all(|token| token.token != Token::RuntimeText)
+        );
+    }
+
+    #[test]
+    fn single_bracket_strip_remaps_all_delayed_segments() {
+        let source = "aXbcd";
+        let tokenization = crate::tokenizer::tokenize_delayed_segments(
+            source,
+            &[
+                InputSegment::text(0..1, TextOrigin::RuntimeScalar),
+                InputSegment::text(1..2, TextOrigin::RuntimeLiteral),
+                InputSegment::generated(GeneratedInput {
+                    source_range: 2..3,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(3..4, TextOrigin::RuntimeScalar),
+                InputSegment::text(4..5, TextOrigin::RuntimeLiteral),
+            ],
+        );
+        let mut tokenization = tokenization;
+        tokenization.set_footnote_block_consumed();
+        tokenization.mark_row_conditionals_resolved();
+        let rewritten = tokenize_after_footnoteblock_strip("abcd", &tokenization, 1..2);
+
+        assert!(rewritten.footnote_block_consumed());
+        assert!(rewritten.row_conditionals_resolved());
+        assert!(matches!(
+            rewritten.delayed_markers().get(&0),
+            Some(crate::tokenizer::DelayedMarker::RuntimeScalar(range))
+                if range == &(0..1)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&1),
+            Some(crate::tokenizer::DelayedMarker::Generated(generated))
+                if generated.source_range == (1..2)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&2),
+            Some(crate::tokenizer::DelayedMarker::RuntimeScalar(range))
+                if range == &(2..3)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&3),
+            Some(crate::tokenizer::DelayedMarker::RuntimeLiteral(range))
+                if range == &(3..4)
+        ));
     }
 }

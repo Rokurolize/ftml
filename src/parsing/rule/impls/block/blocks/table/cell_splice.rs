@@ -157,17 +157,16 @@ fn take_text_if<'t>(
     }
 }
 
+struct DivHeadListSplit<'t> {
+    before: Vec<crate::tree::ListItem<'t>>,
+    elements: Vec<Element<'t>>,
+    open_at: usize,
+    rest: Vec<crate::tree::ListItem<'t>>,
+}
+
 fn split_div_head_list_item<'t>(
     items: Vec<crate::tree::ListItem<'t>>,
-) -> Result<
-    (
-        Vec<crate::tree::ListItem<'t>>,
-        Vec<Element<'t>>,
-        usize,
-        Vec<crate::tree::ListItem<'t>>,
-    ),
-    Vec<crate::tree::ListItem<'t>>,
-> {
+) -> Result<DivHeadListSplit<'t>, Vec<crate::tree::ListItem<'t>>> {
     let mut before = Vec::new();
     let mut iter = items.into_iter();
     while let Some(item) = iter.next() {
@@ -177,7 +176,12 @@ fn split_div_head_list_item<'t>(
                     matches!(e, Element::Partial(PartialElement::WikidotBlockOpen(_)))
                 }) =>
             {
-                return Ok((before, *elements, open_at, iter.collect()));
+                return Ok(DivHeadListSplit {
+                    before,
+                    elements: *elements,
+                    open_at,
+                    rest: iter.collect(),
+                });
             }
             other => before.push(other),
         }
@@ -360,7 +364,12 @@ pub(super) fn extract_table_cells<'r, 't>(
                     } else {
                         let mut bare = Vec::new();
                         match split_div_head_list_item(*items) {
-                            Ok((before, mut elements, open_at, rest)) => {
+                            Ok(DivHeadListSplit {
+                                before,
+                                mut elements,
+                                open_at,
+                                rest,
+                            }) => {
                                 bare.extend(before.into_iter().flat_map(|item| {
                                     flatten_list_item(item).into_iter()
                                 }));

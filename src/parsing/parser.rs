@@ -3702,6 +3702,25 @@ impl<'r, 't> Parser<'r, 't> {
         self.full_text
     }
 
+    pub(crate) fn runtime_text_ranges(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let start = self
+            .tokens
+            .partition_point(|token| token.span_end() <= range.start);
+        let mut ranges = Vec::new();
+        for token in &self.tokens[start..] {
+            if token.span_start() >= range.end {
+                break;
+            }
+            crate::work::record_work(1);
+            if token.token == Token::RuntimeText {
+                ranges.push(
+                    token.span_start().max(range.start)..token.span_end().min(range.end),
+                );
+            }
+        }
+        ranges
+    }
+
     #[inline]
     pub(crate) fn token_slice(&self, token: &ExtractedToken) -> &'t str {
         token.slice_in(self.full_text.inner())

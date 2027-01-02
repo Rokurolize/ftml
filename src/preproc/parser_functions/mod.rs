@@ -294,8 +294,8 @@ impl CandidateBudget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ParserFunctionKind {
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParserFunctionKind {
     If,
     IfExpr,
     Expr,
@@ -305,9 +305,9 @@ enum ParserFunctionKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ParserFunctionCandidate {
-    body_start: usize,
-    kind: ParserFunctionKind,
+pub(crate) struct ParserFunctionCandidate {
+    pub(crate) body_start: usize,
+    pub(crate) kind: ParserFunctionKind,
 }
 
 #[derive(Debug)]
@@ -612,7 +612,10 @@ fn recover_unmatched_conditional_prefix(
     }
 }
 
-fn classify_candidate(source: &str, start: usize) -> Option<ParserFunctionCandidate> {
+pub(crate) fn classify_candidate(
+    source: &str,
+    start: usize,
+) -> Option<ParserFunctionCandidate> {
     let bytes = source.as_bytes();
     let name_start = start + "[[#".len();
     let mut name_end = name_start;
@@ -853,7 +856,7 @@ fn is_safe_legacy_payload(payload: &str) -> bool {
     })
 }
 
-fn evaluate_ifexpr_condition(
+pub(crate) fn evaluate_ifexpr_condition(
     raw: &str,
     options: WikidotParserFunctionOptions,
     truncated_utf8_marker: char,
@@ -901,7 +904,7 @@ fn find_syntax_error_offset(prefix: &str, tail: &str) -> Option<usize> {
     prefix.rfind(tail)
 }
 
-fn branch_start_after(bytes: &[u8], sep: usize) -> usize {
+pub(crate) fn branch_start_after(bytes: &[u8], sep: usize) -> usize {
     if bytes.get(sep + 1) == Some(&b' ') {
         sep + 2
     } else {
@@ -909,7 +912,7 @@ fn branch_start_after(bytes: &[u8], sep: usize) -> usize {
     }
 }
 
-fn branch_end_before(bytes: &[u8], sep: usize) -> usize {
+pub(crate) fn branch_end_before(bytes: &[u8], sep: usize) -> usize {
     if sep > 0 && bytes[sep - 1] == b' ' {
         sep - 1
     } else {
@@ -1034,6 +1037,19 @@ fn resolve_expression_candidate(
         ScanResult::Exhausted => return ScanResult::Exhausted,
     };
     let raw = &input.values[candidate.body_start..close_start];
+    match evaluate_expression_text(raw, options, truncated_utf8_marker) {
+        Some(value) => {
+            ScanResult::Found((close_start + 2, FunctionValue::Generated(value)))
+        }
+        None => ScanResult::NotFound,
+    }
+}
+
+pub(crate) fn evaluate_expression_text(
+    raw: &str,
+    options: WikidotParserFunctionOptions,
+    truncated_utf8_marker: char,
+) -> Option<String> {
     let normalized: Cow<'_, str> = if raw.contains(" _\n") {
         Cow::Owned(raw.replace(" _\n", "\n"))
     } else {
@@ -1042,7 +1058,7 @@ fn resolve_expression_candidate(
     let expression = normalized
         .trim_start_matches([' ', '\t'])
         .trim_end_matches([' ', '\t', '\n']);
-    let replacement = if expression.is_empty() {
+    Some(if expression.is_empty() {
         String::new()
     } else if let Some(nl_pos) = expression.find('\n') {
         let prefix = &expression[..nl_pos];
@@ -1060,15 +1076,9 @@ fn resolve_expression_candidate(
     } else {
         match evaluate(expression, options) {
             Ok(value) => format_value(value),
-            Err(error) => {
-                match error.runtime_message_with_marker(truncated_utf8_marker) {
-                    Some(message) => message,
-                    None => return ScanResult::NotFound,
-                }
-            }
+            Err(error) => error.runtime_message_with_marker(truncated_utf8_marker)?,
         }
-    };
-    ScanResult::Found((close_start + 2, FunctionValue::Generated(replacement)))
+    })
 }
 
 fn resolve_empty_candidate(
@@ -1130,7 +1140,7 @@ fn find_bytes(
     ScanResult::NotFound
 }
 
-fn simple_condition(condition: &str) -> bool {
+pub(crate) fn simple_condition(condition: &str) -> bool {
     let authored = condition.strip_suffix(' ').unwrap_or(condition);
     let semantic = condition.trim_matches(' ');
     !authored.is_empty() && semantic != "0" && semantic != "null" && semantic != "false"

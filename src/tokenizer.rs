@@ -32,6 +32,7 @@ pub struct Tokenization<'t> {
     segments: Option<Box<[InputSegment]>>,
     lexed: OnceLock<Lexed>,
     footnote_block_consumed: bool,
+    row_conditionals_resolved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +146,85 @@ impl<'t> Tokenization<'t> {
                 work: 0,
             }),
             footnote_block_consumed: self.footnote_block_consumed,
+            row_conditionals_resolved: self.row_conditionals_resolved,
+        }
+    }
+
+    pub(crate) fn with_tokens_from(
+        &self,
+        source: &Tokenization<'_>,
+        tokens: Vec<ExtractedToken>,
+    ) -> Self {
+        Tokenization {
+            full_text: self.full_text,
+            segments: None,
+            lexed: OnceLock::from(Lexed {
+                tokens,
+                delayed_markers: source.delayed_markers().clone(),
+                work: 0,
+            }),
+            footnote_block_consumed: source.footnote_block_consumed,
+            row_conditionals_resolved: source.row_conditionals_resolved,
+        }
+    }
+
+    pub(crate) fn with_state_from(mut self, source: &Tokenization<'_>) -> Self {
+        self.footnote_block_consumed = source.footnote_block_consumed;
+        self.row_conditionals_resolved = source.row_conditionals_resolved;
+        self
+    }
+
+    pub(crate) fn with_tokens_remapped_after_removal(
+        &self,
+        source: &Tokenization<'_>,
+        removed: Range<usize>,
+        tokens: Vec<ExtractedToken>,
+    ) -> Self {
+        let removed_len = removed.end - removed.start;
+        let remap_range = |range: &Range<usize>| {
+            if range.end <= removed.start {
+                Some(range.clone())
+            } else if range.start >= removed.end {
+                Some(range.start - removed_len..range.end - removed_len)
+            } else {
+                None
+            }
+        };
+        let delayed_markers = source
+            .delayed_markers()
+            .values()
+            .filter_map(|marker| {
+                let marker = match marker {
+                    DelayedMarker::Generated(generated) => {
+                        let mut generated = generated.clone();
+                        generated.source_range = remap_range(&generated.source_range)?;
+                        DelayedMarker::Generated(generated)
+                    }
+                    DelayedMarker::RuntimeLiteral(range) => {
+                        DelayedMarker::RuntimeLiteral(remap_range(range)?)
+                    }
+                    DelayedMarker::RuntimeScalar(range) => {
+                        DelayedMarker::RuntimeScalar(remap_range(range)?)
+                    }
+                };
+                let position = match &marker {
+                    DelayedMarker::Generated(generated) => generated.source_range.start,
+                    DelayedMarker::RuntimeLiteral(range)
+                    | DelayedMarker::RuntimeScalar(range) => range.start,
+                };
+                Some((position, marker))
+            })
+            .collect();
+        Tokenization {
+            full_text: self.full_text,
+            segments: None,
+            lexed: OnceLock::from(Lexed {
+                tokens,
+                delayed_markers,
+                work: 0,
+            }),
+            footnote_block_consumed: source.footnote_block_consumed,
+            row_conditionals_resolved: source.row_conditionals_resolved,
         }
     }
 
@@ -169,6 +249,14 @@ impl<'t> Tokenization<'t> {
     }
 
     #[inline]
+    pub(crate) fn row_conditionals_resolved(&self) -> bool {
+        self.row_conditionals_resolved
+    }
+
+    pub(crate) fn mark_row_conditionals_resolved(&mut self) {
+        self.row_conditionals_resolved = true;
+    }
+
     pub(crate) fn has_generated(&self) -> bool {
         self.delayed_markers()
             .values()
@@ -199,6 +287,7 @@ pub fn tokenize(text: &str) -> Tokenization<'_> {
         segments: None,
         lexed: OnceLock::new(),
         footnote_block_consumed: false,
+        row_conditionals_resolved: false,
     }
 }
 
@@ -484,5 +573,49 @@ mod targeted_tests {
                 .iter()
                 .any(|token| token.token == Token::GeneratedTagLinks)
         );
+    }
+
+    #[test]
+    fn rewritten_source_remaps_delayed_markers_across_removed_span() {
+        let source = "aXbcd";
+        let tokenization = tokenize_delayed_segments(
+            source,
+            &[
+                InputSegment::text(0..1, TextOrigin::RuntimeScalar),
+                InputSegment::text(1..2, TextOrigin::RuntimeLiteral),
+                InputSegment::generated(GeneratedInput {
+                    source_range: 2..3,
+                    id: SlotId::new(1),
+                    kind: GeneratedKind::PageLink,
+                    occurrence: 0,
+                }),
+                InputSegment::text(3..4, TextOrigin::RuntimeScalar),
+                InputSegment::text(4..5, TextOrigin::RuntimeLiteral),
+            ],
+        );
+        let rewritten = tokenize("abcd").with_tokens_remapped_after_removal(
+            &tokenization,
+            1..2,
+            Vec::new(),
+        );
+
+        assert_eq!(rewritten.delayed_markers().len(), 4);
+        assert!(matches!(
+            rewritten.delayed_markers().get(&0),
+            Some(DelayedMarker::RuntimeScalar(range)) if range == &(0..1)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&1),
+            Some(DelayedMarker::Generated(generated))
+                if generated.source_range == (1..2)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&2),
+            Some(DelayedMarker::RuntimeScalar(range)) if range == &(2..3)
+        ));
+        assert!(matches!(
+            rewritten.delayed_markers().get(&3),
+            Some(DelayedMarker::RuntimeLiteral(range)) if range == &(3..4)
+        ));
     }
 }

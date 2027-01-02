@@ -6955,6 +6955,30 @@ impl<'r, 't> Parser<'r, 't> {
         Ok(Cow::Borrowed(slice))
     }
 
+    pub(crate) fn get_body_text_with_runtime_text_ranges(
+        &mut self,
+        block_rule: &BlockRule,
+    ) -> Result<(Cow<'t, str>, Vec<std::ops::Range<usize>>), ParseError> {
+        let source_start = self.current().span_start();
+        if let Some(required_depth) = self.native_blockquote_depth()
+            && (self.quote_body_needs_prefix()
+                || self.current().token == Token::LineBreak)
+        {
+            return self.get_native_blockquote_body_text_with_runtime_text_ranges(
+                block_rule,
+                required_depth,
+            );
+        }
+
+        let body = self.get_body_text(block_rule)?;
+        let ranges = self
+            .runtime_text_ranges(source_start..self.current().span_start())
+            .into_iter()
+            .map(|range| range.start - source_start..range.end - source_start)
+            .collect();
+        Ok((body, ranges))
+    }
+
     pub(crate) fn get_wikidot_module_optional_body(
         &mut self,
         block_rule: &BlockRule,
@@ -7357,6 +7381,110 @@ impl<'r, 't> Parser<'r, 't> {
             self.update(&scan);
             self.step()?;
         }
+    }
+
+    #[rustfmt::skip]
+    fn get_native_blockquote_body_text_with_runtime_text_ranges(
+        &mut self,
+        block_rule: &BlockRule,
+        required_depth: usize,
+    ) -> Result<(Cow<'t, str>, Vec<std::ops::Range<usize>>), ParseError> {
+        let mut close_scan = self.clone();
+        let _ = (close_scan.current().token == Token::LineBreak).then(|| close_scan.step()).transpose()?.map(|_| ());
+        let has_close = close_scan.has_native_blockquote_body_end_with_mode(block_rule, required_depth, true);
+        if !has_close {
+            return Err(self.make_err(ParseErrorKind::RuleFailed));
+        }
+
+        let mut body = String::new();
+        let mut runtime_text_ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut trailing_line_break_len = 0;
+
+        let _ = (self.current().token == Token::LineBreak).then(|| self.step()).transpose()?.map(|_| ());
+
+        'body: loop {
+            let mut outer_prepared = self.clone();
+            if outer_prepared.prepare_quote_body_line()? != QuoteBodyLineStatus::Prepared
+            {
+                return Err(self.make_err(ParseErrorKind::EndOfInput));
+            }
+
+            let (content_start, absolute_depth, mut scan) = self.scan_absolute_quote_prefix(required_depth).ok_or_else(|| self.make_err(ParseErrorKind::EndOfInput))?;
+            scan.set_quote_body_cursor(outer_prepared.quote_body_cursor());
+
+            while !token_is_body_boundary(scan.current().token) {
+                let marker_start = scan.current().span_start();
+                let mut end = scan.clone();
+                let is_matching_end = absolute_depth == required_depth
+                    && end.get_end_block().is_ok_and(|name| {
+                    let name = name.strip_suffix('_').unwrap_or(&name);
+                    block_rule_accepts_end_name(
+                        block_rule,
+                        name,
+                        self.settings().layout.legacy(),
+                    )
+                });
+                if is_matching_end {
+                    if marker_start == content_start {
+                        body.truncate(body.len() - trailing_line_break_len);
+                        let body_end = body.len();
+                        runtime_text_ranges.retain(|range| range.start < body_end);
+                        for range in &mut runtime_text_ranges {
+                            range.end = range.end.min(body_end);
+                        }
+                    } else {
+                        self.append_native_blockquote_body_source(
+                            &mut body,
+                            &mut runtime_text_ranges,
+                            content_start..marker_start,
+                        );
+                    }
+                    self.update(&end);
+                } else {
+                    scan.step()?;
+                }
+                if is_matching_end { break 'body; }
+            }
+
+            if scan.current().token != Token::LineBreak {
+                return Err(self.make_err(ParseErrorKind::EndOfInput));
+            }
+
+            let content_end = scan.current().span_start();
+            let line_break_end = scan.current().span_end();
+            self.append_native_blockquote_body_source(
+                &mut body,
+                &mut runtime_text_ranges,
+                content_start..content_end,
+            );
+            self.append_native_blockquote_body_source(
+                &mut body,
+                &mut runtime_text_ranges,
+                content_end..line_break_end,
+            );
+            trailing_line_break_len = line_break_end - content_end;
+            self.update(&scan);
+            self.step()?;
+        }
+        Ok((Cow::Owned(body), runtime_text_ranges))
+    }
+
+    fn append_native_blockquote_body_source(
+        &self,
+        body: &mut String,
+        runtime_text_ranges: &mut Vec<std::ops::Range<usize>>,
+        source_range: std::ops::Range<usize>,
+    ) {
+        let output_start = body.len();
+        body.push_str(&self.full_text().inner()[source_range.clone()]);
+        runtime_text_ranges.extend(
+            self.runtime_text_ranges(source_range.clone())
+                .into_iter()
+                .map(|range| {
+                    output_start + range.start - source_range.start
+                        ..output_start + range.end - source_range.start
+                }),
+        );
     }
 
     #[inline]
@@ -16671,7 +16799,7 @@ mod residual_batch4_tests {
     use crate::layout::Layout;
     use crate::parsing::parser::{UnquotedListKind, WikidotLiHead};
     use crate::parsing::rule::impls::block::blocks::{
-        BLOCK_CODE, BLOCK_COLLAPSIBLE, BLOCK_DATE, BLOCK_DIV, BLOCK_FOOTNOTE,
+        BLOCK_CODE, BLOCK_COLLAPSIBLE, BLOCK_DATE, BLOCK_DIV, BLOCK_FOOTNOTE, BLOCK_HTML,
         BLOCK_IFTAGS, BLOCK_IMAGE, BLOCK_LI, BLOCK_MATH, BLOCK_MODULE, BLOCK_OL,
         BLOCK_UL,
     };
@@ -18912,6 +19040,93 @@ mod residual_batch4_tests {
                 .consume_wikidot_li_body_segments(&BLOCK_LI, None)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn native_blockquote_body_text_maps_runtime_ranges_after_dequoting() {
+        use crate::delayed::{InputSegment, TextOrigin};
+
+        let value = "漢字<img src=x onerror=alert(1)>";
+        let (page_info, settings) = page_settings(Layout::Wikijump);
+        for (closer, expected_suffix) in [
+            ("\n> [[/html]]", "second line"),
+            (" trailing[[/html]]", "second line trailing"),
+        ] {
+            let source = format!("[[html]]\n> {value}\n> second line{closer}");
+            let value_start = source.find(value).expect("runtime value");
+            let value_end = value_start + value.len();
+            let tokenization = crate::tokenizer::tokenize_delayed_segments(
+                &source,
+                &[
+                    InputSegment::text(0..value_start, TextOrigin::Authored),
+                    InputSegment::text(value_start..value_end, TextOrigin::RuntimeScalar),
+                    InputSegment::text(value_end..source.len(), TextOrigin::Authored),
+                ],
+            );
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LineBreak {
+                parser.step().expect("html head");
+            }
+            parser.set_native_blockquote_depth(Some(1));
+            parser.install_quote_body_cursor(1);
+
+            let (body, ranges) = parser
+                .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+                .expect("dequoted html body");
+
+            assert_eq!(body, format!("{value}\n{expected_suffix}"));
+            assert_eq!(ranges, vec![0..value.len()]);
+        }
+
+        let source = format!("[[html]]\n> {value}");
+        let value_start = source.find(value).expect("runtime value");
+        let tokenization = crate::tokenizer::tokenize_delayed_segments(
+            &source,
+            &[
+                InputSegment::text(0..value_start, TextOrigin::Authored),
+                InputSegment::text(value_start..source.len(), TextOrigin::RuntimeScalar),
+            ],
+        );
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        while parser.current().token != Token::LineBreak {
+            parser.step().expect("html head");
+        }
+        parser.set_native_blockquote_depth(Some(1));
+        parser.install_quote_body_cursor(1);
+        assert!(
+            parser
+                .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn native_blockquote_runtime_range_reader_rejects_unprepared_rows() {
+        let (page_info, settings) = page_settings(Layout::Wikijump);
+        for source in ["[[html]]\nbody", "[[html]]\n> body"] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().token != Token::LineBreak {
+                parser.step().expect("html head");
+            }
+            parser.set_native_blockquote_depth(Some(1));
+            parser.install_quote_body_cursor(1);
+            let body_line_start = parser.current().span_end();
+            parser.cache_native_quote_scan(
+                &BLOCK_HTML,
+                1,
+                true,
+                &[body_line_start],
+                QuoteScanOutcome::HasCandidateClose,
+            );
+
+            assert!(
+                parser
+                    .get_body_text_with_runtime_text_ranges(&BLOCK_HTML)
+                    .is_err(),
+                "{source:?}"
+            );
+        }
     }
 
     #[test]

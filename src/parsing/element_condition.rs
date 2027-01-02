@@ -127,8 +127,7 @@ impl<'t> ElementCondition<'t> {
     pub fn check(conditions: &[ElementCondition], values: &[Cow<str>]) -> bool {
         Self::check_with(
             conditions,
-            values,
-            |value, condition| value == condition,
+            |condition| values.iter().any(|value| value == condition),
             false,
         )
     }
@@ -139,20 +138,22 @@ impl<'t> ElementCondition<'t> {
     ) -> bool {
         Self::check_with(
             conditions,
-            values,
-            |value, condition| value.eq_ignore_ascii_case(condition),
+            |condition| {
+                values
+                    .iter()
+                    .any(|value| value.eq_ignore_ascii_case(condition))
+            },
             true,
         )
     }
 
-    fn check_with<F>(
+    pub(crate) fn check_with<F>(
         conditions: &[ElementCondition],
-        values: &[Cow<str>],
-        matches: F,
+        has_value: F,
         empty_prohibited_satisfied: bool,
     ) -> bool
     where
-        F: Fn(&str, &str) -> bool,
+        F: Fn(&str) -> bool,
     {
         let mut required = true;
         let mut prohibited = true;
@@ -167,7 +168,7 @@ impl<'t> ElementCondition<'t> {
                 return false;
             }
 
-            let has_value = values.iter().any(|value| matches(value, &condition.value));
+            let has_value = has_value(&condition.value);
 
             match condition.ctype {
                 ElementConditionType::Required => required &= has_value,

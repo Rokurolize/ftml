@@ -333,7 +333,9 @@ fn settings_from_older_serialized_data_register_headings() {
 
 #[test]
 fn list_pages_recovery_requires_an_authored_module_closer() {
-    use super::{DelayedInput, InputSegment, TextOrigin, parse_delayed_list};
+    use super::{
+        DelayedInput, InputSegment, SlotBindings, TextOrigin, parse_delayed_list,
+    };
     use crate::data::PageInfo;
     use crate::tree::Module;
 
@@ -350,8 +352,9 @@ fn list_pages_recovery_requires_an_authored_module_closer() {
     let page = PageInfo::dummy();
     let settings = WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot);
     let parsed = parse_delayed_list(&input, &page, &settings).unwrap();
+    let bound = parsed.bind(&SlotBindings::empty()).unwrap();
     assert!(
-        parsed.tree.module_invocations(Layout::Wikidot).iter().all(|item| {
+        bound.module_invocations().iter().all(|item| {
             !matches!(item.module, Module::ListPages { legacy_tail, .. } if !legacy_tail.is_empty())
         }),
         "{parsed:?}"

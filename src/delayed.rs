@@ -5,6 +5,7 @@
 //! the List-mode stream.
 
 mod list_pages;
+mod row;
 mod seam;
 #[cfg(all(test, feature = "html"))]
 mod seam_equivalence;
@@ -16,6 +17,7 @@ pub use self::list_pages::{
     ListPagesRepeatedBody, ListPagesTemplate, parse_list_pages_template,
 };
 
+use self::row::{DelayedConditional, DelayedParserFunction, RowTemplate};
 use crate::data::{PageInfo, PageRef};
 use crate::layout::Layout;
 use crate::parsing::{ParseError, decode_semicolon_entities, parse};
@@ -35,7 +37,7 @@ use crate::tree::{
     tree_requires_bounded_tree_stack,
 };
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::ops::Range;
 
@@ -155,9 +157,27 @@ impl<'t> DelayedInput<'t> {
         if cursor != source.len() {
             return Err(DelayedError::InvalidSegments);
         }
-        let tokenization = tokenize_delayed_segments(source, &segments);
+        let mut coalesced = Vec::with_capacity(segments.len());
+        for segment in segments {
+            match (coalesced.last_mut(), &segment) {
+                (
+                    Some(InputSegment::Text {
+                        source_range,
+                        origin,
+                    }),
+                    InputSegment::Text {
+                        source_range: next_range,
+                        origin: next_origin,
+                    },
+                ) if *origin == *next_origin && source_range.end == next_range.start => {
+                    source_range.end = next_range.end;
+                }
+                _ => coalesced.push(segment),
+            }
+        }
+        let tokenization = tokenize_delayed_segments(source, &coalesced);
         Ok(Self {
-            segments,
+            segments: coalesced,
             tokenization,
         })
     }
@@ -206,6 +226,8 @@ impl GeneratedValue<'_> {
 #[derive(Debug, Clone)]
 pub struct SlotBindings<'a> {
     values: BTreeMap<SlotId, GeneratedValue<'a>>,
+    row_tags: Option<&'a [Cow<'a, str>]>,
+    row_values: HashMap<&'a str, &'a str>,
 }
 
 impl<'a> SlotBindings<'a> {
@@ -215,13 +237,31 @@ impl<'a> SlotBindings<'a> {
         if values.len() != expected {
             return Err(DelayedError::DuplicateBinding);
         }
-        Ok(Self { values })
+        Ok(Self {
+            values,
+            ..Self::empty()
+        })
     }
 
     pub fn empty() -> Self {
         Self {
             values: BTreeMap::new(),
+            row_tags: None,
+            row_values: HashMap::new(),
         }
+    }
+
+    /// Supply the selected page's tags and scalar values for this row.
+    ///
+    /// Names exclude the surrounding `%%`. Values are data and cannot contribute parser-function delimiters or wikitext syntax; values inserted into enabled `[[html]]` blocks are HTML escaped. The last duplicate wins.
+    pub fn with_row_context(
+        mut self,
+        tags: &'a [Cow<'a, str>],
+        variables: &[(&'a str, &'a str)],
+    ) -> Self {
+        self.row_tags = Some(tags);
+        self.row_values = variables.iter().copied().collect();
+        self
     }
 }
 
@@ -230,8 +270,12 @@ pub struct DelayedElement<'t> {
     node: DelayedNode<'t>,
 }
 
+const _: () = assert!(size_of::<DelayedElement<'static>>() <= 24);
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 enum DelayedNode<'t> {
+    Conditional(Box<DelayedConditional<'t>>),
+    ParserFunction(Box<DelayedParserFunction<'t>>),
     Active {
         id: SlotId,
         kind: GeneratedKind,
@@ -477,7 +521,9 @@ impl<'t> DelayedElement<'t> {
             | DelayedNode::TagExternalLabel { .. }
             | DelayedNode::TagImage(_) => 1,
             DelayedNode::Suppressed { slots } => slots.len(),
-            DelayedNode::TypographyBoundary
+            DelayedNode::Conditional(_)
+            | DelayedNode::ParserFunction(_)
+            | DelayedNode::TypographyBoundary
             | DelayedNode::DiscardedControlBoundary
             | DelayedNode::WikidotDiscardedControlBeforeFootnote
             | DelayedNode::WikidotLineLeadingSpace
@@ -513,6 +559,12 @@ impl<'t> DelayedElement<'t> {
 
     pub(crate) fn to_owned(&self) -> DelayedElement<'static> {
         let node = match &self.node {
+            DelayedNode::Conditional(gate) => {
+                DelayedNode::Conditional(Box::new(gate.as_ref().to_owned()))
+            }
+            DelayedNode::ParserFunction(function) => {
+                DelayedNode::ParserFunction(Box::new(function.as_ref().to_owned()))
+            }
             DelayedNode::Active { id, kind } => DelayedNode::Active {
                 id: *id,
                 kind: *kind,
@@ -568,22 +620,34 @@ impl<'t> DelayedElement<'t> {
 /// match the complete generated schema.
 #[derive(Debug, Clone)]
 pub struct DelayedSyntaxTree<'t> {
-    tree: SyntaxTree<'t>,
+    tree: DelayedTree<'t>,
     schema: BTreeMap<SlotId, GeneratedKind>,
     expected_occurrences: usize,
-    delayed_toc_entries: Vec<usize>,
-    errors: Vec<ParseError>,
-    wikidot_typography: bool,
     layout: Layout,
+}
+
+#[derive(Debug, Clone)]
+enum DelayedTree<'t> {
+    Parsed {
+        tree: Box<SyntaxTree<'t>>,
+        delayed_toc_entries: Vec<usize>,
+        errors: Vec<ParseError>,
+        wikidot_typography: bool,
+    },
+    Row(RowTemplate<'t>),
 }
 
 impl<'t> DelayedSyntaxTree<'t> {
     /// Parser recovery diagnostics remain observable but do not by themselves
     /// reject a delayed tree. Wikidot recovery is part of the List-mode
     /// compatibility contract. Binding still fails atomically unless every
-    /// generated occurrence was captured by a closed delayed owner.
+    /// generated occurrence was captured by a closed delayed owner. Row templates
+    /// are parsed after branch selection, so they have no pre-bind diagnostics.
     pub fn errors(&self) -> &[ParseError] {
-        &self.errors
+        match &self.tree {
+            DelayedTree::Parsed { errors, .. } => errors,
+            DelayedTree::Row(_) => &[],
+        }
     }
 
     pub fn bind(
@@ -613,40 +677,59 @@ impl<'t> DelayedSyntaxTree<'t> {
             }
         }
 
-        let units = binding_admission_units(
-            self.tree.wikitext_len,
-            self.delayed_toc_entries.len(),
-            bindings,
-        )?;
-        match crate::parsing::admit_units(units, settings, || {
-            crate::parsing::budget_check()?;
-            let tree = self.tree.to_owned();
-            let delayed_toc_entries = self.delayed_toc_entries.clone();
-            Ok(if tree_requires_bounded_tree_stack(&tree) {
-                run_on_bounded_tree_stack("ftml-delayed-bind", move || {
-                    bind_delayed_tree(
-                        tree,
-                        bindings,
-                        self.expected_occurrences,
-                        self.wikidot_typography,
-                        self.layout,
-                        delayed_toc_entries,
-                    )
-                })
-            } else {
-                bind_delayed_tree(
+        let (len, toc_count) = match &self.tree {
+            DelayedTree::Parsed {
+                tree,
+                delayed_toc_entries,
+                ..
+            } => (tree.wikitext_len, delayed_toc_entries.len()),
+            DelayedTree::Row(template) => (template.source_len(), 0),
+        };
+        let units = binding_admission_units(len, toc_count, bindings)?;
+        crate::parsing::admit_units(units, settings, || {
+            Ok(match &self.tree {
+                DelayedTree::Parsed {
                     tree,
+                    delayed_toc_entries,
+                    wikidot_typography,
+                    ..
+                } => bind_owned_tree(
+                    tree.as_ref().to_owned(),
                     bindings,
                     self.expected_occurrences,
-                    self.wikidot_typography,
+                    *wikidot_typography,
                     self.layout,
-                    delayed_toc_entries,
-                )
+                    delayed_toc_entries.clone(),
+                ),
+                DelayedTree::Row(template) => template.bind(bindings),
             })
-        }) {
-            Ok(bound) => bound,
-            Err(error) => Err(error.into()),
-        }
+        })?
+    }
+}
+
+fn bind_owned_tree(
+    tree: SyntaxTree<'static>,
+    bindings: &SlotBindings<'_>,
+    expected_occurrences: usize,
+    wikidot_typography: bool,
+    layout: Layout,
+    delayed_toc_entries: Vec<usize>,
+) -> Result<BoundDelayedSyntaxTree, DelayedError> {
+    let needs_stack = tree_requires_bounded_tree_stack(&tree);
+    let bind = move || {
+        bind_delayed_tree(
+            tree,
+            bindings,
+            expected_occurrences,
+            wikidot_typography,
+            layout,
+            delayed_toc_entries,
+        )
+    };
+    if needs_stack {
+        run_on_bounded_tree_stack("ftml-delayed-bind", bind)
+    } else {
+        bind()
     }
 }
 
@@ -948,6 +1031,51 @@ pub fn parse_delayed_list<'t>(
     if settings.mode != WikitextMode::List {
         return Err(DelayedError::WrongMode);
     }
+    let mut schema = BTreeMap::new();
+    let mut expected_occurrences = 0usize;
+    for segment in input.segments() {
+        if let InputSegment::Generated(generated) = segment {
+            expected_occurrences += 1;
+            if let Some(previous) = schema.insert(generated.id, generated.kind)
+                && previous != generated.kind
+            {
+                return Err(DelayedError::InvalidSegments);
+            }
+        }
+    }
+    let template = if RowTemplate::may_have_controls(input) {
+        let len = input.tokenization().full_text().len();
+        crate::parsing::admit_units(len, settings, || {
+            Ok(RowTemplate::compile(input, page_info, settings))
+        })??
+    } else {
+        None
+    };
+    let tree = if let Some(template) = template {
+        DelayedTree::Row(template)
+    } else {
+        let (tree, errors) = parse_tree(input, page_info, settings);
+        let delayed_toc_entries = toc::entry_indices(&tree);
+        DelayedTree::Parsed {
+            tree: Box::new(tree),
+            delayed_toc_entries,
+            errors,
+            wikidot_typography: settings.layout.legacy(),
+        }
+    };
+    Ok(DelayedSyntaxTree {
+        tree,
+        schema,
+        expected_occurrences,
+        layout: settings.layout,
+    })
+}
+
+fn parse_tree<'t>(
+    input: &'t DelayedInput<'t>,
+    page_info: &'t PageInfo<'t>,
+    settings: &'t WikitextSettings,
+) -> (SyntaxTree<'t>, Vec<ParseError>) {
     let (mut tree, errors) = parse(input.tokenization(), page_info, settings).into();
     if settings.list_pages_inline {
         let elements = std::mem::take(&mut tree.elements);
@@ -963,28 +1091,7 @@ pub fn parse_delayed_list<'t>(
             })
             .collect();
     }
-    let mut schema = BTreeMap::new();
-    let mut expected_occurrences = 0usize;
-    for segment in input.segments() {
-        if let InputSegment::Generated(generated) = segment {
-            expected_occurrences += 1;
-            if let Some(previous) = schema.insert(generated.id, generated.kind)
-                && previous != generated.kind
-            {
-                return Err(DelayedError::InvalidSegments);
-            }
-        }
-    }
-    let delayed_toc_entries = toc::entry_indices(&tree);
-    Ok(DelayedSyntaxTree {
-        tree,
-        schema,
-        expected_occurrences,
-        delayed_toc_entries,
-        errors,
-        wikidot_typography: settings.layout.legacy(),
-        layout: settings.layout,
-    })
+    (tree, errors)
 }
 
 fn resolve_elements(
@@ -1300,7 +1407,9 @@ fn resolve_delayed(
     check_budget()?;
     match &delayed.node {
         DelayedNode::Active { id, kind } => resolve_active(*id, *kind, bindings),
-        DelayedNode::Suppressed { .. } => Err(DelayedError::UnresolvedGeneratedOwner),
+        DelayedNode::Conditional(_)
+        | DelayedNode::ParserFunction(_)
+        | DelayedNode::Suppressed { .. } => Err(DelayedError::UnresolvedGeneratedOwner),
         DelayedNode::TypographyBoundary
         | DelayedNode::DiscardedControlBoundary
         | DelayedNode::WikidotDiscardedControlBeforeFootnote
@@ -1834,12 +1943,14 @@ mod targeted_delayed_tests {
         assert!(matches!(duplicate, Err(DelayedError::DuplicateBinding)));
 
         let tree = DelayedSyntaxTree {
-            tree: SyntaxTree::default(),
+            tree: DelayedTree::Parsed {
+                tree: Box::default(),
+                delayed_toc_entries: Vec::new(),
+                errors: Vec::new(),
+                wikidot_typography: false,
+            },
             schema: BTreeMap::from([(SlotId::new(1), GeneratedKind::PageLink)]),
             expected_occurrences: 1,
-            delayed_toc_entries: Vec::new(),
-            errors: Vec::new(),
-            wikidot_typography: false,
             layout: Layout::Wikijump,
         };
         let wrong_id = SlotBindings::new(vec![(
@@ -2007,7 +2118,7 @@ mod targeted_delayed_core_tests {
     use super::*;
     use crate::tree::{
         AttributeMap, Container, ContainerType, Element, IncludeElement, ListItem,
-        ListType, Module, PartialElement, RubyText, WikidotBlockFrameElement,
+        ListType, PartialElement, RubyText, WikidotBlockFrameElement,
     };
 
     fn tag_bindings() -> BTreeMap<SlotId, GeneratedValue<'static>> {
@@ -2166,29 +2277,6 @@ mod targeted_delayed_core_tests {
 
     #[cfg(feature = "html")]
     #[test]
-    fn sealed_fragment_exposes_module_styles() {
-        let bound = BoundDelayedSyntaxTree {
-            tree: SyntaxTree {
-                elements: vec![Element::Module(Box::new(Module::Css {
-                    arguments: Vec::new(),
-                    body: Cow::Borrowed(".sealed-fragment { color: red; }"),
-                    is_scss: false,
-                }))],
-                ..SyntaxTree::default()
-            },
-            delayed_toc_entries: Vec::new(),
-            layout: Layout::Wikidot,
-        };
-        let fragment = bound.render_html(
-            &PageInfo::dummy(),
-            &WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot),
-        );
-        assert_eq!(fragment.styles().len(), 1);
-        assert!(fragment.styles()[0].contains(".sealed-fragment"));
-    }
-
-    #[cfg(feature = "html")]
-    #[test]
     fn bound_delayed_tree_renders_modules_through_render_handle() {
         use crate::data::PageRef;
         use crate::render::{
@@ -2264,6 +2352,31 @@ mod targeted_delayed_core_tests {
                 .contains(r#"<div class="delayed-rate" data-id="0"></div>"#),
         );
         assert!(fragment.body().contains("TODO: module Backlinks"));
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn sealed_fragment_exposes_module_styles() {
+        use crate::tree::Module;
+
+        let bound = BoundDelayedSyntaxTree {
+            tree: SyntaxTree {
+                elements: vec![Element::Module(Box::new(Module::Css {
+                    arguments: Vec::new(),
+                    body: Cow::Borrowed(".sealed-fragment { color: red; }"),
+                    is_scss: false,
+                }))],
+                ..SyntaxTree::default()
+            },
+            delayed_toc_entries: Vec::new(),
+            layout: Layout::Wikidot,
+        };
+        let fragment = bound.render_html(
+            &PageInfo::dummy(),
+            &WikitextSettings::from_mode(WikitextMode::List, Layout::Wikidot),
+        );
+        assert_eq!(fragment.styles().len(), 1);
+        assert!(fragment.styles()[0].contains(".sealed-fragment"));
     }
 
     #[test]

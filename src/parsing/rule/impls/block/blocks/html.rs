@@ -35,6 +35,12 @@ pub const BLOCK_HTML: BlockRule = BlockRule {
     parse_fn,
 };
 
+type HtmlCodeSubstitution<'t> = (
+    Cow<'t, str>,
+    Vec<usize>,
+    Vec<(std::ops::Range<usize>, usize)>,
+);
+
 fn parse_fn<'r, 't>(
     parser: &mut Parser<'r, 't>,
     name: &str,
@@ -123,7 +129,10 @@ fn parse_fn<'r, 't>(
     }
 
     let body_content_start = parser.current().span_start();
-    let html = parser.get_body_text(&BLOCK_HTML)?;
+    let (html, runtime_text_ranges) =
+        parser.get_body_text_with_runtime_text_ranges(&BLOCK_HTML)?;
+    let mut runtime_text_ranges = runtime_text_ranges;
+    let mut fused_prefix_len = 0;
     let fused_residual = parser.settings().layout.legacy()
         && parser
             .fused_name_residual()
@@ -136,6 +145,7 @@ fn parse_fn<'r, 't>(
             } else {
                 ""
             };
+        fused_prefix_len = 1 + head_break.len();
         Cow::Owned(format!("]{head_break}{html}"))
     } else {
         html
@@ -148,13 +158,30 @@ fn parse_fn<'r, 't>(
             if parser.settings().layout.legacy()
                 && html.to_ascii_lowercase().contains("[[code") =>
         {
-            substitute_wikidot_code_in_html(parser, body_content_start, html)
+            let (html, offsets, replacements) =
+                substitute_wikidot_code_in_html(parser, body_content_start, html);
+            runtime_text_ranges = remap_runtime_text_ranges(
+                &runtime_text_ranges,
+                fused_prefix_len,
+                &replacements,
+            );
+            (html, offsets)
         }
-        _ => (html, Vec::new()),
+        _ => {
+            runtime_text_ranges =
+                remap_runtime_text_ranges(&runtime_text_ranges, fused_prefix_len, &[]);
+            (html, Vec::new())
+        }
     };
+    code_placeholder_offsets = remap_code_placeholder_offsets_after_runtime_escape(
+        &html,
+        &code_placeholder_offsets,
+        &runtime_text_ranges,
+    );
+    let html = escape_runtime_text(html, 0, &runtime_text_ranges);
     let html = if parser.settings().layout.legacy() {
         match restore_wikidot_literal_typography_sentinels(&html) {
-            Cow::Borrowed(_) => html,
+            Cow::Borrowed(_) => html.clone(),
             Cow::Owned(restored) => Cow::Owned(restored),
         }
     } else {
@@ -283,14 +310,108 @@ fn parse_fn<'r, 't>(
     ok!(parser.settings().layout.legacy(); element)
 }
 
+fn escape_runtime_text<'a>(
+    html: Cow<'a, str>,
+    source_start: usize,
+    ranges: &[std::ops::Range<usize>],
+) -> Cow<'a, str> {
+    if ranges.is_empty() {
+        return html;
+    }
+    let mut escaped = String::with_capacity(html.len());
+    let mut cursor = 0;
+    for range in ranges {
+        let start = range.start - source_start;
+        let end = range.end - source_start;
+        escaped.push_str(&html[cursor..start]);
+        for character in html[start..end].chars() {
+            match character {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '>' => escaped.push_str("&gt;"),
+                '"' => escaped.push_str("&quot;"),
+                '\'' => escaped.push_str("&#39;"),
+                '[' => escaped.push_str("&#91;"),
+                ']' => escaped.push_str("&#93;"),
+                other => escaped.push(other),
+            }
+        }
+        cursor = end;
+    }
+    escaped.push_str(&html[cursor..]);
+    Cow::Owned(escaped)
+}
+
+fn remap_runtime_text_ranges(
+    ranges: &[std::ops::Range<usize>],
+    prefix_len: usize,
+    replacements: &[(std::ops::Range<usize>, usize)],
+) -> Vec<std::ops::Range<usize>> {
+    ranges
+        .iter()
+        .filter_map(|range| {
+            let mut shift = prefix_len as isize;
+            for (replaced, replacement_len) in replacements {
+                if replaced.start <= range.start && range.end <= replaced.end {
+                    return None;
+                }
+                if replaced.end <= range.start {
+                    shift += *replacement_len as isize - replaced.len() as isize;
+                }
+            }
+            let start = range.start as isize + shift;
+            let end = range.end as isize + shift;
+            Some(start as usize..end as usize)
+        })
+        .collect()
+}
+
+fn remap_code_placeholder_offsets_after_runtime_escape(
+    html: &str,
+    offsets: &[usize],
+    ranges: &[std::ops::Range<usize>],
+) -> Vec<usize> {
+    offsets
+        .iter()
+        .map(|offset| {
+            let growth = ranges
+                .iter()
+                .take_while(|range| range.end <= *offset)
+                .map(|range| runtime_text_escape_growth(&html[range.clone()]))
+                .sum::<usize>();
+            offset + growth
+        })
+        .collect()
+}
+
+fn runtime_text_escape_growth(text: &str) -> usize {
+    text.chars()
+        .map(|character| match character {
+            '&' => 4,
+            '<' | '>' => 3,
+            '"' => 5,
+            '\'' | '[' | ']' => 4,
+            _ => 0,
+        })
+        .sum()
+}
+
 fn substitute_wikidot_code_in_html<'t>(
     parser: &mut Parser<'_, 't>,
     body_start: usize,
     html: &'t str,
-) -> (Cow<'t, str>, Vec<usize>) {
+) -> HtmlCodeSubstitution<'t> {
     let body_end = body_start + html.len();
     let source = parser.full_text().inner();
-    let candidates = crate::wikidot_code::candidates(source);
+    let mut masked_source = String::with_capacity(source.len());
+    let mut source_cursor = 0;
+    for range in parser.runtime_text_ranges(0..source.len()) {
+        masked_source.push_str(&source[source_cursor..range.start]);
+        masked_source.extend(std::iter::repeat_n('\u{1}', range.len()));
+        source_cursor = range.end;
+    }
+    masked_source.push_str(&source[source_cursor..]);
+    let candidates = crate::wikidot_code::candidates(&masked_source);
     let mut selected: Vec<(usize, std::ops::Range<usize>, usize)> = Vec::new();
     for (&opener, candidate) in &candidates {
         if opener >= body_start
@@ -301,16 +422,18 @@ fn substitute_wikidot_code_in_html<'t>(
         }
     }
     if selected.is_empty() {
-        return (Cow::Borrowed(html), Vec::new());
+        return (Cow::Borrowed(html), Vec::new(), Vec::new());
     }
 
     let base = parser.code_block_count();
     let mut output = String::with_capacity(html.len());
     let mut offsets = Vec::new();
+    let mut replacements = Vec::new();
     let mut cursor = body_start;
     let mut blocks = Vec::with_capacity(selected.len());
     for (opener, body, owner_end) in selected {
         output.push_str(&source[cursor..opener]);
+        let replacement_start = output.len();
         let index = base + blocks.len() + 1;
         let digits = index.to_string();
         output.push_str("\n\n");
@@ -334,13 +457,17 @@ fn substitute_wikidot_code_in_html<'t>(
         if cursor < body_end && source.as_bytes().get(cursor) == Some(&b'\n') {
             cursor += 1;
         }
+        replacements.push((
+            opener - body_start..cursor - body_start,
+            output.len() - replacement_start,
+        ));
     }
     output.push_str(&source[cursor..body_end]);
 
     for block in blocks {
         parser.push_code_block(block);
     }
-    (Cow::Owned(output), offsets)
+    (Cow::Owned(output), offsets, replacements)
 }
 
 fn wikidot_html_contains_non_iftags_closer(html: &str) -> bool {
@@ -688,8 +815,59 @@ mod targeted_html_tests {
 mod targeted_html_extra_tests {
     use super::*;
     use crate::data::PageInfo;
+    use crate::delayed::{InputSegment, TextOrigin};
     use crate::layout::Layout;
     use crate::settings::{WikitextMode, WikitextSettings};
+    use std::ops::Range;
+
+    fn tokenization_with_runtime_ranges<'t>(
+        source: &'t str,
+        ranges: &[Range<usize>],
+    ) -> crate::Tokenization<'t> {
+        let mut segments = Vec::new();
+        let mut cursor = 0;
+        for range in ranges {
+            segments.extend(
+                (cursor < range.start).then(|| {
+                    InputSegment::text(cursor..range.start, TextOrigin::Authored)
+                }),
+            );
+            segments.push(InputSegment::text(range.clone(), TextOrigin::RuntimeScalar));
+            cursor = range.end;
+        }
+        segments.extend(
+            (cursor < source.len())
+                .then(|| InputSegment::text(cursor..source.len(), TextOrigin::Authored)),
+        );
+        crate::tokenizer::tokenize_delayed_segments(source, &segments)
+    }
+
+    fn runtime_range(source: &str, value: &str, occurrence: usize) -> Range<usize> {
+        let start = source.match_indices(value).nth(occurrence).unwrap().0;
+        start..start + value.len()
+    }
+
+    fn find_html_element<'a, 't>(
+        elements: &'a [Element<'t>],
+    ) -> Option<(&'a str, &'a crate::tree::AttributeMap<'t>)> {
+        for element in elements {
+            if let Element::Html {
+                contents,
+                attributes,
+                ..
+            } = element
+            {
+                return Some((contents, attributes));
+            }
+            let mut found = None;
+            element.visit_child_slices(|children| {
+                found = found.or_else(|| find_html_element(children));
+            });
+            let Some(found) = found else { continue };
+            return Some(found);
+        }
+        None
+    }
 
     fn parse(source: &str, enable_html_blocks: bool, layout: Layout) {
         let page_info = PageInfo::dummy();
@@ -728,6 +906,181 @@ mod targeted_html_extra_tests {
             true,
             Layout::Wikidot,
         );
+    }
+
+    #[test]
+    fn wikijump_html_runtime_ranges_follow_dequoted_quote_body() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikijump);
+        settings.enable_html_blocks = true;
+
+        for (value, escaped) in [
+            (
+                "<img src=x onerror=alert(1)>",
+                "&lt;img src=x onerror=alert(1)&gt;",
+            ),
+            (
+                "漢字<img src=x onerror=alert(1)>",
+                "漢字&lt;img src=x onerror=alert(1)&gt;",
+            ),
+        ] {
+            let source =
+                format!("> [[html]]\n> {value}\n> <p>second line</p>\n> [[/html]]");
+            let tokenization = tokenization_with_runtime_ranges(
+                &source,
+                &[runtime_range(&source, value, 0)],
+            );
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(tree.html_blocks.len(), 1, "{source:?}");
+            assert!(
+                tree.html_blocks[0].contains(escaped),
+                "{:?}",
+                tree.html_blocks[0]
+            );
+            assert!(
+                tree.html_blocks[0].contains("<p>second line</p>"),
+                "{:?}",
+                tree.html_blocks[0]
+            );
+            assert!(!tree.html_blocks[0].contains("<img src=x"));
+        }
+    }
+
+    #[test]
+    fn wikidot_html_code_scan_ignores_runtime_text_candidates() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        for value in [
+            "a\n[[code]]\nlong text\n[[/code]]\nb",
+            "[[code]]x[[/code]] tail",
+        ] {
+            let source = format!("[[html]]\n{value}\n[[/html]]");
+            let tokenization = tokenization_with_runtime_ranges(
+                &source,
+                &[runtime_range(&source, value, 0)],
+            );
+            let (tree, errors) =
+                crate::parse(&tokenization, &page_info, &settings).into();
+
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(tree.code_blocks.len(), 0, "{source:?}");
+            assert_eq!(tree.html_blocks.len(), 1, "{source:?}");
+            assert!(tree.html_blocks[0].contains("&#91;&#91;code&#93;&#93;"));
+            assert!(tree.html_blocks[0].contains("&#91;&#91;/code&#93;&#93;"));
+        }
+    }
+
+    #[test]
+    fn wikidot_html_runtime_closer_stays_inside_authored_code() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        let value = "[[/code]]";
+        let source =
+            format!("[[html]]\n[[code]]before\n{value}\nafter[[/code]]\n[[/html]]");
+        let tokenization = tokenization_with_runtime_ranges(
+            &source,
+            &[runtime_range(&source, value, 0)],
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.code_blocks.len(), 1);
+        assert_eq!(tree.code_blocks[0].contents, "before\n[[/code]]\nafter");
+        assert_eq!(tree.html_blocks.len(), 1);
+    }
+
+    #[test]
+    fn wikidot_html_runtime_escapes_shift_code_placeholder_offsets() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        let value = "&<>\"'[]\u{fffd}";
+        let source = format!("[[html]]\n{value}\n[[code]]authored[[/code]]\n[[/html]]");
+        let tokenization = tokenization_with_runtime_ranges(
+            &source,
+            &[runtime_range(&source, value, 0)],
+        );
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.code_blocks.len(), 1);
+        assert_eq!(tree.html_blocks.len(), 1);
+        let (contents, attributes) = find_html_element(&tree.elements).unwrap();
+        assert!(contents.contains("&amp;&lt;&gt;&quot;&#39;&#91;&#93;\u{fffd}"));
+        let placeholder_offsets = attributes
+            .get()
+            .get(crate::tree::WIKIDOT_HTML_CODE_PLACEHOLDER_MARKER)
+            .unwrap()
+            .split(',')
+            .map(|offset| offset.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        let placeholder_positions = contents
+            .match_indices('\u{fffd}')
+            .map(|(offset, _)| offset)
+            .collect::<Vec<_>>();
+        assert_eq!(placeholder_positions.len(), 3);
+        assert_eq!(placeholder_offsets, placeholder_positions[1..]);
+    }
+
+    #[test]
+    fn find_html_element_searches_nested_children_and_handles_empty_slices() {
+        let html = Element::Html {
+            contents: Box::new(std::borrow::Cow::Borrowed("<p>nested</p>")),
+            attributes: crate::tree::AttributeMap::new(),
+            index: None,
+        };
+        let container = Element::Container(Box::new(crate::tree::Container::new(
+            crate::tree::ContainerType::Div,
+            vec![html],
+            crate::tree::AttributeMap::new(),
+        )));
+
+        assert!(find_html_element(&[container]).is_some());
+        assert!(find_html_element(&[]).is_none());
+    }
+
+    #[test]
+    fn wikidot_html_runtime_closers_cannot_close_authored_code() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.enable_html_blocks = true;
+        let source = concat!(
+            "[[html]]\n",
+            "[[/code]]\n",
+            "[[code]]\n",
+            "before\n",
+            "[[/code]]\n",
+            "after\n",
+            "[[/code]]\n",
+            "&after\n",
+            "[[/html]]",
+        );
+        let mut runtime_ranges = source
+            .match_indices("[[/code]]")
+            .take(2)
+            .map(|(start, value)| start..start + value.len())
+            .collect::<Vec<_>>();
+        let after_start = source.find("&after").unwrap();
+        runtime_ranges.push(after_start..after_start + "&after".len());
+        let tokenization = tokenization_with_runtime_ranges(source, &runtime_ranges);
+        let (tree, errors) = crate::parse(&tokenization, &page_info, &settings).into();
+
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(tree.code_blocks.len(), 1);
+        assert!(tree.code_blocks[0].contents.contains("[[/code]]"));
+        assert_eq!(tree.html_blocks.len(), 1);
+        assert!(tree.html_blocks[0].contains("&#91;&#91;/code&#93;&#93;"));
+        assert!(tree.html_blocks[0].contains("&amp;after"));
     }
 }
 
@@ -783,5 +1136,19 @@ mod targeted_batch4_tests {
         let tokenization = crate::tokenize(source);
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(!tree.html_blocks.is_empty());
+    }
+
+    #[test]
+    fn remap_runtime_text_ranges_accounts_for_preceding_replacements() {
+        let ranges = std::iter::once(10..12).collect::<Vec<_>>();
+        assert_eq!(
+            remap_runtime_text_ranges(&ranges, 0, &[(0..3, 1)]),
+            vec![8..10]
+        );
+        let following_range = std::iter::once(0..1).collect::<Vec<_>>();
+        assert_eq!(
+            remap_runtime_text_ranges(&following_range, 0, &[(10..12, 1)]),
+            vec![0..1]
+        );
     }
 }

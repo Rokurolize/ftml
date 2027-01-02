@@ -264,7 +264,7 @@ pub(super) fn consume_header_once<'r, 't>(
     {
         if !control_owned_footnote {
             return ok!(
-                wikidot_literal_heading(parser.token_slice(heading_token), container),
+                wikidot_literal_heading(parser.token_slice(heading_token), *container),
                 all_errors,
             );
         }
@@ -289,8 +289,10 @@ pub(super) fn consume_header_once<'r, 't>(
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
             } else {
-                let mut literal =
-                    wikidot_literal_heading(parser.token_slice(heading_token), container);
+                let mut literal = wikidot_literal_heading(
+                    parser.token_slice(heading_token),
+                    *container,
+                );
                 literal.push(Element::Footnote(index));
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
@@ -1138,11 +1140,11 @@ fn trim_heading_prefix_space(container: &mut crate::tree::Container<'_>) {
 
 fn wikidot_literal_heading<'t>(
     marker: &'t str,
-    container: Box<Container<'t>>,
+    container: Container<'t>,
 ) -> Vec<Element<'t>> {
     let mut literal = Vec::with_capacity(container.elements().len() + 1);
     literal.push(text!(marker));
-    literal.extend(Vec::from(*container));
+    literal.extend(Vec::from(container));
     literal
 }
 

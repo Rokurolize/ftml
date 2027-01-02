@@ -1088,7 +1088,8 @@ mod targeted_html_extra_tests {
 
     #[test]
     fn tokenization_with_runtime_ranges_handles_full_span_without_authored_gaps() {
-        let tokenization = tokenization_with_runtime_ranges("runtime", &[0..7]);
+        let tokenization =
+            tokenization_with_runtime_ranges("runtime", std::slice::from_ref(&(0..7)));
         assert!(!tokenization.tokens().is_empty());
     }
 

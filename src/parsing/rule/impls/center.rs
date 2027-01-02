@@ -19,7 +19,7 @@
  */
 
 use super::prelude::*;
-use crate::parsing::collect::QuoteBodyCursorInstallation;
+use crate::parsing::collect::{QuoteBodyCursorInstallation, collect_container_boxed};
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::parsing::wikidot_scored::line_joins_scored_closer;
 use crate::tree::{Alignment, AttributeMap, Container, PartialElement};
@@ -555,9 +555,7 @@ fn wikidot_center_backtracked_div_head<'r, 't>(
         } else {
             value.clone()
         };
-        if !attributes.insert(key, std::borrow::Cow::Owned(normalized)) {
-            unreachable!("php_div_get_attrs deduplicates attribute keys");
-        }
+        attributes.insert(key, std::borrow::Cow::Owned(normalized));
     }
     if attributes.get().is_empty() {
         return None;
@@ -710,7 +708,7 @@ fn flush_center_aligned_image_tail<'t>(
 fn collect_legacy_center_paragraph_before<'r, 't>(
     parser: &mut Parser<'r, 't>,
     close_byte: usize,
-) -> ParseResult<'r, 't, Elements<'t>> {
+) -> ParseResult<'r, 't, Box<Container<'t>>> {
     let conditions = [
         ParseCondition::current(Token::LineBreak),
         ParseCondition::current(Token::ParagraphBreak),
@@ -725,10 +723,13 @@ fn collect_legacy_center_paragraph_before<'r, 't>(
     cursor.uninstall(parser);
     let ((mut elements, _), errors, paragraph_safe) = collected?.into();
     crate::delayed::trim_trailing_ascii_space(&mut elements);
-    let container =
-        Container::new(ContainerType::Paragraph, elements, AttributeMap::new());
+    let container = Box::new(Container::new(
+        ContainerType::Paragraph,
+        elements,
+        AttributeMap::new(),
+    ));
     let safe = paragraph_safe && ContainerType::Paragraph.paragraph_safe();
-    ok!(safe; Elements::Single(Element::Container(Box::new(container))), errors)
+    ok!(safe; container, errors)
 }
 
 fn ends_with_line_owning_block(elements: &[Element<'_>]) -> bool {
@@ -846,7 +847,7 @@ fn try_consume_fn<'r, 't>(
             Some(close_byte) => {
                 collect_legacy_center_paragraph_before(parser, close_byte)
             }
-            None => collect_container(
+            None => collect_container_boxed(
                 parser,
                 RULE_CENTER,
                 ContainerType::Paragraph,
@@ -856,10 +857,7 @@ fn try_consume_fn<'r, 't>(
             ),
         };
         parser.set_in_wikidot_center_line(nested_in_center_line);
-        let (mut elements, errors, _) = collected?.into();
-        let Elements::Single(Element::Container(paragraph)) = &mut elements else {
-            unreachable!("center rule always creates one container");
-        };
+        let (mut paragraph, errors, _) = collected?.into();
         if let Some(div_index) = paragraph.elements().iter().position(|element| {
             matches!(
                 element,
@@ -958,12 +956,13 @@ fn try_consume_fn<'r, 't>(
         }
         if legacy_inline_div_close.is_some() && parser.wikidot_in_scored_div_direct_body()
         {
-            let Elements::Single(element) = elements else {
-                unreachable!("center rule always creates one container");
-            };
-            return ok!(false; Elements::Multiple(vec![element, text!("")]), errors);
+            return ok!(
+                false;
+                Elements::Multiple(vec![Element::Container(paragraph), text!("")]),
+                errors
+            );
         }
-        ok!(false; elements, errors)
+        ok!(false; Elements::Single(Element::Container(paragraph)), errors)
     } else {
         let ctype = ContainerType::Align(Alignment::Center);
         collect_container(parser, RULE_CENTER, ctype, &close, &[], None)

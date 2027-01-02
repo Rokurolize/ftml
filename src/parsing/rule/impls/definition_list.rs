@@ -396,18 +396,17 @@ fn split_escape_layout<'t>(escape: CollectSplitEscape<'t>) -> SplitEscapeLayout<
     if !skippable {
         return escape.into_layout();
     }
-    let item_count = escape.segments[first_item..]
-        .iter()
-        .take_while(|segment| matches!(segment.kind, ParagraphSplitKind::Item(_)))
-        .count();
     let mut segments = escape.segments.into_iter();
     let dropped: Vec<CollectSplitSegment<'t>> =
         segments.by_ref().take(first_item).collect();
     let mut item_meta: Vec<(bool, ParagraphSplitKind)> = Vec::new();
     let mut depths: Vec<(usize, ListType, Vec<Element<'t>>)> = Vec::new();
-    for mut segment in segments.by_ref().take(item_count) {
+    let mut rest_segments: Vec<CollectSplitSegment<'t>> = Vec::new();
+    while let Some(mut segment) = segments.next() {
         let ParagraphSplitKind::Item(item_type) = segment.kind else {
-            unreachable!("claimed segments are items");
+            rest_segments.push(segment);
+            rest_segments.extend(segments);
+            break;
         };
         while matches!(segment.elements.last(), Some(Element::LineBreak)) {
             segment.elements.pop();
@@ -415,7 +414,6 @@ fn split_escape_layout<'t>(escape: CollectSplitEscape<'t>) -> SplitEscapeLayout<
         item_meta.push((segment.paragraph_safe, segment.kind));
         depths.push((0, item_type, segment.elements));
     }
-    let rest_segments: Vec<CollectSplitSegment<'t>> = segments.collect();
     let list_elements: Vec<Element<'t>> =
         crate::parsing::process_depths(ListType::Generic, depths.clone())
             .into_iter()
@@ -425,7 +423,7 @@ fn split_escape_layout<'t>(escape: CollectSplitEscape<'t>) -> SplitEscapeLayout<
             .collect();
     if list_elements.is_empty() {
         let mut rebuilt: Vec<CollectSplitSegment<'t>> =
-            Vec::with_capacity(first_item + item_count + rest_segments.len());
+            Vec::with_capacity(first_item + depths.len() + rest_segments.len());
         rebuilt.extend(dropped);
         for ((_, item_type, elements), (paragraph_safe, _)) in
             depths.into_iter().zip(item_meta)
@@ -1883,9 +1881,11 @@ fn collect_key_scanning<'r, 't>(
 
 fn mark_nested_unclosed_term_spans(elements: &mut [Element<'_>]) {
     let mut unmatched = Vec::new();
-    for (index, element) in elements.iter().enumerate() {
+    for element in elements.iter_mut() {
         match element {
-            Element::Partial(PartialElement::InlineSpanOpen(..)) => unmatched.push(index),
+            Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) => {
+                unmatched.push(attributes);
+            }
             Element::Partial(PartialElement::InlineSpanClose(_)) => {
                 unmatched.pop();
             }
@@ -1901,12 +1901,7 @@ fn mark_nested_unclosed_term_spans(elements: &mut [Element<'_>]) {
     if unmatched.len() < 2 {
         return;
     }
-    for index in unmatched.into_iter().skip(1) {
-        let Element::Partial(PartialElement::InlineSpanOpen(attributes, ..)) =
-            &mut elements[index]
-        else {
-            unreachable!("unmatched only holds InlineSpanOpen indices");
-        };
+    for attributes in unmatched.into_iter().skip(1) {
         attributes.insert(
             WIKIDOT_DEFINITION_TERM_NESTED_SPAN_MARKER,
             std::borrow::Cow::Borrowed(""),
@@ -2129,49 +2124,48 @@ fn starts_after_forced_break(elements: &[Element<'_>], idx: usize) -> bool {
 fn take_definition_collapsible_body<'t>(
     value_elements: &mut Vec<Element<'t>>,
 ) -> Option<Vec<Element<'t>>> {
-    let pos =
-        value_elements
-            .iter()
-            .enumerate()
-            .position(|(idx, element)| match element {
-                Element::Collapsible(collapsible) => !collapsible.elements.is_empty(),
-                Element::Container(container)
-                    if idx > 0
-                        && matches!(
-                            container.ctype(),
-                            ContainerType::Div | ContainerType::Note
+    let mut found = None;
+    for idx in 0..value_elements.len() {
+        let (before, rest) = value_elements.split_at_mut(idx);
+        match &mut rest[0] {
+            Element::Collapsible(collapsible) if !collapsible.elements.is_empty() => {
+                collapsible.unfolded_tail_start = None;
+                found = Some((idx, std::mem::take(&mut collapsible.elements), false));
+                break;
+            }
+            Element::Container(container)
+                if idx > 0
+                    && matches!(
+                        container.ctype(),
+                        ContainerType::Div | ContainerType::Note
+                    )
+                    && !container.elements().is_empty()
+                    && (before.iter().any(|prev| {
+                        matches!(
+                            prev,
+                            Element::Anchor { .. }
+                                | Element::Partial(PartialElement::InlineAnchorClose(_))
                         )
-                        && !container.elements().is_empty()
-                        && (value_elements[..idx].iter().any(|prev| {
-                            matches!(
-                                prev,
-                                Element::Anchor { .. }
-                                    | Element::Partial(
-                                        PartialElement::InlineAnchorClose(_)
-                                    )
-                            )
-                        }) || (starts_after_forced_break(value_elements, idx)
-                            && !(container.ctype() == ContainerType::Div
-                                && container.attributes().get().contains_key(
-                                    crate::tree::WIKIDOT_SCORED_DIV_MARKER,
-                                )))) =>
-                {
-                    true
-                }
-                _ => false,
-            })?;
-    let mut remove_empty_div = false;
-    let mut body = match &mut value_elements[pos] {
-        Element::Collapsible(collapsible) => {
-            collapsible.unfolded_tail_start = None;
-            std::mem::take(&mut collapsible.elements)
+                    }) || (starts_after_forced_break(before, idx)
+                        && !(container.ctype() == ContainerType::Div
+                            && container.attributes().get().contains_key(
+                                crate::tree::WIKIDOT_SCORED_DIV_MARKER,
+                            )))) =>
+            {
+                let remove_empty_div = container.ctype() == ContainerType::Div
+                    && container.attributes().get().is_empty();
+                found = Some((
+                    idx,
+                    std::mem::take(container.elements_mut()),
+                    remove_empty_div,
+                ));
+                break;
+            }
+            _ => {}
         }
-        Element::Container(container) => {
-            remove_empty_div = container.ctype() == ContainerType::Div
-                && container.attributes().get().is_empty();
-            std::mem::take(container.elements_mut())
-        }
-        _ => unreachable!(),
+    }
+    let Some((pos, mut body, remove_empty_div)) = found else {
+        return None;
     };
     if pos > 0
         && let Some(Element::Text(prev)) = value_elements.get_mut(pos - 1)

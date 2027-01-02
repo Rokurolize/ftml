@@ -169,7 +169,7 @@ fn legacy_iframe_embed_rejects_html_with_a_different_url() {
 }
 
 #[test]
-fn html_policy_preserves_block_index_and_native_frame_tails() {
+fn iframe_html_policy_preserves_block_index_and_native_frame_tails() {
     let source = concat!(
         "[[html]]\n<x>&\n[[/html]]\n",
         "[[html]]\n<x>&\n[[/html]]\n",
@@ -327,7 +327,7 @@ fn embed_block_errors_preserve_preceding_breaks_and_keep_other_embeds() {
 }
 
 #[test]
-fn frame_policy_preserves_anchor_and_inline_tails() {
+fn iframe_policy_preserves_anchor_and_inline_tails() {
     let policy = Policy {
         html: true,
         approve_iframe: true,
@@ -386,4 +386,69 @@ fn frame_policy_preserves_anchor_and_inline_tails() {
         !html.contains("<iframe") && !html.contains("blocked html"),
         "{html}"
     );
+}
+
+#[test]
+fn iframe_html_blocks_render_through_root_inline_heading_and_anchor_paths() {
+    use crate::tree::{AnchorTarget, Heading, HeadingLevel};
+
+    let html_block = || Element::Html {
+        contents: Box::new(cow!("<b>inline</b>")),
+        attributes: AttributeMap::new(),
+        index: NonZeroUsize::new(1),
+    };
+    let iframe = || Element::Iframe {
+        url: Box::new(cow!("https://example.test/frame")),
+        attributes: AttributeMap::new(),
+        source: None,
+    };
+    let info = PageInfo::dummy();
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+    let policy = Policy {
+        html: true,
+        ..Policy::default()
+    };
+    let tree = SyntaxTree {
+        elements: vec![
+            html_block(),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Span,
+                vec![html_block(), Element::Text(cow!("tail"))],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Header(Heading {
+                    level: HeadingLevel::Two,
+                    has_toc: false,
+                }),
+                vec![iframe()],
+                AttributeMap::new(),
+            ))),
+            Element::Container(Box::new(Container::new(
+                ContainerType::Paragraph,
+                vec![Element::Anchor {
+                    target: Some(AnchorTarget::NewTab),
+                    attributes: AttributeMap::new(),
+                    elements: Box::new(vec![html_block(), Element::Text(cow!("tail"))]),
+                }],
+                AttributeMap::new(),
+            ))),
+        ],
+        ..SyntaxTree::default()
+    };
+
+    let html = HtmlRender
+        .render_with_handle(&tree, &info, &settings, &policy)
+        .body;
+    assert!(html.contains("/owned/html/1"), "{html}");
+    assert!(html.contains("<h2><span><iframe"), "{html}");
+    assert!(html.contains("target=\"_blank\""), "{html}");
+    assert!(html.contains("tail"), "{html}");
+
+    let default_tree = SyntaxTree {
+        elements: vec![html_block()],
+        ..SyntaxTree::default()
+    };
+    let default = HtmlRender.render(&default_tree, &info, &settings).body;
+    assert!(default.contains("html-block-iframe"), "{default}");
 }

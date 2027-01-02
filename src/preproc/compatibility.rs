@@ -143,18 +143,11 @@ fn ccd_skip_past_literal(
     limit: usize,
 ) -> usize {
     let mut p = pos;
-    while p < limit && literal.contains(p) {
+    while p < limit
+        && let Some(end) = literal.range_end_containing(p)
+    {
         crate::work::record_work(1);
-        let idx = literal.ranges().partition_point(|r| r.start <= p);
-        if idx == 0 {
-            unreachable!();
-        }
-        let r = &literal.ranges()[idx - 1];
-        if p < r.end {
-            p = r.end;
-        } else {
-            unreachable!();
-        }
+        p = end;
     }
     p
 }
@@ -2323,11 +2316,8 @@ fn split_list_item_collapsible_close(
 ) -> bool {
     const CLOSE: &str = "[[/collapsible]]";
     let trimmed = body.trim_end();
-    if !trimmed.to_ascii_lowercase().ends_with(CLOSE) {
+    let Some(head_raw) = strip_suffix_ascii_case_insensitive(trimmed, CLOSE) else {
         return false;
-    }
-    let Some(head_raw) = trimmed.get(..trimmed.len() - CLOSE.len()) else {
-        unreachable!();
     };
     let head = head_raw.trim_end();
     let content = head.trim_start();
@@ -2344,6 +2334,15 @@ fn split_list_item_collapsible_close(
     output.push(format!("{head}{ending}").into());
     output.push(format!("{CLOSE}{ending}").into());
     true
+}
+
+fn strip_suffix_ascii_case_insensitive<'a>(
+    text: &'a str,
+    suffix: &str,
+) -> Option<&'a str> {
+    let head_len = text.len().checked_sub(suffix.len())?;
+    let (head, tail) = text.split_at_checked(head_len)?;
+    tail.eq_ignore_ascii_case(suffix).then_some(head)
 }
 
 fn inline_div_closer_count(body: &str) -> usize {

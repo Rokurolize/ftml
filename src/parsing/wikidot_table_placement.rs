@@ -606,22 +606,27 @@ fn repair_block_vec(
     let mut index = elements.len();
     while index > 0 {
         index -= 1;
-        if !matches!(&elements[index], Element::List { items, .. } if list_is_absorbing(items, ctx))
-        {
-            continue;
-        }
-        let rest: Vec<Element<'_>> = elements.drain(index + 1..).collect();
-        if let Element::List {
+        let mut element =
+            std::mem::replace(&mut elements[index], Element::Text(Cow::Borrowed("")));
+        let Element::List {
             items,
             wikidot_unclosed,
             ..
-        } = &mut elements[index]
-        {
-            if root_tailed {
-                *wikidot_unclosed = true;
-            }
-            append_to_innermost(items, ctx, rest);
+        } = &mut element
+        else {
+            elements[index] = element;
+            continue;
+        };
+        if !list_is_absorbing(items, ctx) {
+            elements[index] = element;
+            continue;
         }
+        let rest: Vec<Element<'_>> = elements.drain(index + 1..).collect();
+        if root_tailed {
+            *wikidot_unclosed = true;
+        }
+        append_to_innermost(items, ctx, rest);
+        elements[index] = element;
     }
 
     root_tailed
@@ -725,25 +730,17 @@ fn append_to_innermost<'t>(
     ctx: &HostTableCtx<'_, '_>,
     rest: Vec<Element<'t>>,
 ) {
-    let Some(position) = items
-        .iter()
-        .rposition(|item| matches!(item, ListItem::Elements { .. }))
-    else {
+    let Some(elements) = items.iter_mut().rev().find_map(|item| match item {
+        ListItem::Elements { elements, .. } => Some(elements),
+        ListItem::SubList { .. } => None,
+    }) else {
         return;
     };
-    let ListItem::Elements { elements, .. } = &mut items[position] else {
-        return;
-    };
-    let descend = matches!(
-        elements.last(),
-        Some(Element::List { items: inner, .. }) if list_is_absorbing(inner, ctx)
-    );
-    if descend {
-        if let Some(Element::List { items: inner, .. }) = elements.last_mut() {
+    match elements.last_mut() {
+        Some(Element::List { items: inner, .. }) if list_is_absorbing(inner, ctx) => {
             append_to_innermost(inner, ctx, rest);
         }
-    } else {
-        elements.extend(rest);
+        _ => elements.extend(rest),
     }
 }
 
@@ -1109,32 +1106,36 @@ fn repair_heading_within_line(
     }
     let removable = heading_is_removable(container);
     let children = container.elements().to_vec();
-    if let Some(table_index) = children
-        .iter()
-        .position(|element| matches!(element, Element::Table(_)))
+    if let Some((table_index, table)) =
+        children
+            .iter()
+            .enumerate()
+            .find_map(|(index, element)| match element {
+                Element::Table(table) => Some((index, table.as_ref().clone())),
+                _ => None,
+            })
     {
         let mut before: Vec<Element<'_>> = children[..table_index].to_vec();
         let after: Vec<Element<'_>> = children[table_index + 1..].to_vec();
-        let Element::Table(table) = children[table_index].clone() else {
-            return false;
-        };
         trim_trailing_whitespace(&mut before);
         let after = trim_element_edges(after);
         return finish_within_line_heading(
-            elements, index, removable, before, *table, after,
+            elements, index, removable, before, table, after,
         );
     }
-    let mut run_len = 0;
     let mut run_text = String::new();
+    let mut run_spans: Vec<(usize, usize)> = Vec::new();
     for child in &children {
         match child {
             Element::Text(text) => {
+                let start = run_text.len();
                 run_text.push_str(text);
-                run_len += 1;
+                run_spans.push((start, run_text.len()));
             }
             Element::LineBreak => {
+                let start = run_text.len();
                 run_text.push('\n');
-                run_len += 1;
+                run_spans.push((start, run_text.len()));
             }
             _ => break,
         }
@@ -1142,19 +1143,7 @@ fn repair_heading_within_line(
     if run_text.is_empty() {
         return false;
     }
-    let mut run_spans: Vec<(usize, usize)> = Vec::new();
-    {
-        let mut position = 0;
-        for child in &children[..run_len] {
-            let length = match child {
-                Element::Text(text) => text.len(),
-                Element::LineBreak => 1,
-                _ => 0,
-            };
-            run_spans.push((position, position + length));
-            position += length;
-        }
-    }
+    let run_len = run_spans.len();
     for region_start in table_open_starts(&run_text) {
         if host_open_end(&run_text[region_start..]).is_none() {
             continue;
@@ -1196,22 +1185,21 @@ fn repair_heading_host(
     elements: &mut Vec<Element<'_>>,
     index: usize,
 ) -> bool {
-    let is_header = matches!(
-        &elements[index],
-        Element::Container(container)
-            if matches!(container.ctype(), ContainerType::Header(_))
-    );
-    if !is_header {
-        return false;
-    }
+    let (removable, host_elements) = {
+        let Element::Container(container) = &elements[index] else {
+            return false;
+        };
+        if !matches!(container.ctype(), ContainerType::Header(_)) {
+            return false;
+        }
+        (
+            heading_is_removable(container),
+            container.elements().to_vec(),
+        )
+    };
     if repair_heading_within_line(ctx, elements, index) {
         return true;
     }
-    let Element::Container(container) = &elements[index] else {
-        return false;
-    };
-    let removable = heading_is_removable(container);
-    let host_elements = container.elements().to_vec();
     let Some(host_text) = elements_text(&host_elements) else {
         return false;
     };
@@ -1226,9 +1214,8 @@ fn repair_heading_host(
         if !region_is_repairable(&region) {
             continue;
         }
-        let Some(remainder) = remainder_elements(elements, &region) else {
-            continue;
-        };
+        let remainder =
+            remainder_elements(elements, &region).expect("host region remainder");
         let mut fragment = String::with_capacity(region.end + 2);
         fragment.push_str(&region.assembled[..region.host_len]);
         fragment.push_str("\n\n");
@@ -1270,10 +1257,9 @@ fn repair_heading_host(
             elements.remove(index);
             index
         } else {
-            if let Element::Container(container) = &mut elements[index] {
-                *container.elements_mut() =
-                    if before_blank { Vec::new() } else { before };
-            }
+            let container = container_elements_mut(&mut elements[index])
+                .expect("heading host container");
+            *container = if before_blank { Vec::new() } else { before };
             index + 1
         };
         let mut insertion = vec![Element::Table(Box::new(table))];
@@ -1298,20 +1284,18 @@ fn repair_list_host(
     let Element::List { items, .. } = &elements[index] else {
         return false;
     };
-    let Some(item_position) = items
-        .iter()
-        .rposition(|item| matches!(item, ListItem::Elements { .. }))
+    let Some((item_position, host_elements)) =
+        items
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(position, item)| match item {
+                ListItem::Elements { elements, .. } => Some((position, elements.clone())),
+                ListItem::SubList { .. } => None,
+            })
     else {
         return false;
     };
-    let ListItem::Elements {
-        elements: item_elements,
-        ..
-    } = &items[item_position]
-    else {
-        return false;
-    };
-    let host_elements = item_elements.clone();
     let Some(host_text) = elements_text(&host_elements) else {
         return false;
     };
@@ -1326,9 +1310,8 @@ fn repair_list_host(
         if !region_is_repairable(&region) {
             continue;
         }
-        let Some(remainder) = remainder_elements(elements, &region) else {
-            continue;
-        };
+        let remainder =
+            remainder_elements(elements, &region).expect("host region remainder");
         let fragment = region.assembled[..region.end].to_owned();
         let Some(mut table) = build_fragment_table(ctx, fragment) else {
             continue;
@@ -1362,32 +1345,29 @@ fn repair_list_host(
         };
         let (mut before, _) = split_elements_at(*host_elements.clone(), region_start);
         trim_trailing_whitespace(&mut before);
-        let Element::List { items, .. } = &mut elements[index] else {
-            return false;
-        };
-        let ListItem::Elements {
-            elements: item_elements,
-            ..
-        } = &mut items[item_position]
-        else {
-            return false;
-        };
-        let mut rebuilt = before;
-        rebuilt.extend(hoisted);
-        rebuilt.push(Element::Table(Box::new(table)));
-        **item_elements = rebuilt;
-        ctx.absorbing.insert(item_elements.as_ptr() as usize);
-        for sibling in region.consumed.iter().rev() {
-            elements.remove(*sibling);
-        }
-        if let Some((right, wrap)) = remainder {
-            if wrap {
-                elements.insert(index + 1, paragraph_element(right));
-            } else {
-                elements.splice(index + 1..index + 1, right);
+        if let Element::List { items, .. } = &mut elements[index]
+            && let ListItem::Elements {
+                elements: item_elements,
+                ..
+            } = &mut items[item_position]
+        {
+            let mut rebuilt = before;
+            rebuilt.extend(hoisted);
+            rebuilt.push(Element::Table(Box::new(table)));
+            **item_elements = rebuilt;
+            ctx.absorbing.insert(item_elements.as_ptr() as usize);
+            for sibling in region.consumed.iter().rev() {
+                elements.remove(*sibling);
             }
+            if let Some((right, wrap)) = remainder {
+                if wrap {
+                    elements.insert(index + 1, paragraph_element(right));
+                } else {
+                    elements.splice(index + 1..index + 1, right);
+                }
+            }
+            return true;
         }
-        return true;
     }
     false
 }

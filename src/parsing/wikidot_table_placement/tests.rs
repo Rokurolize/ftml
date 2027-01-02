@@ -776,6 +776,12 @@ fn projcov_foster_donation_rejects_without_table_tail() {
 }
 
 #[test]
+fn projcov_foster_donation_rejects_non_table_target() {
+    let mut elements = vec![projcov_text("[[/table]]"), projcov_para("x")];
+    assert_eq!(foster_donation(&mut elements, 1), None);
+}
+
+#[test]
 fn projcov_repair_host_tables_foster_donation_drains_the_tail_run() {
     let page = PageInfo::dummy();
     let settings = projcov_settings();
@@ -855,6 +861,15 @@ fn projcov_append_to_innermost_descends_into_absorbing_list() {
     }];
     append_to_innermost(&mut no_elements, &ctx, vec![projcov_para("rest")]);
     assert_eq!(no_elements.len(), 1);
+    let mut plain = vec![ListItem::Elements {
+        attributes: AttributeMap::new(),
+        elements: Box::new(vec![projcov_text("item")]),
+    }];
+    append_to_innermost(&mut plain, &ctx, vec![projcov_para("rest")]);
+    let ListItem::Elements { elements, .. } = &plain[0] else {
+        panic!("plain item");
+    };
+    assert_eq!(elements.len(), 2);
 }
 
 #[test]
@@ -1066,6 +1081,8 @@ fn projcov_repair_heading_and_list_host_reject_wrong_hosts() {
     let mut paragraph = vec![projcov_para("x")];
     assert!(!repair_heading_host(&mut ctx, &mut paragraph, 0));
     assert!(!repair_list_host(&mut ctx, &mut paragraph, 0));
+    let mut text = vec![projcov_text("x")];
+    assert!(!repair_heading_host(&mut ctx, &mut text, 0));
     let mut sublist_only = vec![Element::List {
         ltype: ListType::Bullet,
         attributes: AttributeMap::new(),

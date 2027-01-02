@@ -529,10 +529,8 @@ pub(super) fn post_list_blank_gap(parser: &Parser<'_, '_>, list_end: usize) -> b
     {
         return false;
     }
-    let mut rest = std::iter::once(parser.current())
-        .chain(parser.remaining())
-        .map(|token| token.token);
-    let mut cur = rest.next().unwrap_or(Token::InputEnd);
+    let mut rest = parser.remaining().iter().map(|token| token.token);
+    let mut cur = parser.current().token;
     while cur == Token::Whitespace {
         let Some(next) = rest.next() else {
             return false;
@@ -3528,7 +3526,7 @@ mod tests {
                 tok(Token::InputEnd, "", 0..0),
             ],
         );
-        let _ = wikidot_remaining_list_closers_ahead(&stuck_close);
+        assert_eq!(wikidot_remaining_list_closers_ahead(&stuck_close), 0);
     }
 
     #[test]
@@ -3549,6 +3547,14 @@ mod tests {
         ]);
         let tail = split_wikidot_never_close_nested_list(&mut outer).unwrap();
         assert!(matches!(tail.last(), Some(Element::List { .. })));
+
+        let nested = plain_list(Vec::new());
+        let mut no_break = explicit_list(vec![ListItem::Elements {
+            elements: Box::new(vec![nested]),
+            attributes: AttributeMap::new(),
+        }]);
+        let tail = split_wikidot_never_close_nested_list(&mut no_break).unwrap();
+        assert!(matches!(tail.first(), Some(Element::List { .. })));
 
         let paragraph = Element::Container(Box::new(Container::new(
             ContainerType::Paragraph,
@@ -3573,6 +3579,27 @@ mod tests {
         ]);
         let split = split_wikidot_never_close_paragraph(&mut para_list, true).unwrap();
         assert!(split.iter().any(|el| matches!(el, Element::List { .. })));
+
+        let mut unwrap_list = explicit_list(vec![
+            ListItem::Elements {
+                elements: Box::new(vec![
+                    Element::Text(Cow::Borrowed("a")),
+                    paragraph.clone(),
+                ]),
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("b"))]),
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        let unwrapped =
+            split_wikidot_never_close_paragraph(&mut unwrap_list, false).unwrap();
+        assert!(
+            unwrapped
+                .iter()
+                .any(|el| matches!(el, Element::Text(text) if &**text == "p"))
+        );
 
         let mut last_only = explicit_list(vec![
             ListItem::Elements {
@@ -3664,14 +3691,14 @@ mod tests {
 
         let source = "[[/ul]]\n\n[[ul]]";
         let mut tokens = crate::tokenize(source).tokens().to_vec();
-        tokens.pop();
+        let break_at = tokens
+            .iter()
+            .position(|token| token.token == Token::ParagraphBreak)
+            .expect("blank line after closer");
+        tokens.truncate(break_at + 1);
         let mut parser = leaked_parser_with_tokens(source, tokens);
-        while parser.current().span_start() < 7
-            && parser.current().token != Token::InputEnd
-        {
-            if parser.step().is_err() {
-                break;
-            }
+        while parser.current().span_start() < 7 {
+            parser.step().unwrap();
         }
         parser.push_body_end_boundary(&["<"], true);
         let mut outcome = never_close_outcome(7);

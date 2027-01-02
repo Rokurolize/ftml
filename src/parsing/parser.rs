@@ -1848,9 +1848,12 @@ impl<'r, 't> Parser<'r, 't> {
         let line_start = complete
             .checked_sub(1)
             .map_or(0, |previous| states[previous].0);
-        if let Some(partial) = self.full_text().inner().get(line_start..before_cut) {
-            apply_alignment_marker_effect_for_line(&mut open, partial);
-        }
+        let partial = self
+            .full_text()
+            .inner()
+            .get(line_start..before_cut)
+            .unwrap_or_default();
+        apply_alignment_marker_effect_for_line(&mut open, partial);
         open
     }
 
@@ -9692,5 +9695,105 @@ mod targeted_batch3d_tests {
                 "{input:?}"
             );
         }
+    }
+
+    #[test]
+    fn parser_alignment_state_applies_a_partial_line_marker() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "intro\n  [[>]]";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert_eq!(
+            parser.wikidot_alignment_state_at(input.len()),
+            [false, true, false, false]
+        );
+    }
+
+    #[test]
+    fn parser_previous_list_scan_checks_unquoted_indentation() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "  * nested\n* item\nnext";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let next = input.find("next").expect("next line");
+        assert!(parser.wikidot_previous_content_line_is_list(next));
+
+        let input = "  * nested\nnext";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let next = input.find("next").expect("next line");
+        assert!(!parser.wikidot_previous_content_line_is_list(next));
+    }
+
+    #[test]
+    fn parser_collapsible_scan_builds_literal_region_index() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "[[div]]\n[[collapsible]]\nbody\n[[/collapsible]]\n[[/div]]";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        let head = input.find("[[collapsible]]").expect("collapsible head");
+        let close = input.find("[[/collapsible]]").expect("collapsible close");
+        parser.shared.store.memos.borrow_mut().literal_region_index = None;
+        parser.wikidot_outer_div_still_open_at_collapsible_close(head, close);
+        assert!(
+            parser
+                .shared
+                .store
+                .memos
+                .borrow()
+                .literal_region_index
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn parser_virtual_gate_chain_checks_delimiter_spacing() {
+        let page_info = PageInfo::dummy();
+        let settings = settings_for(Layout::Wikidot);
+        let input = "gate \topen";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        assert!(!parser.virtual_gate_chain_reaches(5));
+
+        parser.record_virtual_gate_end(4);
+        assert!(parser.virtual_gate_chain_reaches(6));
+        assert!(!parser.virtual_gate_chain_reaches(3));
+
+        let input = "gate !open";
+        let tokenization = crate::tokenize(input);
+        let parser = simple_parser(&tokenization, &page_info, &settings);
+        parser.record_virtual_gate_end(4);
+        assert!(!parser.virtual_gate_chain_reaches(input.len()));
+    }
+
+    #[test]
+    fn parser_shared_registries_own_borrowed_entries() {
+        let code_block = crate::tree::CodeBlock {
+            contents: Cow::Borrowed("code"),
+            ..crate::tree::CodeBlock::default()
+        };
+        let registries = SharedRegistries {
+            footnotes: Vec::new(),
+            footnote_row_tails: Vec::new(),
+            html_blocks: vec![Cow::Borrowed("html")],
+            code_blocks: vec![code_block],
+            table_of_contents: vec![(1, "label".to_owned())],
+            toc_label_elements: vec![crate::parsing::toc_labels::RawTocEntry {
+                elements: vec![text!("toc")],
+                delayed: true,
+            }],
+            bibliographies: crate::tree::BibliographyList::new(),
+        };
+
+        let owned = registries.to_owned();
+        assert!(matches!(&owned.html_blocks[0], Cow::Owned(_)));
+        assert_eq!(owned.html_blocks[0].as_ref(), "html");
+        assert!(matches!(&owned.code_blocks[0].contents, Cow::Owned(_)));
+        assert_eq!(owned.code_blocks[0].contents, "code");
+        assert_eq!(owned.toc_label_elements[0].elements, vec![text!("toc")]);
+        assert!(owned.toc_label_elements[0].delayed);
     }
 }

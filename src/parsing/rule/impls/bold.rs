@@ -431,23 +431,21 @@ fn span_tail_marker(tail: SpanListCloseTail) -> &'static str {
     }
 }
 
-fn understrike_tail_marker(tail: SpanListCloseTail) -> &'static str {
+fn understrike_tail_marker(tail: SpanListCloseTail) -> Option<&'static str> {
     match tail {
         SpanListCloseTail::Break => {
-            crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER
+            Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BREAK_MARKER)
         }
         SpanListCloseTail::Bare => {
-            crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER
+            Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BARE_MARKER)
         }
         SpanListCloseTail::Lead => {
-            crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER
+            Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_LEAD_MARKER)
         }
         SpanListCloseTail::Fold => {
-            crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER
+            Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_FOLD_MARKER)
         }
-        SpanListCloseTail::Blank => {
-            unreachable!("blank tails only stamp the span family")
-        }
+        SpanListCloseTail::Blank => None,
     }
 }
 
@@ -804,52 +802,28 @@ fn literal_note_head_at(lower: &str) -> Option<usize> {
 /// `find_stop_at_list_container` already sees through that shape; this is
 /// the shared lookup for the bold/italics/superscript/subscript tail
 /// families.
-fn stampable_container_index(elements: &Elements<'_>) -> Option<usize> {
-    let at = |element: &Element<'_>| {
-        matches!(
-            element,
-            Element::Container(container)
-                if matches!(
-                    container.ctype(),
-                    ContainerType::Bold
-                        | ContainerType::Italics
-                        | ContainerType::Superscript
-                        | ContainerType::Subscript
-                )
-        )
-    };
-    match elements {
-        Elements::Single(element) if at(element) => Some(0),
-        Elements::Multiple(elements) => elements.iter().position(at),
-        _ => None,
-    }
-}
-
-fn stampable_container<'e, 't>(
-    elements: &'e Elements<'t>,
-    index: usize,
-) -> &'e Container<'t> {
-    match elements {
-        Elements::Single(Element::Container(container)) => container,
-        Elements::Multiple(elements) => match &elements[index] {
-            Element::Container(container) => container,
-            _ => unreachable!("stampable container index checked by the caller"),
-        },
-        _ => unreachable!("stampable container index checked by the caller"),
-    }
-}
-
 fn stampable_container_mut<'e, 't>(
     elements: &'e mut Elements<'t>,
-    index: usize,
-) -> &'e mut Container<'t> {
+) -> Option<&'e mut Container<'t>> {
+    fn candidate_mut<'c, 't>(
+        element: &'c mut Element<'t>,
+    ) -> Option<&'c mut Container<'t>> {
+        let Element::Container(container) = element else {
+            return None;
+        };
+        matches!(
+            container.ctype(),
+            ContainerType::Bold
+                | ContainerType::Italics
+                | ContainerType::Superscript
+                | ContainerType::Subscript
+        )
+        .then_some(container)
+    }
     match elements {
-        Elements::Single(Element::Container(container)) => container,
-        Elements::Multiple(elements) => match &mut elements[index] {
-            Element::Container(container) => container,
-            _ => unreachable!("stampable container index checked by the caller"),
-        },
-        _ => unreachable!("stampable container index checked by the caller"),
+        Elements::Single(element) => candidate_mut(element),
+        Elements::Multiple(elements) => elements.iter_mut().find_map(candidate_mut),
+        Elements::None => None,
     }
 }
 
@@ -887,10 +861,9 @@ pub(super) fn mark_span_list_close_tail<'r, 't>(
     if !(in_span_body || in_size_body) {
         return mark_scopeless_span_list_close_tail(parser, in_anchor_body, elements);
     }
-    let Some(index) = stampable_container_index(&elements) else {
+    let Some(container) = stampable_container_mut(&mut elements) else {
         return elements;
     };
-    let container = stampable_container(&elements, index);
     let ctype = container.ctype();
     let crosses_explicit_list = container
         .elements()
@@ -943,11 +916,7 @@ pub(super) fn mark_span_list_close_tail<'r, 't>(
             }
         }
     };
-    stamp_tail_marker(
-        parser,
-        stampable_container_mut(&mut elements, index).attributes_mut(),
-        marker,
-    );
+    stamp_tail_marker(parser, container.attributes_mut(), marker);
     elements
 }
 
@@ -959,7 +928,7 @@ pub(super) fn mark_span_list_close_tail<'r, 't>(
 /// inverse-shape handling.
 ///
 /// The pair is looked up through the line-close space
-/// (`stampable_container_index`): an own-line closer leaves the body ending
+/// (`stampable_container_mut`): an own-line closer leaves the body ending
 /// in a line break, so the collector returns
 /// `Multiple([Container, Text(" ")])` — the m3x3 root shape closes the pair
 /// on a line after the crossed list. A flow-block-crossed pair is rejected
@@ -971,10 +940,9 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     in_anchor_body: bool,
     mut elements: Elements<'t>,
 ) -> Elements<'t> {
-    let Some(index) = stampable_container_index(&elements) else {
+    let Some(container) = stampable_container_mut(&mut elements) else {
         return elements;
     };
-    let container = stampable_container(&elements, index);
     let crosses_explicit_list = container
         .elements()
         .iter()
@@ -1000,11 +968,7 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
                     | SpanListCloseTail::Blank
             )
         {
-            stamp_tail_marker(
-                parser,
-                stampable_container_mut(&mut elements, index).attributes_mut(),
-                span_tail_marker(gap),
-            );
+            stamp_tail_marker(parser, container.attributes_mut(), span_tail_marker(gap));
         }
         return elements;
     }
@@ -1025,11 +989,7 @@ fn mark_scopeless_span_list_close_tail<'r, 't>(
     } else {
         return elements;
     };
-    stamp_tail_marker(
-        parser,
-        stampable_container_mut(&mut elements, index).attributes_mut(),
-        marker,
-    );
+    stamp_tail_marker(parser, container.attributes_mut(), marker);
     elements
 }
 
@@ -1060,7 +1020,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             || in_anchor_body)
     {
         if parser.settings().layout.legacy()
-            && let Some(container) = find_stop_at_list_container(&elements)
+            && let Some(container) = find_stop_at_list_container_mut(&mut elements)
         {
             let crossing = matches!(
                 container.ctype(),
@@ -1078,8 +1038,6 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                 if let Some(gap) =
                     classify_tail_gap(parser.full_text().inner(), current, rest, &[])
                     && matches!(gap, SpanListCloseTail::Bare | SpanListCloseTail::Lead)
-                    && let Some(container) =
-                        find_stop_at_list_container_mut(&mut elements)
                 {
                     stamp_tail_marker(
                         parser,
@@ -1091,15 +1049,14 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         }
         return elements;
     }
-    let in_anchor = in_anchor_body;
 
-    if let Some(color_info) = find_color_stop_at_list_info(&elements, in_anchor) {
-        let crosses_list = color_info
-            .elements_ref()
+    if let Some(color) = find_color_stop_at_list_mut(&mut elements) {
+        let crosses_list = color
+            .elements
             .iter()
             .any(crate::parsing::inline_scope::subtree_contains_explicit_list);
         if !crosses_list
-            || color_info.elements_ref().iter().any(|child| {
+            || color.elements.iter().any(|child| {
                 crate::parsing::inline_scope::subtree_contains_flow_block(child)
                     || crate::parsing::inline_scope::subtree_contains_native_list(child)
                     || crate::parsing::inline_scope::subtree_contains_blank_line_item(
@@ -1110,9 +1067,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
             return elements;
         }
         let post_has_content =
-            crate::parsing::inline_scope::post_list_subtree_has_content(
-                color_info.elements_ref(),
-            );
+            crate::parsing::inline_scope::post_list_subtree_has_content(&color.elements);
         let current = parser.current();
         let rest = parser.remaining();
         let (tail_marker, blank_companion) = if post_has_content {
@@ -1130,7 +1085,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                     None,
                     Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER),
                 ),
-                Some(tail) => (Some(understrike_tail_marker(tail)), None),
+                Some(tail) => (understrike_tail_marker(tail), None),
                 // Unclassifiable gap with post-list content: the fold
                 // fallback. A blank gap additionally carries the blank
                 // companion (sptail: it bares a following second-list tail
@@ -1150,19 +1105,11 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                     rest,
                     &["span", "size", "a"],
                 )
-                .and_then(|tail| {
-                    if matches!(tail, SpanListCloseTail::Blank) {
-                        None
-                    } else {
-                        Some(understrike_tail_marker(tail))
-                    }
-                }),
+                .and_then(understrike_tail_marker),
                 None,
             )
         };
-        let Some(attrs) = find_color_stop_at_list_attrs_mut(&mut elements) else {
-            unreachable!("color stop-at-list attrs matched above");
-        };
+        let attrs = &mut color.attributes;
         attrs.insert(
             crate::tree::WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
             Cow::Borrowed(""),
@@ -1176,7 +1123,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
         return elements;
     }
 
-    let Some(container) = find_stop_at_list_container(&elements) else {
+    let Some(container) = find_stop_at_list_container_mut(&mut elements) else {
         return elements;
     };
     // Bold/italics pairs do not carry their styling across an explicit
@@ -1190,7 +1137,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     let stops_at_list = matches!(
         container.ctype(),
         ContainerType::Underline | ContainerType::Strikethrough
-    ) || (in_anchor
+    ) || (in_anchor_body
         && matches!(
             container.ctype(),
             ContainerType::Bold
@@ -1245,7 +1192,7 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                 None,
                 Some(crate::tree::WIKIDOT_UNDERSTRIKE_LIST_CLOSE_TAIL_BLANK_MARKER),
             ),
-            Some(tail) => (Some(understrike_tail_marker(tail)), None),
+            Some(tail) => (understrike_tail_marker(tail), None),
             // Unclassifiable gap with post-list content: the fold fallback.
             // A blank gap additionally carries the blank companion (sptail:
             // it bares a following second-list tail and wraps a following
@@ -1265,18 +1212,9 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
                 rest,
                 &["span", "size", "a"],
             )
-            .and_then(|tail| {
-                if matches!(tail, SpanListCloseTail::Blank) {
-                    None
-                } else {
-                    Some(understrike_tail_marker(tail))
-                }
-            }),
+            .and_then(understrike_tail_marker),
             None,
         )
-    };
-    let Some(container) = find_stop_at_list_container_mut(&mut elements) else {
-        unreachable!("stop-at-list candidate checked above")
     };
     container.attributes_mut().insert(
         crate::tree::WIKIDOT_FORMAT_STOPS_AT_LIST_MARKER,
@@ -1291,75 +1229,20 @@ pub(super) fn mark_format_stop_at_list<'r, 't>(
     elements
 }
 
-struct ColorStopInfo<'e, 't> {
-    elements: &'e [Element<'t>],
-}
-
-impl<'e, 't> ColorStopInfo<'e, 't> {
-    fn elements_ref(&self) -> &'e [Element<'t>] {
-        self.elements
-    }
-}
-
-fn find_color_stop_at_list_info<'e, 't>(
-    elements: &'e Elements<'t>,
-    _in_anchor: bool,
-) -> Option<ColorStopInfo<'e, 't>> {
-    fn candidate<'c, 't>(element: &'c Element<'t>) -> Option<ColorStopInfo<'c, 't>> {
-        let Element::Color(color) = element else {
-            return None;
-        };
-        let ColorElement { elements, .. } = color.as_ref();
-        Some(ColorStopInfo { elements })
-    }
-    match elements {
-        Elements::Single(element) => candidate(element),
-        Elements::Multiple(vec) => vec.iter().find_map(candidate),
-        Elements::None => None,
-    }
-}
-
-fn find_color_stop_at_list_attrs_mut<'e, 't>(
+fn find_color_stop_at_list_mut<'e, 't>(
     elements: &'e mut Elements<'t>,
-) -> Option<&'e mut AttributeMap<'t>> {
+) -> Option<&'e mut ColorElement<'t>> {
     fn candidate_mut<'c, 't>(
         element: &'c mut Element<'t>,
-    ) -> Option<&'c mut AttributeMap<'t>> {
+    ) -> Option<&'c mut ColorElement<'t>> {
         let Element::Color(color) = element else {
             return None;
         };
-        let ColorElement { attributes, .. } = color.as_mut();
-        Some(attributes)
+        Some(color.as_mut())
     }
     match elements {
         Elements::Single(element) => candidate_mut(element),
         Elements::Multiple(vec) => vec.iter_mut().find_map(candidate_mut),
-        Elements::None => None,
-    }
-}
-
-fn find_stop_at_list_container<'e, 't>(
-    elements: &'e Elements<'t>,
-) -> Option<&'e Container<'t>> {
-    fn candidate<'c, 't>(element: &'c Element<'t>) -> Option<&'c Container<'t>> {
-        let Element::Container(container) = element else {
-            return None;
-        };
-        matches!(
-            container.ctype(),
-            ContainerType::Underline
-                | ContainerType::Strikethrough
-                | ContainerType::Bold
-                | ContainerType::Italics
-                | ContainerType::Superscript
-                | ContainerType::Subscript
-                | ContainerType::Monospace
-        )
-        .then_some(container)
-    }
-    match elements {
-        Elements::Single(element) => candidate(element),
-        Elements::Multiple(vec) => vec.iter().find_map(candidate),
         Elements::None => None,
     }
 }
@@ -1641,10 +1524,11 @@ mod targeted_bold_tests {
             )))]
         )));
         assert_eq!(literal_note_head_at("[[notex [[note]]"), Some(8));
-        assert!(stampable_container_index(&Elements::None).is_none());
-        assert!(find_color_stop_at_list_info(&Elements::None, false).is_none());
+        assert_eq!(understrike_tail_marker(SpanListCloseTail::Blank), None);
+        assert!(stampable_container_mut(&mut Elements::None).is_none());
+        assert!(stampable_container_mut(&mut Elements::Single(text!("x"))).is_none());
         let mut elements = Elements::Single(text!("x"));
-        assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_none());
+        assert!(find_color_stop_at_list_mut(&mut elements).is_none());
         let mut elements = Elements::Multiple(vec![
             text!("x"),
             Element::Color(Box::new(ColorElement {
@@ -1654,14 +1538,13 @@ mod targeted_bold_tests {
                 attributes: AttributeMap::new(),
             })),
         ]);
-        assert!(find_color_stop_at_list_attrs_mut(&mut elements).is_some());
-        assert!(find_stop_at_list_container(&Elements::None).is_none());
+        assert!(find_color_stop_at_list_mut(&mut elements).is_some());
         let mut elements = Elements::Single(text!("x"));
         assert!(find_stop_at_list_container_mut(&mut elements).is_none());
         let mut elements = Elements::None;
         assert!(find_stop_at_list_container_mut(&mut elements).is_none());
         assert!(
-            find_color_stop_at_list_info(&Elements::Multiple(vec![text!("x")]), false)
+            find_color_stop_at_list_mut(&mut Elements::Multiple(vec![text!("x")]))
                 .is_none()
         );
     }
@@ -1834,7 +1717,6 @@ mod targeted_batch4_tests {
 
         let none = mark_span_list_close_tail(&parser, false, Elements::None);
         assert!(matches!(none, Elements::None));
-        assert!(find_color_stop_at_list_info(&Elements::None, false).is_none());
-        assert!(find_color_stop_at_list_attrs_mut(&mut Elements::None).is_none());
+        assert!(find_color_stop_at_list_mut(&mut Elements::None).is_none());
     }
 }

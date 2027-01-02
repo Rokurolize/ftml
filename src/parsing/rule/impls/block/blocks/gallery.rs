@@ -151,13 +151,10 @@ fn collect_resolved_gallery_arguments(
         .map(|arguments| arguments.iter().map(GalleryArgument::to_owned).collect())
 }
 
-fn parse_segmented_arg_gallery<'r, 't>(
-    parser: &mut Parser<'r, 't>,
-    name: &str,
-    opener_start: usize,
+fn advance_gallery_probe_to_name_end<'r, 't>(
+    parser: &Parser<'r, 't>,
     name_end: usize,
-    in_head: bool,
-) -> Option<ParseResult<'r, 't, Elements<'t>>> {
+) -> Option<Parser<'r, 't>> {
     let mut probe = parser.clone();
     while probe.current().span_start() < name_end {
         if probe.current().token == Token::InputEnd {
@@ -165,10 +162,18 @@ fn parse_segmented_arg_gallery<'r, 't>(
         }
         probe.step().ok()?;
     }
+    Some(probe)
+}
+
+fn parse_segmented_arg_gallery<'r, 't>(
+    parser: &mut Parser<'r, 't>,
+    name: &str,
+    opener_start: usize,
+    name_end: usize,
+    in_head: bool,
+) -> Option<ParseResult<'r, 't, Elements<'t>>> {
+    let mut probe = advance_gallery_probe_to_name_end(parser, name_end)?;
     let collect_start = probe.current().span_start();
-    if collect_start < name_end {
-        unreachable!("gallery name_end loop guarantees collect_start >= name_end");
-    }
     let closes = [ParseCondition::current(Token::RightBlock)];
     let invalids = [
         ParseCondition::current(Token::LineBreak),
@@ -182,15 +187,14 @@ fn parse_segmented_arg_gallery<'r, 't>(
         Some(ParseErrorKind::BlockMalformedArguments),
     );
     let (text, last) = match plain {
-        Ok((text, last)) if !text.contains("[[") => (text, last),
+        Ok((text, last))
+            if matches!(last.token, Token::RightBlock | Token::RightBracket)
+                && !text.contains("[[") =>
+        {
+            (text, last)
+        }
         _ => {
-            let mut probe = parser.clone();
-            while probe.current().span_start() < name_end {
-                if probe.current().token == Token::InputEnd {
-                    unreachable!("first gallery name_end loop already ruled out EOF");
-                }
-                probe.step().ok()?;
-            }
+            let mut probe = advance_gallery_probe_to_name_end(parser, name_end)?;
             match collect_text_resolved_fused_tracked(
                 &mut probe,
                 parser.rule(),
@@ -202,14 +206,15 @@ fn parse_segmented_arg_gallery<'r, 't>(
                     text,
                     last,
                     had_segment: true,
-                }) if !text.contains("[[") => (text, last),
+                }) if matches!(last.token, Token::RightBlock | Token::RightBracket)
+                    && !text.contains("[[") =>
+                {
+                    (text, last)
+                }
                 _ => return None,
             }
         }
     };
-    if !matches!(last.token, Token::RightBlock | Token::RightBracket) {
-        unreachable!("gallery closes only accepts RightBlock");
-    }
     let head_end = last.span_end();
     let source = parser.full_text().inner();
     if text.as_ref() == &source[collect_start..last.span_start()] {

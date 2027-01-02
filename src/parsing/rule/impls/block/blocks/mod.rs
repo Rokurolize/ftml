@@ -724,19 +724,20 @@ pub(crate) fn drop_wikidot_trailing_vanish_breaks(elements: &mut Vec<Element<'_>
 pub(crate) fn unwrap_wikidot_paragraph_after_explicit_list(
     elements: &mut Vec<Element<'_>>,
 ) {
-    let mut index = 0;
-    while index < elements.len() {
+    let mut input = std::mem::take(elements);
+    input.reverse();
+    let mut output = Vec::with_capacity(input.len());
+    while let Some(element) = input.pop() {
         let explicit_list = matches!(
-            &elements[index],
+            &element,
             Element::List {
                 wikidot_explicit_block: true,
                 ..
             }
         );
-        let next = index + 1;
-        let paragraph = elements.get(next).is_some_and(|element| {
-            matches!(
-                element,
+        output.push(element);
+        if explicit_list && let Some(next) = input.pop() {
+            match next {
                 Element::Container(container)
                     if container.ctype() == crate::tree::ContainerType::Paragraph
                         && !container.attributes().get().contains_key("style")
@@ -748,21 +749,16 @@ pub(crate) fn unwrap_wikidot_paragraph_after_explicit_list(
                         && !matches!(
                             container.elements().first(),
                             Some(Element::Html { .. })
-                        )
-            )
-        });
-        if explicit_list && paragraph {
-            let Element::Container(container) = elements.remove(next) else {
-                unreachable!("the following element was a paragraph");
-            };
-            let children: Vec<Element<'_>> = (*container).into();
-            let added = children.len();
-            elements.splice(next..next, children);
-            index += 1 + added;
-            continue;
+                        ) =>
+                {
+                    let children: Vec<Element<'_>> = (*container).into();
+                    output.extend(children);
+                }
+                other => input.push(other),
+            }
         }
-        index += 1;
     }
+    *elements = output;
 }
 
 /// Live Wikidot keeps the line break an explicit list leaves at the end of a
@@ -831,16 +827,12 @@ pub(crate) fn wikidot_eject_after_lost_owner_collapsible<'t>(
     let anchor = source_anchor(source);
     let mut item_ejected: Vec<Element<'t>> = Vec::new();
     for element in elements.iter_mut() {
-        if matches!(
-            element,
-            Element::List {
-                wikidot_explicit_block: true,
-                ..
-            }
-        ) {
-            let Element::List { items, .. } = element else {
-                unreachable!("checked explicit list above")
-            };
+        if let Element::List {
+            wikidot_explicit_block: true,
+            items,
+            ..
+        } = element
+        {
             wikidot_eject_list_items_after_closer(
                 anchor,
                 closer_byte,
@@ -1203,9 +1195,7 @@ pub(super) fn advance_probe_to_physical_line_end<'r, 't>(probe: &mut Parser<'r, 
         probe.current().token,
         Token::LineBreak | Token::ParagraphBreak | Token::InputEnd
     ) {
-        if probe.step().is_err() {
-            unreachable!("probe step before InputEnd");
-        }
+        probe.step_to_remaining(0);
     }
 }
 

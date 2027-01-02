@@ -79,9 +79,6 @@ fn candidate_at_inner(
             }
 
             let body = body_start..marker_start;
-            if crosses_bold_closer(&source[body.clone()], &source[marker_end..]) {
-                unreachable!();
-            }
             return Some(WikidotCodeCandidate {
                 body,
                 owner_end: marker_end,
@@ -148,14 +145,7 @@ fn candidates_scan(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
                     owner_end: marker_end,
                     end_blocks_to_skip: open.nested_closes,
                 };
-                if !crosses_bold_closer(
-                    &source[candidate.body.clone()],
-                    &source[marker_end..],
-                ) {
-                    output.insert(open.opener_start, candidate);
-                } else {
-                    unreachable!();
-                }
+                output.insert(open.opener_start, candidate);
                 if let Some(parent) = stack.last_mut() {
                     parent.nested_closes += 1 + open.nested_closes;
                     parent.fallback_closer = Some((marker_start, marker_end));
@@ -193,11 +183,7 @@ fn candidates_scan(source: &str) -> BTreeMap<usize, WikidotCodeCandidate> {
             owner_end: closer_end,
             end_blocks_to_skip: open.nested_closes - 1,
         };
-        if !crosses_bold_closer(&source[candidate.body.clone()], &source[closer_end..]) {
-            output.insert(open.opener_start, candidate);
-        } else {
-            unreachable!();
-        }
+        output.insert(open.opener_start, candidate);
         if let Some(parent) = stack.last_mut() {
             parent.nested_closes += open.nested_closes;
             parent.fallback_closer = Some((closer_start, closer_end));
@@ -456,53 +442,6 @@ fn has_physical_line_ownership(source: &str, opener_start: usize) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\0'))
 }
 
-fn crosses_bold_closer(body: &str, suffix: &str) -> bool {
-    let Some((closing, name, _)) = marker_at(suffix, 0) else {
-        return false;
-    };
-    if !closing || !name.eq_ignore_ascii_case("bold") {
-        return false;
-    }
-
-    let mut depth = 0usize;
-    let mut cursor = 0usize;
-    while let Some(relative_marker) = body[cursor..].find("[[") {
-        let marker_start = cursor + relative_marker;
-        let Some((closing, name, marker_end)) = marker_at(body, marker_start) else {
-            cursor = marker_start + 2;
-            continue;
-        };
-        cursor = marker_end;
-        if !name.eq_ignore_ascii_case("bold") {
-            continue;
-        }
-        if closing {
-            depth = depth.saturating_sub(1);
-        } else {
-            depth += 1;
-        }
-    }
-    depth > 0
-}
-
-fn marker_at(source: &str, marker_start: usize) -> Option<(bool, &str, usize)> {
-    let suffix = source.get(marker_start..)?;
-    if !suffix.starts_with("[[") {
-        return None;
-    }
-    let closing = suffix.starts_with("[[/");
-    let head_start = marker_start + if closing { "[[/".len() } else { "[[".len() };
-    let relative_end = source[head_start..].find("]]")?;
-    let head_end = head_start + relative_end;
-    let head = source[head_start..head_end]
-        .trim_matches(|character: char| character.is_ascii_whitespace());
-    let name_end = head
-        .find(|character: char| character.is_ascii_whitespace())
-        .unwrap_or(head.len());
-    let name = &head[..name_end];
-    (!name.is_empty()).then_some((closing, name, head_end + 2))
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -654,9 +593,7 @@ mod tests {
         }
     }
     #[test]
-    fn marker_helpers_cover_nested_and_unclosed_bold_closers() {
-        assert!(crosses_bold_closer("[[span]][[bold]]", "[[/bold]]"));
-        assert!(!crosses_bold_closer("[[bold]][[/bold]]", "[[/bold]]"));
+    fn crossed_bold_closers_do_not_close_code_blocks() {
         let inner = "x[[code]]\n[[bold]]\n[[/code]][[/bold]]";
         assert!(candidate_at_owned_opener(inner, 1, true).is_none());
         let leading = "[[code]]\n[[bold]]\n[[/code]][[/bold]]";
@@ -694,19 +631,7 @@ mod targeted_tests {
     }
 
     #[test]
-    fn marker_helpers_reject_nonbold_blank_and_unclosed_markers() {
-        assert!(!crosses_bold_closer("[[bold]]", "[[/span]]"));
-        assert!(!crosses_bold_closer("[[bold]]", "[[span]]"));
-        assert!(crosses_bold_closer("[[bold]]", "[[/bold]]"));
-        assert!(!crosses_bold_closer("[[bold]]x[[/bold]]", "[[/bold]]"));
-        assert!(!crosses_bold_closer("[[bold]] [[/bold]]", "[[/bold]]"));
-        assert!(!crosses_bold_closer("[[  ]]", "[[/bold]]"));
-        assert!(!crosses_bold_closer("[[bl", "[[/bold]]"));
-        assert_eq!(marker_at("[[  ]]", 0), None);
-        assert_eq!(marker_at("[[name]]", 0), Some((false, "name", 8)));
-        assert_eq!(marker_at("[[/ name ]]", 0), Some((true, "name", 11)));
-        assert_eq!(marker_at("not", 0), None);
-        assert_eq!(marker_at("[[unclosed", 0), None);
+    fn bold_closer_after_code_closer_does_not_close() {
         assert_eq!(candidates("[[code]]\nbody\n[[/code]][[/bold]]").len(), 0);
     }
 

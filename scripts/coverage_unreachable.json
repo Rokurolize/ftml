@@ -1,24 +1,4 @@
 {
-  "crates/ftml-core/src/wikidot_code.rs": [
-    [
-      81,
-      "candidate_at_inner",
-      "5fdbfc90121ff071",
-      "code_closer_terminates requires empty or whitespace byte after closer, while crosses_bold_closer requires [[/bold]]."
-    ],
-    [
-      154,
-      "candidates",
-      "024b2f2880e8378f",
-      "code_closer_terminates returned true above, so crosses_bold_closer cannot match [[/bold]]."
-    ],
-    [
-      196,
-      "candidates",
-      "e2212bf8c3069424",
-      "fallback_closer is only assigned after code_closer_terminates returned true."
-    ]
-  ],
   "crates/ftml-render/src/highlight.rs": [
     [
       426,
@@ -533,26 +513,6 @@
       "Token::InputEnd already returned above, so step() cannot fail."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/gallery.rs": [
-    [
-      170,
-      "parse_segmented_arg_gallery",
-      "eb75bed52802b304",
-      "Preceding while probe.current().span.start < name_end loop guarantees collect_start >= name_end."
-    ],
-    [
-      190,
-      "parse_segmented_arg_gallery",
-      "1e0902254d87773f",
-      "Lines 154-160 ran the same loop from a fresh parser.clone() and returned None on InputEnd or step error."
-    ],
-    [
-      211,
-      "parse_segmented_arg_gallery",
-      "9fbadda1c83d1da1",
-      "gallery closes only accepts RightBlock."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/list/parse.rs": [
     [
       823,
@@ -725,26 +685,6 @@
       "Preceding guard returned when !in_head, so get_head_value_resolved_multiline passes Some."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/mod.rs": [
-    [
-      649,
-      "unwrap_wikidot_paragraph_after_explicit_list",
-      "d759dbc90f9b0db3",
-      "The paragraph flag requires a container at next."
-    ],
-    [
-      798,
-      "wikidot_eject_after_lost_owner_collapsible",
-      "0b9dfd3802ab8864",
-      "The explicit list match guards the same list before item extraction."
-    ],
-    [
-      1167,
-      "advance_probe_to_physical_line_end",
-      "e4ca31d78ce76170",
-      "Loop condition excludes Token::InputEnd, so probe.step() cannot fail."
-    ]
-  ],
   "src/parsing/rule/impls/block/blocks/module/modules/css.rs": [
     [
       180,
@@ -787,20 +727,8 @@
     [
       960,
       "strip_trailing_text_suffix",
-      "5f207e5641cff6e3",
+      "8ae4f53f235d796c",
       "start is after the last non-Text element, so every element in &flat[start..] is Element::Text."
-    ],
-    [
-      1499,
-      "consume_wikidot_post_table_crossed_explicit_list_tail",
-      "a8d1069ca14f9397",
-      "wrap.step() is inside Token::LineBreak arm, never Token::InputEnd."
-    ],
-    [
-      1564,
-      "drop",
-      "ed50785dbd2e1f58",
-      "tail_wrap.step() is inside Token::LineBreak arm, never Token::InputEnd."
     ]
   ],
   "src/parsing/rule/impls/block/parser.rs": [

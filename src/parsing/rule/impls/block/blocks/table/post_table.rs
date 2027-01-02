@@ -956,10 +956,10 @@ pub(super) fn strip_trailing_text_suffix(
     }
     let mut combined = String::new();
     for el in &flat[start..] {
-        let Element::Text(t) = el else {
-            unreachable!();
+        let Element::Text(text) = el else {
+            unreachable!()
         };
-        combined.push_str(t);
+        combined.push_str(text);
     }
     let trimmed = combined.trim_end_matches(WIKIDOT_ROW_TRIM_CHARS);
     let Some(before) = strip_ascii_suffix_ignore_case(trimmed, suffix) else {
@@ -1486,9 +1486,7 @@ pub(super) fn consume_wikidot_post_table_crossed_explicit_list_tail<'r, 't>(
         ) {
             if wrap.current().token == Token::LineBreak {
                 elements.push(Element::LineBreak);
-                if wrap.step().is_err() {
-                    unreachable!();
-                }
+                wrap.step_to_remaining(0);
                 continue;
             }
             let before = wrap.current().span_start();
@@ -1548,9 +1546,7 @@ pub(super) fn consume_wikidot_post_table_spaced_paragraph<'r, 't>(
     ) {
         if tail_wrap.current().token == Token::LineBreak {
             elements.push(Element::LineBreak);
-            if tail_wrap.step().is_err() {
-                unreachable!();
-            }
+            tail_wrap.step_to_remaining(0);
             continue;
         }
         let before = tail_wrap.current().span_start();

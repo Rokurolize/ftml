@@ -1054,7 +1054,10 @@ fn assemble_explicit_list_items<'r, 't>(
                     match items.pop() {
                         Some(ListItem::SubList { element: sub }) => {
                             let mut attributes = AttributeMap::new();
-                            assert!(attributes.insert("style", cow!("list-style: none; display: inline")));
+                            assert!(attributes.insert(
+                                "style",
+                                cow!("list-style: none; display: inline")
+                            ));
                             items.push(ListItem::Elements {
                                 elements: Box::new(vec![*sub]),
                                 attributes,
@@ -2365,28 +2368,12 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
         if sub.current().token == Token::LineBreak {
             let _ = sub.step();
         }
-        crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
-            &mut sub,
-        )
-        .into_iter()
-        .for_each(|(next_table, next_errors)| {
-            if let Some(last_row) = table.rows.last_mut() {
-                last_row.cells.push(crate::tree::TableCell {
-                    elements: Vec::new(),
-                    header: false,
-                    column_span: std::num::NonZeroU32::new(1).unwrap(),
-                    align: None,
-                    attributes: crate::tree::AttributeMap::new(),
-                });
-            }
-            let mut next_rows = next_table.rows.into_iter();
-            let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
-            table
-                .rows
-                .last_mut()
-                .into_iter()
-                .for_each(|last_row| last_row.cells.append(&mut first_cells));
-            table.rows.extend(next_rows);
+        if let Some((next_table, next_errors)) =
+            crate::parsing::rule::impls::table::wikidot_consume_pipe_table_at_current(
+                &mut sub,
+            )
+        {
+            append_pipe_table_rows(table, next_table.rows.into_iter());
             *wikidot_unclosed = true;
             attributes.insert(
                 WIKIDOT_IMPLIED_LIST_MARKER,
@@ -2396,10 +2383,30 @@ fn try_splice_pipe_row_after_crossed_table<'r, 't>(
             parser.update(&sub);
             parser.record_wikidot_post_list_follower_wrap(false);
             spliced = true;
-        });
+        }
     }
     let _ = spliced;
     false
+}
+
+fn append_pipe_table_rows<'t>(
+    table: &mut crate::tree::Table<'t>,
+    mut next_rows: impl Iterator<Item = crate::tree::TableRow<'t>>,
+) {
+    if let Some(last_row) = table.rows.last_mut() {
+        last_row.cells.push(crate::tree::TableCell {
+            elements: Vec::new(),
+            header: false,
+            column_span: std::num::NonZeroU32::new(1).unwrap(),
+            align: None,
+            attributes: crate::tree::AttributeMap::new(),
+        });
+    }
+    let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
+    if let Some(last_row) = table.rows.last_mut() {
+        last_row.cells.append(&mut first_cells);
+    }
+    table.rows.extend(next_rows);
 }
 
 struct CrossedPipeFollowerListTail {
@@ -2618,23 +2625,7 @@ fn try_splice_pipe_follower_list_closed_tail<'r, 't>(
     };
     parser.restore_shared_registries(registries);
 
-    {
-        if let Some(last_row) = table.rows.last_mut() {
-            last_row.cells.push(crate::tree::TableCell {
-                elements: Vec::new(),
-                header: false,
-                column_span: std::num::NonZeroU32::new(1).unwrap(),
-                align: None,
-                attributes: crate::tree::AttributeMap::new(),
-            });
-        }
-        let mut next_rows = next_table.rows.into_iter();
-        let mut first_cells = next_rows.next().map_or_else(Vec::new, |row| row.cells);
-        if let Some(last_row) = table.rows.last_mut() {
-            last_row.cells.append(&mut first_cells);
-        }
-        table.rows.extend(next_rows);
-    }
+    append_pipe_table_rows(table, next_table.rows.into_iter());
     elements.push(native_list);
     errors.extend(next_errors);
     errors.extend(fragment_errors);
@@ -4871,21 +4862,24 @@ pub(super) fn wikidot_li_split_external_close<'t>(
             .iter()
             .any(|(start, end)| *start < head && head < *end)
     };
-    let (item_index, mut escaped) = items
-        .iter_mut()
-        .enumerate()
-        .find_map(|(item_index, item)| {
-            let ListItem::Elements { elements, .. } = item else {
-                return None;
-            };
-            let at = elements.iter().position(|element| {
-                let Element::Partial(PartialElement::WikidotBlockClose(kind)) = element else {
-                    return false;
+    let (item_index, mut escaped) =
+        items
+            .iter_mut()
+            .enumerate()
+            .find_map(|(item_index, item)| {
+                let ListItem::Elements { elements, .. } = item else {
+                    return None;
                 };
-                !head_inside(kind.head_byte())
+                let at = elements.iter().position(|element| {
+                    let Element::Partial(PartialElement::WikidotBlockClose(kind)) =
+                        element
+                    else {
+                        return false;
+                    };
+                    !head_inside(kind.head_byte())
+                })?;
+                Some((item_index, elements.split_off(at)))
             })?;
-            Some((item_index, elements.split_off(at)))
-        })?;
     let mut drained: Vec<Element<'t>> = Vec::new();
     for later in items.drain(item_index + 1..) {
         let ListItem::Elements { elements, .. } = later else {
@@ -4965,19 +4959,20 @@ pub(super) fn unowned_dissolve_unwrap<'t>(
     // non-explicit run-formed list here is the dissolution product; a
     // later run list is ordinary body content that must not be mistaken
     // for it (muse-probe-x88f-g1-hash-after-item).
-    let (pos, items) = elements
-        .iter_mut()
-        .enumerate()
-        .find_map(|(pos, element)| match element {
-            Element::List {
-                items,
-                wikidot_explicit_block: false,
-                wikidot_marker_head_spawn: _,
-                wikidot_unclosed: false,
-                ..
-            } => Some((pos, std::mem::take(items))),
-            _ => None,
-        })?;
+    let (pos, items) =
+        elements
+            .iter_mut()
+            .enumerate()
+            .find_map(|(pos, element)| match element {
+                Element::List {
+                    items,
+                    wikidot_explicit_block: false,
+                    wikidot_marker_head_spawn: _,
+                    wikidot_unclosed: false,
+                    ..
+                } => Some((pos, std::mem::take(items))),
+                _ => None,
+            })?;
     elements.remove(pos);
     let mut dissolved: Vec<Vec<Element<'t>>> = items
         .into_iter()
@@ -6570,8 +6565,7 @@ pub(super) fn parse_list_item<'r, 't>(
                         element,
                         Element::Partial(PartialElement::WikidotBlockClose(_))
                     )
-            })
-        {
+            }) {
             super::super::wikidot_straddle_split_at_explicit_list_end(
                 parser, tail_items, body_start, source_end,
             )
@@ -7149,11 +7143,21 @@ pub(super) fn split_mixed_deep_marker_list<'t>(
     };
     for item in items.into_iter() {
         let elements = match item {
-            ListItem::Elements { attributes, elements }
-                if attributes.get().get("style").is_some_and(|style| style == "list-style: none")
-                    && elements.first().is_some_and(deep_marker_head) => elements,
+            ListItem::Elements {
+                attributes,
+                elements,
+            } if attributes
+                .get()
+                .get("style")
+                .is_some_and(|style| style == "list-style: none")
+                && elements.first().is_some_and(deep_marker_head) =>
+            {
+                elements
+            }
             item => {
-                group.extend(crate::parsing::rule::impls::list::fuse_wikidot_run_item(item));
+                group.extend(crate::parsing::rule::impls::list::fuse_wikidot_run_item(
+                    item,
+                ));
                 continue;
             }
         };
@@ -11738,6 +11742,31 @@ mod crossed_pipe_follower_tests {
                 Element::Container(_),
             ] if nl.as_ref() == "\n" && colon.as_ref() == ":"
         ));
+    }
+
+    #[test]
+    fn append_pipe_table_rows_on_empty_destination_keeps_following_rows() {
+        let mut table = crate::tree::Table {
+            table_type: TableType::Simple,
+            attributes: AttributeMap::new(),
+            rows: Vec::new(),
+        };
+        let mut first_attributes = AttributeMap::new();
+        first_attributes.insert("id", Cow::Borrowed("first"));
+        let mut second_attributes = AttributeMap::new();
+        second_attributes.insert("id", Cow::Borrowed("second"));
+        let first = crate::tree::TableRow {
+            attributes: first_attributes,
+            cells: Vec::new(),
+        };
+        let second = crate::tree::TableRow {
+            attributes: second_attributes,
+            cells: Vec::new(),
+        };
+
+        append_pipe_table_rows(&mut table, vec![first, second.clone()].into_iter());
+
+        assert_eq!(table.rows, vec![second]);
     }
 
     #[test]

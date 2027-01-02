@@ -2504,8 +2504,6 @@ mod tests {
 
     #[test]
     fn rejected_lazy_line_candidate_collects_footnotes_once() {
-        use crate::render::{Render, html::HtmlRender};
-
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
         // The heading line after the list-owned collapsible close is parsed
@@ -2517,10 +2515,14 @@ mod tests {
         let tokenization = crate::tokenize(&source);
         let (tree, _) = crate::parse(&tokenization, &page_info, &settings).into();
         assert_eq!(tree.footnotes.len(), 2, "{source}");
-        let html = HtmlRender.render(&tree, &page_info, &settings).body;
-        assert!(html.contains("footnote-1"), "{html}");
-        assert!(html.contains("footnote-2"), "{html}");
-        assert!(!html.contains("footnote-3"), "{html}");
+        #[cfg(feature = "html")]
+        {
+            use crate::render::{Render, html::HtmlRender};
+            let html = HtmlRender.render(&tree, &page_info, &settings).body;
+            assert!(html.contains("footnote-1"), "{html}");
+            assert!(html.contains("footnote-2"), "{html}");
+            assert!(!html.contains("footnote-3"), "{html}");
+        }
     }
 
     #[test]

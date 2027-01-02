@@ -25,7 +25,7 @@ use super::inline_delimiter::{
 };
 use super::prelude::*;
 use crate::parsing::ParseSuccess;
-use crate::parsing::collect::is_table_column_token;
+use crate::parsing::collect::{collect_container_boxed, is_table_column_token};
 use crate::tree::Container;
 
 pub const RULE_STRIKETHROUGH_DASH: Rule = Rule {
@@ -402,14 +402,11 @@ fn try_consume_strikethrough<'r, 't>(
         ParseCondition::token_pair(Token::Whitespace, token),
     ];
     let ctype = ContainerType::Strikethrough;
-    let collected = collect_container(parser, rule, ctype, &close, &invalid, None)?;
+    let collected = collect_container_boxed(parser, rule, ctype, &close, &invalid, None)?;
     let body_has_control =
         super::inline_delimiter::format_body_is_control_only(parser, opener_end);
-    let (mut elements, errors, paragraph_safe) = collected.into();
+    let (mut container, errors, paragraph_safe) = collected.into();
     if vtff_run.is_some() {
-        let Elements::Single(Element::Container(container)) = &mut elements else {
-            unreachable!("collect_container always returns one container");
-        };
         container
             .elements_mut()
             .push(Element::Text(std::borrow::Cow::Borrowed("-")));
@@ -429,16 +426,14 @@ fn try_consume_strikethrough<'r, 't>(
     {
         let source = parser.full_text().inner().as_bytes();
         let close_start = parser.current().span_start().saturating_sub(2);
-        if close_start > 0
-            && matches!(source[close_start - 1], 0x0b | 0x0c)
-            && let Elements::Single(Element::Container(container)) = &mut elements
-        {
+        if close_start > 0 && matches!(source[close_start - 1], 0x0b | 0x0c) {
             container
                 .elements_mut()
                 .push(Element::Text(std::borrow::Cow::Borrowed("-")));
             parser.step()?;
         }
     }
+    let elements = Elements::Single(Element::Container(container));
     let (elements, _) = match validate_and_clean_inline_format(
         parser,
         elements,
@@ -478,7 +473,7 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     }
     let mut probe = parser.clone();
     assert_unpadded_open(&mut probe, Token::DoubleDash).ok()?;
-    let open_collected = collect_container(
+    let open_collected = collect_container_boxed(
         &mut probe,
         RULE_STRIKETHROUGH_DASH,
         ContainerType::Strikethrough,
@@ -490,15 +485,11 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
         None,
     )
     .ok()?;
-    let (open_elements, mut errors, _) = open_collected.into();
-    let Elements::Single(open_strike) = open_elements else {
-        unreachable!("open strike collect_container returns Single");
-    };
-    if let Element::Container(ref container) = open_strike
-        && container.elements().is_empty()
-    {
+    let (open_container, mut errors, _) = open_collected.into();
+    if open_container.elements().is_empty() {
         return None;
     }
+    let open_strike = Element::Container(open_container);
 
     if probe.current().token != Token::LeftBlock {
         return None;
@@ -528,8 +519,29 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     let list_parsed = super::block::RULE_BLOCK.try_consume(&mut probe).ok()?;
     let (list_elements, list_errors, _) = list_parsed.into();
     errors.extend(list_errors);
-    let mut list_el = match list_elements {
-        Elements::Single(el @ Element::List { .. }) => el,
+    let (
+        ltype,
+        mut items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    ) = match list_elements {
+        Elements::Single(Element::List {
+            ltype,
+            items,
+            attributes,
+            wikidot_explicit_block,
+            wikidot_marker_head_spawn,
+            wikidot_unclosed,
+        }) => (
+            ltype,
+            items,
+            attributes,
+            wikidot_explicit_block,
+            wikidot_marker_head_spawn,
+            wikidot_unclosed,
+        ),
         _ => return None,
     };
     if probe.current().token != Token::ParagraphBreak {
@@ -542,7 +554,7 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
     ) {
         return None;
     }
-    let close_collected = collect_container(
+    let close_collected = collect_container_boxed(
         &mut probe,
         RULE_STRIKETHROUGH_DASH,
         ContainerType::Strikethrough,
@@ -555,15 +567,10 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
         None,
     )
     .ok()?;
-    let (close_elements, close_errors, _) = close_collected.into();
+    let (close_container, close_errors, _) = close_collected.into();
     errors.extend(close_errors);
-    let Elements::Single(close_strike) = close_elements else {
-        unreachable!("close strike collect_container returns Single");
-    };
+    let close_strike = Element::Container(close_container);
 
-    let Element::List { items, .. } = &mut list_el else {
-        unreachable!("list element matched above");
-    };
     for item in items.iter_mut() {
         if let crate::tree::ListItem::Elements { elements, .. } = item
             && !elements.is_empty()
@@ -576,6 +583,14 @@ fn try_consume_wikidot_strike_across_scored_list<'r, 't>(
             ))));
         }
     }
+    let list_el = Element::List {
+        ltype,
+        items,
+        attributes,
+        wikidot_explicit_block,
+        wikidot_marker_head_spawn,
+        wikidot_unclosed,
+    };
     let open_para = Element::Container(Box::new(Container::new(
         ContainerType::Paragraph,
         vec![open_strike],

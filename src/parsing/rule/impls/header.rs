@@ -21,6 +21,7 @@
 use super::block::blocks::parse_collapsible_head;
 use super::prelude::*;
 use crate::parsing::ParseSuccess;
+use crate::parsing::collect::collect_container_boxed;
 use crate::parsing::parser::block_pairs::WikidotBlockKind;
 use crate::tree::{
     ColorElement, Container, Heading, HeadingReopen, PartialElement,
@@ -236,11 +237,7 @@ pub(super) fn consume_header_once<'r, 't>(
             Elements::Multiple(elements) => elements,
             Elements::None => Vec::new(),
         };
-        let heading = Elements::Single(Element::Container(Box::new(Container::new(
-            ctype,
-            body,
-            AttributeMap::new(),
-        ))));
+        let heading = Box::new(Container::new(ctype, body, AttributeMap::new()));
         Ok(ParseSuccess::new((heading, None), errors, false))
     } else {
         collect_wikidot_heading_with_barriers(parser, ctype, heading, &close)
@@ -249,17 +246,13 @@ pub(super) fn consume_header_once<'r, 't>(
         parser.set_in_wikidot_single_line_content(single_line);
         parser.set_in_wikidot_heading_line(heading_line);
     }
-    let ((elements, toc_elements), mut all_errors, _) = collected?.into();
-    let mut elements = elements;
+    let ((mut container, toc_elements), mut all_errors, _) = collected?.into();
 
-    let (content, ends_before_next_line_content) = match &elements {
-        Elements::Single(Element::Container(container)) => (
-            wikidot_heading_content(container.elements()),
-            parser.settings().layout.legacy()
-                && container.elements().last().is_some_and(is_explicit_list),
-        ),
-        _ => unreachable!("header collection always returns one container"),
-    };
+    let (content, ends_before_next_line_content) = (
+        wikidot_heading_content(container.elements()),
+        parser.settings().layout.legacy()
+            && container.elements().last().is_some_and(is_explicit_list),
+    );
 
     let control_owned_footnote = parser.settings().layout.legacy()
         && wikidot_control_before_unlabeled_footnote(
@@ -271,13 +264,10 @@ pub(super) fn consume_header_once<'r, 't>(
     {
         if !control_owned_footnote {
             return ok!(
-                wikidot_literal_heading(parser.token_slice(heading_token), elements),
+                wikidot_literal_heading(parser.token_slice(heading_token), container),
                 all_errors,
             );
         }
-        let Elements::Single(Element::Container(container)) = &mut elements else {
-            unreachable!();
-        };
         retain_non_whitespace_elements(container.elements_mut());
     }
 
@@ -293,16 +283,14 @@ pub(super) fn consume_header_once<'r, 't>(
         if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
             && let Elements::Single(Element::Footnote(index)) = footnote.item
         {
-            if control_owned_footnote
-                && let Elements::Single(Element::Container(container)) = &mut elements
-            {
+            if control_owned_footnote {
                 retain_non_whitespace_elements(container.elements_mut());
                 container.elements_mut().push(Element::Footnote(index));
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
             } else {
                 let mut literal =
-                    wikidot_literal_heading(parser.token_slice(heading_token), elements);
+                    wikidot_literal_heading(parser.token_slice(heading_token), container);
                 literal.push(Element::Footnote(index));
                 all_errors.extend(footnote.errors);
                 parser.update(&candidate);
@@ -344,7 +332,6 @@ pub(super) fn consume_header_once<'r, 't>(
     }
 
     if parser.settings().layout.legacy()
-        && let Elements::Single(Element::Container(container)) = &mut elements
         && !container.elements().is_empty()
         && wikidot_heading_ends_with_spaced_empty_inline(
             parser.full_text().inner(),
@@ -373,9 +360,6 @@ pub(super) fn consume_header_once<'r, 't>(
         match &toc_elements {
             Some(toc) => parser.push_table_of_contents_entry(heading.level, toc),
             None => {
-                let Elements::Single(Element::Container(container)) = &elements else {
-                    unreachable!();
-                };
                 let entry_elements = container.elements();
                 if parser.settings().layout.legacy()
                     && let Some(pos) = entry_elements
@@ -410,7 +394,6 @@ pub(super) fn consume_header_once<'r, 't>(
         let mut candidate = parser.clone_with_rule(RULE_HEADER);
         if let Ok(footnote) = super::RULE_BLOCK.try_consume(&mut candidate)
             && let Elements::Single(Element::Footnote(index)) = footnote.item
-            && let Elements::Single(Element::Container(container)) = &mut elements
         {
             container.elements_mut().push(Element::Footnote(index));
             all_errors.extend(footnote.errors);
@@ -418,6 +401,7 @@ pub(super) fn consume_header_once<'r, 't>(
         }
     }
 
+    let mut elements = Elements::Single(Element::Container(container));
     if parser.settings().layout.legacy() {
         elements = hoist_heading_explicit_lists(elements);
         let toc_id = heading
@@ -439,7 +423,7 @@ pub(super) fn consume_header_once<'r, 't>(
     ok!(false; elements, all_errors)
 }
 
-type CollectedHeading<'t> = (Elements<'t>, Option<Vec<Element<'t>>>);
+type CollectedHeading<'t> = (Box<Container<'t>>, Option<Vec<Element<'t>>>);
 
 fn collect_wikidot_heading_with_barriers<'r, 't>(
     parser: &mut Parser<'r, 't>,
@@ -481,11 +465,7 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
             let collected =
                 collect_deleting_list_closers(parser, heading, close, &list_closers)?;
             let ((elements, errors), _, _) = collected.into();
-            let content = Elements::Single(Element::Container(Box::new(Container::new(
-                ctype,
-                elements,
-                AttributeMap::new(),
-            ))));
+            let content = Box::new(Container::new(ctype, elements, AttributeMap::new()));
             return Ok(crate::parsing::ParseSuccess::new(
                 (content, None),
                 errors,
@@ -506,30 +486,21 @@ fn collect_wikidot_heading_with_barriers<'r, 't>(
         if parser.current().span_start() < next_line
             || !elements.last().is_some_and(is_explicit_list)
         {
-            let rest = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
+            let rest =
+                collect_container_boxed(parser, RULE_HEADER, ctype, close, &[], None)?;
             let (rest, rest_errors, rest_safe) = rest.into();
-            let Elements::Single(Element::Container(rest)) = rest else {
-                unreachable!("header collection always returns one container");
-            };
             elements.extend(Vec::<Element>::from(*rest));
             errors.extend(rest_errors);
             paragraph_safe &= rest_safe;
         }
-        let heading = Element::Container(Box::new(Container::new(
-            ctype,
-            elements,
-            AttributeMap::new(),
-        )));
-        return Ok(ParseSuccess::new(
-            (heading.into(), None),
-            errors,
-            paragraph_safe,
-        ));
+        let heading = Box::new(Container::new(ctype, elements, AttributeMap::new()));
+        return Ok(ParseSuccess::new((heading, None), errors, paragraph_safe));
     }
 
-    let collected = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
-    let (elements, errors, paragraph_safe) = collected.into();
-    Ok(ParseSuccess::new((elements, None), errors, paragraph_safe))
+    let collected =
+        collect_container_boxed(parser, RULE_HEADER, ctype, close, &[], None)?;
+    let (container, errors, paragraph_safe) = collected.into();
+    Ok(ParseSuccess::new((container, None), errors, paragraph_safe))
 }
 
 fn collect_wikidot_replacement_merged_heading<'r, 't>(
@@ -537,26 +508,16 @@ fn collect_wikidot_replacement_merged_heading<'r, 't>(
     ctype: ContainerType,
     close: &[ParseCondition],
 ) -> ParseResult<'r, 't, CollectedHeading<'t>> {
-    let first = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
-    let (first_elements, mut errors, paragraph_safe) = first.into();
-    let Elements::Single(Element::Container(container)) = first_elements else {
-        unreachable!("header collection always returns one container");
-    };
+    let first = collect_container_boxed(parser, RULE_HEADER, ctype, close, &[], None)?;
+    let (container, mut errors, paragraph_safe) = first.into();
     let mut elements = Vec::<Element>::from(*container);
-    let second = collect_container(parser, RULE_HEADER, ctype, close, &[], None)?;
-    let (second_elements, second_errors, _) = second.into();
+    let second = collect_container_boxed(parser, RULE_HEADER, ctype, close, &[], None)?;
+    let (container, second_errors, _) = second.into();
     errors.extend(second_errors);
-    let Elements::Single(Element::Container(container)) = second_elements else {
-        unreachable!();
-    };
     elements.extend(Vec::<Element>::from(*container));
     elements.push(Element::LineBreak);
     elements.push(Element::LineBreak);
-    let content = Elements::Single(Element::Container(Box::new(Container::new(
-        ctype,
-        elements,
-        AttributeMap::new(),
-    ))));
+    let content = Box::new(Container::new(ctype, elements, AttributeMap::new()));
     Ok(ParseSuccess::new((content, None), errors, paragraph_safe))
 }
 
@@ -823,10 +784,8 @@ fn collect_split_wikidot_heading<'r, 't>(
     {
         let mut attributes = AttributeMap::new();
         attributes.insert(crate::tree::WIKIDOT_HEADING_EMPTIED_MARKER, cow!(""));
-        let element =
-            Element::Container(Box::new(Container::new(ctype, label, attributes)));
-        let mut success =
-            ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
+        let container = Box::new(Container::new(ctype, label, attributes));
+        let mut success = ParseSuccess::new((container, Some(toc)), errors, false);
         success.split_close_leftover = None;
         return Ok(success);
     }
@@ -841,10 +800,8 @@ fn collect_split_wikidot_heading<'r, 't>(
 
     let mut attributes = AttributeMap::new();
     attributes.insert(WIKIDOT_HEADING_BARRIER_MARKER, cow!(""));
-    let element =
-        Element::Container(Box::new(Container::new(ctype, content, attributes)));
-    let mut success =
-        ParseSuccess::new((Elements::Single(element), Some(toc)), errors, false);
+    let container = Box::new(Container::new(ctype, content, attributes));
+    let mut success = ParseSuccess::new((container, Some(toc)), errors, false);
     success.split_close_leftover = None;
     Ok(success)
 }
@@ -1181,11 +1138,8 @@ fn trim_heading_prefix_space(container: &mut crate::tree::Container<'_>) {
 
 fn wikidot_literal_heading<'t>(
     marker: &'t str,
-    elements: Elements<'t>,
+    container: Box<Container<'t>>,
 ) -> Vec<Element<'t>> {
-    let Elements::Single(Element::Container(container)) = elements else {
-        unreachable!("header collection always returns one container");
-    };
     let mut literal = Vec::with_capacity(container.elements().len() + 1);
     literal.push(text!(marker));
     literal.extend(Vec::from(*container));

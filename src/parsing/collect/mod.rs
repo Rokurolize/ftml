@@ -48,7 +48,7 @@ pub use self::consume::{
     collect_consume_before, collect_consume_keep, collect_consume_keep_split,
 };
 pub(crate) use self::container::QuoteBodyCursorInstallation;
-pub use self::container::collect_container;
+pub use self::container::{collect_container, collect_container_boxed};
 pub use self::generic::collect;
 pub(crate) use self::generic::is_table_column_token;
 pub(crate) use self::iftags::{

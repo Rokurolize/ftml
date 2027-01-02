@@ -2329,7 +2329,7 @@
     [
       180,
       "parse_with_wikidot_boundary",
-      "6f8a15601749a5b2",
+      "08563d81ba34c734",
       "Inside WikidotNestedModuleKind::NonEmptyInner, get_body_text(&BLOCK_MODULE) already matched an inner closer so wikidot_css_module_boundary returns Some(Unclosed) or Some(Closed)."
     ]
   ],

@@ -873,4 +873,18 @@ mod targeted_batch4_tests {
         let (tree, _errors) = crate::parse(&tokenization, &page_info, &settings).into();
         assert!(!tree.html_blocks.is_empty());
     }
+
+    #[test]
+    fn remap_runtime_text_ranges_accounts_for_preceding_replacements() {
+        let ranges = std::iter::once(10..12).collect::<Vec<_>>();
+        assert_eq!(
+            remap_runtime_text_ranges(&ranges, 0, 0, &[(0..3, 1)]),
+            vec![8..10]
+        );
+        let following_range = std::iter::once(0..1).collect::<Vec<_>>();
+        assert_eq!(
+            remap_runtime_text_ranges(&following_range, 0, 0, &[(10..12, 1)]),
+            vec![0..1]
+        );
+    }
 }

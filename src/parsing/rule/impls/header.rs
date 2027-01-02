@@ -59,10 +59,12 @@ fn step_expected<'r, 't>(
 }
 
 fn heading_from_token(parser: &Parser<'_, '_>, token: &ExtractedToken) -> Heading {
-    parser
+    let mut heading: Heading = parser
         .token_slice(token)
         .try_into()
-        .expect("Received invalid heading length token slice")
+        .expect("Received invalid heading length token slice");
+    heading.has_toc &= parser.settings().register_headings_in_toc;
+    heading
 }
 
 fn wikidot_control_before_unlabeled_footnote(source: &str, start: usize) -> bool {

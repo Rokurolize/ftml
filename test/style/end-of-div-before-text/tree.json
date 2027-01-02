@@ -33,8 +33,15 @@
                         }
                     },
                     {
-                        "element": "style",
-                        "data": ".a { color: red; }"
+                        "element": "module",
+                        "data": {
+                            "module": "css",
+                            "data": {
+                                "arguments": [],
+                                "body": ".a { color: red; }",
+                                "is_scss": false
+                            }
+                        }
                     }
                 ]
             }

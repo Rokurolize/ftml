@@ -54,6 +54,12 @@ pub enum Module<'t> {
         include_hidden: bool,
     },
 
+    Css {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+        is_scss: bool,
+    },
+
     Join {
         button_text: Option<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
@@ -64,6 +70,13 @@ pub enum Module<'t> {
     /// FTML preserves the raw arguments and body. Runtime execution belongs to
     /// the application layer, where page queries and permissions are available.
     ListPages {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+        /// Authored tail consumed by recovery of a malformed Wikidot head.
+        legacy_tail: Cow<'t, str>,
+    },
+
+    CountPages {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
     },
@@ -123,12 +136,23 @@ enum ModuleSer<'a, 't> {
     Categories {
         include_hidden: bool,
     },
+    Css {
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
+        is_scss: bool,
+    },
     #[serde(rename_all = "kebab-case")]
     Join {
         button_text: &'a Option<Cow<'t, str>>,
         attributes: &'a AttributeMap<'t>,
     },
     ListPages {
+        arguments: &'a [RawModuleArgument<'t>],
+        body: &'a Cow<'t, str>,
+        #[serde(skip_serializing_if = "str::is_empty")]
+        legacy_tail: &'a Cow<'t, str>,
+    },
+    CountPages {
         arguments: &'a [RawModuleArgument<'t>],
         body: &'a Cow<'t, str>,
     },
@@ -171,12 +195,26 @@ enum ModuleTaggedDe<'t> {
     Categories {
         include_hidden: bool,
     },
+    Css {
+        #[serde(default)]
+        arguments: Vec<RawModuleArgument<'t>>,
+        #[serde(default)]
+        body: Cow<'t, str>,
+        #[serde(default)]
+        is_scss: bool,
+    },
     #[serde(rename_all = "kebab-case")]
     Join {
         button_text: Option<Cow<'t, str>>,
         attributes: AttributeMap<'t>,
     },
     ListPages {
+        arguments: Vec<RawModuleArgument<'t>>,
+        body: Cow<'t, str>,
+        #[serde(default)]
+        legacy_tail: Cow<'t, str>,
+    },
+    CountPages {
         arguments: Vec<RawModuleArgument<'t>>,
         body: Cow<'t, str>,
     },
@@ -229,6 +267,15 @@ impl Serialize for Module<'_> {
             Module::Categories { include_hidden } => ModuleSer::Categories {
                 include_hidden: *include_hidden,
             },
+            Module::Css {
+                arguments,
+                body,
+                is_scss,
+            } => ModuleSer::Css {
+                arguments,
+                body,
+                is_scss: *is_scss,
+            },
             Module::Join {
                 button_text,
                 attributes,
@@ -236,8 +283,17 @@ impl Serialize for Module<'_> {
                 button_text,
                 attributes,
             },
-            Module::ListPages { arguments, body } => {
-                ModuleSer::ListPages { arguments, body }
+            Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            } => ModuleSer::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            },
+            Module::CountPages { arguments, body } => {
+                ModuleSer::CountPages { arguments, body }
             }
             Module::Runtime {
                 name,
@@ -282,6 +338,15 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
             ModuleDe::Tagged(ModuleTaggedDe::Categories { include_hidden }) => {
                 Ok(Module::Categories { include_hidden })
             }
+            ModuleDe::Tagged(ModuleTaggedDe::Css {
+                arguments,
+                body,
+                is_scss,
+            }) => Ok(Module::Css {
+                arguments,
+                body,
+                is_scss,
+            }),
             ModuleDe::Tagged(ModuleTaggedDe::Join {
                 button_text,
                 attributes,
@@ -289,8 +354,17 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
                 button_text,
                 attributes,
             }),
-            ModuleDe::Tagged(ModuleTaggedDe::ListPages { arguments, body }) => {
-                Ok(Module::ListPages { arguments, body })
+            ModuleDe::Tagged(ModuleTaggedDe::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            }) => Ok(Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            }),
+            ModuleDe::Tagged(ModuleTaggedDe::CountPages { arguments, body }) => {
+                Ok(Module::CountPages { arguments, body })
             }
             ModuleDe::Tagged(ModuleTaggedDe::Runtime {
                 name,
@@ -333,11 +407,16 @@ impl<'de, 't> Deserialize<'de> for Module<'t> {
 const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "AdSenseUnit",
     "ChildPages",
+    "BanSearch",
     "Clone",
     "Comments",
+    "CurrencyConvert",
+    "CreateAccount",
     "CountPages",
+    "DeleteAccount",
     "Feed",
     "Files",
+    "FrontSpecialMini",
     "ForumCategory",
     "ForumMiniActiveThreads",
     "ForumMiniRecentPosts",
@@ -348,6 +427,7 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "FrontForum",
     "ListDrafts",
     "ListUsers",
+    "LoggedOut",
     "MailForm",
     "ManageSite",
     "Members",
@@ -357,12 +437,14 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "MiniRecentPosts",
     "MiniRecentThreads",
     "NewPage",
+    "NewSite",
     "NextPage",
     "OrphanedPages",
     "PageCalendar",
     "Pages",
     "PagesByTag",
     "PreviousPage",
+    "PreviousPages",
     "RatedPages",
     "RecentPosts",
     "RecentThreads",
@@ -372,6 +454,7 @@ const WIKIDOT_STANDARD_RUNTIME_MODULES: &[&str] = &[
     "SendInvitations",
     "SiteChanges",
     "SiteGrid",
+    "SitesTagCloud",
     "ThemePreviewer",
     "UserInfo",
     "WantedPages",
@@ -410,6 +493,15 @@ impl Module<'_> {
             Module::Categories { include_hidden } => Module::Categories {
                 include_hidden: *include_hidden,
             },
+            Module::Css {
+                arguments,
+                body,
+                is_scss,
+            } => Module::Css {
+                arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
+                body: string_to_owned(body),
+                is_scss: *is_scss,
+            },
             Module::Join {
                 button_text,
                 attributes,
@@ -417,7 +509,16 @@ impl Module<'_> {
                 button_text: option_string_to_owned(button_text),
                 attributes: attributes.to_owned(),
             },
-            Module::ListPages { arguments, body } => Module::ListPages {
+            Module::ListPages {
+                arguments,
+                body,
+                legacy_tail,
+            } => Module::ListPages {
+                arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
+                body: string_to_owned(body),
+                legacy_tail: string_to_owned(legacy_tail),
+            },
+            Module::CountPages { arguments, body } => Module::CountPages {
                 arguments: arguments.iter().map(RawModuleArgument::to_owned).collect(),
                 body: string_to_owned(body),
             },
@@ -500,6 +601,14 @@ mod tests {
             Module::Categories {
                 include_hidden: true,
             },
+            Module::Css {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("show"),
+                    value: Cow::Borrowed("true"),
+                }],
+                body: Cow::Borrowed(".x { color: red; }"),
+                is_scss: true,
+            },
             Module::Join {
                 button_text: Some(Cow::Borrowed("Join")),
                 attributes: AttributeMap::new(),
@@ -510,6 +619,14 @@ mod tests {
                     value: Cow::Borrowed("1"),
                 }],
                 body: Cow::Borrowed("%%title%%"),
+                legacy_tail: Cow::Borrowed(" tail"),
+            },
+            Module::CountPages {
+                arguments: vec![RawModuleArgument {
+                    name: Cow::Borrowed("category"),
+                    value: Cow::Borrowed("*"),
+                }],
+                body: Cow::Borrowed("%%total%%"),
             },
             Module::Runtime {
                 name: Cow::Borrowed("CountPages"),
@@ -536,6 +653,36 @@ mod tests {
             let encoded = serde_json::to_string(&variant).unwrap();
             let decoded: Module<'static> = serde_json::from_str(&encoded).unwrap();
             assert_eq!(decoded, variant.to_owned());
+        }
+    }
+
+    #[test]
+    fn wikidot_standard_runtime_modules_include_host_rendered_modules() {
+        for name in [
+            "ChildPages",
+            "Clone",
+            "CreateAccount",
+            "CurrencyConvert",
+            "DeleteAccount",
+            "FrontSpecialMini",
+            "PageCalendar",
+            "NewPage",
+            "NewSite",
+            "RatedPages",
+            "PagesByTag",
+            "PreviousPages",
+            "Members",
+            "Watchers",
+            "ThemePreviewer",
+            "BanSearch",
+            "LoggedOut",
+            "RecentThreads",
+            "SiteGrid",
+            "SitesTagCloud",
+            "ForumMiniRecentThreads",
+            "ForumThread",
+        ] {
+            assert!(Module::is_wikidot_standard_runtime_name(name), "{name}");
         }
     }
 }

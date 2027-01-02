@@ -56,7 +56,7 @@ extern "C" {
 #[wasm_bindgen]
 #[derive(Debug, Clone)]
 pub struct WikitextSettings {
-    inner: Arc<RustWikitextSettings>,
+    pub(in crate::wasm) inner: Arc<RustWikitextSettings>,
 }
 
 #[wasm_bindgen]

@@ -1,8 +1,15 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": " trailing\n**bold**"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": " trailing\n**bold**",
+                    "is_scss": false
+                }
+            }
         },
         {
             "element": "container",

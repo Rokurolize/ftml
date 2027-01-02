@@ -206,7 +206,7 @@ fn substitute_wikidot_impl(text: &mut String, after_iftags: bool) {
         let Some(close) = comment_close_end(text, close_search, &literal_regions) else {
             break;
         };
-        if has_raw_escape(&text[open..close]) {
+        if comment_has_raw_escape(&text[open..close]) {
             scan = close;
             continue;
         }
@@ -335,7 +335,7 @@ fn elide_comment_only_lines(text: &mut String, after_iftags: bool) {
             break;
         };
         if (!after_iftags && comment_contains_iftags_head(&text[open..close]))
-            || has_raw_escape(&text[open..close])
+            || comment_has_raw_escape(&text[open..close])
         {
             scan = close;
             continue;
@@ -425,7 +425,7 @@ fn table_comment_run(
         }
         let close = comment_close_end(text, cursor + "[!--".len(), literal_regions)?;
         if comment_contains_iftags_head(&text[cursor..close])
-            || has_raw_escape(&text[cursor..close])
+            || comment_has_raw_escape(&text[cursor..close])
         {
             return None;
         }
@@ -512,7 +512,7 @@ fn list_comment_run(
             }
             let close = comment_close_end(text, cursor + "[!--".len(), literal_regions)?;
             if (!after_iftags && comment_contains_iftags_head(&text[cursor..close]))
-                || has_raw_escape(&text[cursor..close])
+                || comment_has_raw_escape(&text[cursor..close])
             {
                 return None;
             }
@@ -575,7 +575,7 @@ fn comment_close_end(
     None
 }
 
-fn has_raw_escape(comment: &str) -> bool {
+pub(crate) fn comment_has_raw_escape(comment: &str) -> bool {
     let mut cursor = 0;
     while let Some(relative) = comment[cursor..].find("@@") {
         crate::work::record_work(1);
@@ -596,7 +596,28 @@ fn has_raw_escape(comment: &str) -> bool {
     {
         return true;
     }
-    !crate::wikidot_raw_escape::rawold_escapes(comment).is_empty()
+    let bytes = comment.as_bytes();
+    let mut body_start = None;
+    let mut last_quote = None;
+    let mut preceding_quote = None;
+    for (offset, character) in comment.char_indices() {
+        if character == '`'
+            && bytes.get(offset + 1) == Some(&b'`')
+            && (offset == 0 || bytes[offset - 1] != b'`')
+        {
+            if body_start.is_some_and(|start| {
+                start < offset && preceding_quote.is_none_or(|quote| quote < start)
+            }) {
+                return true;
+            }
+            body_start = Some(offset + 2);
+        }
+        preceding_quote = last_quote;
+        if matches!(character, '\'' | '\u{2018}' | '\u{2019}') {
+            last_quote = Some(offset);
+        }
+    }
+    false
 }
 
 fn previous_line_is_blank(text: &str, line_start: usize) -> bool {

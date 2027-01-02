@@ -45,13 +45,13 @@
         "kind": "no-rules-match"
     },
     {
-        "token": "paragraph-break",
-        "rule": "block-module",
+        "token": "input-end",
+        "rule": "module-count-pages",
         "span": [
-            75,
-            77
+            201,
+            201
         ],
-        "kind": "no-such-module"
+        "kind": "end-of-input"
     },
     {
         "token": "left-block",

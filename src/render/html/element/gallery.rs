@@ -33,6 +33,13 @@ struct GalleryLink {
 }
 
 pub fn render_gallery(ctx: &mut HtmlContext, gallery: &Gallery<'_>) {
+    if let Some(html) =
+        ctx.resource_policy()
+            .render_gallery(gallery, ctx.info(), ctx.settings())
+    {
+        ctx.push_raw_str(&html);
+        return;
+    }
     if let Some(items) =
         ctx.resource_policy()
             .resolve_gallery(gallery, ctx.info(), ctx.settings())

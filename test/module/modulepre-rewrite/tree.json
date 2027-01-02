@@ -1,8 +1,15 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": "tail"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": "tail",
+                    "is_scss": false
+                }
+            }
         },
         {
             "element": "container",

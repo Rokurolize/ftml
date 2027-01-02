@@ -52,11 +52,25 @@ fn empty_runtime_module_element<'t>(
     subname: &'t str,
     arguments: Arguments<'t>,
 ) -> Element<'t> {
-    Element::Module(Box::new(Module::Runtime {
-        name: cow!(subname),
-        arguments: arguments.into_raw_vec(),
-        body: Cow::Borrowed(""),
-    }))
+    runtime_module_element(subname, arguments, Cow::Borrowed(""))
+}
+
+fn runtime_module_element<'t>(
+    name: &'t str,
+    arguments: Arguments<'t>,
+    body: Cow<'t, str>,
+) -> Element<'t> {
+    let arguments = arguments.into_raw_vec();
+    let module = if name.eq_ignore_ascii_case("CountPages") {
+        Module::CountPages { arguments, body }
+    } else {
+        Module::Runtime {
+            name: Cow::Borrowed(name),
+            arguments,
+            body,
+        }
+    };
+    Element::Module(Box::new(module))
 }
 
 fn consume_module_same_line_close<'r, 't>(
@@ -160,6 +174,14 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
+    if parser.settings().layout.legacy()
+        && name.eq_ignore_ascii_case("module")
+        && let Some(module) = super::legacy_list_pages::recover(parser, opener_start)
+    {
+        parser.record_wikidot_module_end(parser.current().span_start());
+        return ok!(false; Element::Module(Box::new(module)));
+    }
+
     let (subname, arguments, body_start) = parser
         .get_module_head_name_map_with_body_start_wikidot(&BLOCK_MODULE, in_head)?;
 
@@ -187,7 +209,9 @@ fn parse_fn<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::RuleFailed));
     }
 
-    let resolved_module = get_module_rule_with_name(subname);
+    let resolved_module = get_module_rule_with_name(subname).filter(|rule| {
+        !(parser.settings().layout.legacy() && rule.name == "module-count-pages")
+    });
     let owns_opener_line = resolved_module.is_some_and(|rule| rule.owns_opener_line);
     let (wikidot_boundary, has_nested_module) = if parser.settings().layout.legacy() {
         let scan = scan_wikidot_module_boundary(parser, parser.current().span_start());
@@ -256,8 +280,11 @@ fn parse_fn<'r, 't>(
             };
             let css = consume_wikidot_module_body_at(parser, closer)?;
             parser.record_wikidot_module_end(parser.current().span_start());
-            let elements =
-                Elements::from(super::modules::wikidot_css_output(css, arguments));
+            let elements = Elements::from(super::modules::wikidot_css_output(
+                css,
+                arguments,
+                subname.eq_ignore_ascii_case("SCSS"),
+            ));
             return success_elements_with_paragraph_safety(false, elements, Vec::new());
         }
         parser.mark_wikidot_module_empty_body();
@@ -355,11 +382,7 @@ fn parse_fn<'r, 't>(
                 };
                 parser.update(&probe);
                 parser.record_wikidot_module_end(parser.current().span_start());
-                return ok!(false; Element::Module(Box::new(Module::Runtime {
-                    name: cow!(subname),
-                    arguments: arguments.into_raw_vec(),
-                    body,
-                })));
+                return ok!(false; runtime_module_element(subname, arguments, body));
             }
             let body = if !same_line_close_consumed && has_body_end {
                 consume_module_body_or_closer(
@@ -371,11 +394,7 @@ fn parse_fn<'r, 't>(
             };
             parser.record_wikidot_module_end(parser.current().span_start());
             if is_standard_runtime {
-                return ok!(false; Element::Module(Box::new(Module::Runtime {
-                    name: cow!(subname),
-                    arguments: arguments.into_raw_vec(),
-                    body,
-                })));
+                return ok!(false; runtime_module_element(subname, arguments, body));
             }
             return ok!(false; wikidot_unknown_module_error(subname));
         }
@@ -1135,7 +1154,9 @@ mod targeted_batch6_tests {
             .expect("module result");
         assert!(matches!(
             result.item,
-            Elements::Multiple(ref items) if items.len() == 2
+            Elements::Single(Element::Module(module))
+                if matches!(module.as_ref(), Module::Css { arguments, body, is_scss: false }
+                    if arguments.len() == 1 && body == ".a{}")
         ));
     }
 

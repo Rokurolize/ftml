@@ -102,7 +102,7 @@ impl ParseOutcome {
 #[wasm_bindgen]
 #[derive(Debug, Clone)]
 pub struct SyntaxTree {
-    inner: Arc<RustSyntaxTree<'static>>,
+    pub(in crate::wasm) inner: Arc<RustSyntaxTree<'static>>,
 }
 
 #[wasm_bindgen]

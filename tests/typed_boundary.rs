@@ -48,6 +48,7 @@ fn settings_public_data_is_a_closed_pure_snapshot() {
             "list-pages-inline",
             "minify-css",
             "mode",
+            "register-headings-in-toc",
             "use-true-ids",
         ],
     );

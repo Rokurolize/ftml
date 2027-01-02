@@ -49,7 +49,7 @@ extern "C" {
 #[wasm_bindgen]
 #[derive(Debug, Clone)]
 pub struct PageInfo {
-    inner: Arc<RustPageInfo<'static>>,
+    pub(in crate::wasm) inner: Arc<RustPageInfo<'static>>,
 }
 
 #[wasm_bindgen]

@@ -61,6 +61,9 @@ pub struct WikitextSettings {
     #[serde(default)]
     pub list_pages_inline: bool,
 
+    #[serde(default = "default_true")]
+    pub register_headings_in_toc: bool,
+
     /// What layout we're targeting.
     ///
     /// For instance, generating Wikidot's legacy HTML structure.
@@ -138,6 +141,7 @@ impl WikitextSettings {
                 max_parse_bytes: None,
                 max_work_units: None,
                 list_pages_inline: false,
+                register_headings_in_toc: true,
                 layout,
                 enable_page_syntax: true,
                 enable_html_blocks: DEFAULT_ENABLE_HTML_BLOCKS,
@@ -152,6 +156,7 @@ impl WikitextSettings {
                 max_parse_bytes: None,
                 max_work_units: None,
                 list_pages_inline: false,
+                register_headings_in_toc: true,
                 layout,
                 enable_page_syntax: true,
                 enable_html_blocks: DEFAULT_ENABLE_HTML_BLOCKS,
@@ -166,6 +171,7 @@ impl WikitextSettings {
                 max_parse_bytes: None,
                 max_work_units: None,
                 list_pages_inline: false,
+                register_headings_in_toc: true,
                 layout,
                 enable_page_syntax: true,
                 enable_html_blocks: DEFAULT_ENABLE_HTML_BLOCKS,
@@ -180,6 +186,7 @@ impl WikitextSettings {
                 max_parse_bytes: None,
                 max_work_units: None,
                 list_pages_inline: false,
+                register_headings_in_toc: true,
                 layout,
                 enable_page_syntax: false,
                 enable_html_blocks: DEFAULT_ENABLE_HTML_BLOCKS,
@@ -194,6 +201,7 @@ impl WikitextSettings {
                 max_parse_bytes: None,
                 max_work_units: None,
                 list_pages_inline: false,
+                register_headings_in_toc: true,
                 layout,
                 enable_page_syntax: true,
                 enable_html_blocks: DEFAULT_ENABLE_HTML_BLOCKS,
@@ -217,6 +225,10 @@ impl WikitextSettings {
 
 const fn default_enable_html_blocks() -> bool {
     DEFAULT_ENABLE_HTML_BLOCKS
+}
+
+const fn default_true() -> bool {
+    true
 }
 
 /// What mode parsing and rendering is done in.
@@ -279,6 +291,9 @@ impl FromStr for WikitextMode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod test {

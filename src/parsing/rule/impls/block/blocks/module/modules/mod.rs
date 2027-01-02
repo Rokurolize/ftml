@@ -30,6 +30,7 @@ mod prelude {
 
 mod backlinks;
 mod categories;
+mod count_pages;
 mod css;
 mod join;
 mod list_pages;
@@ -38,8 +39,12 @@ mod rate;
 mod redirect;
 mod tagcloud;
 
+#[cfg(test)]
+mod tests;
+
 pub use self::backlinks::MODULE_BACKLINKS;
 pub use self::categories::MODULE_CATEGORIES;
+pub use self::count_pages::MODULE_COUNT_PAGES;
 pub use self::css::MODULE_CSS;
 pub(super) use self::css::wikidot_css_output;
 pub use self::join::MODULE_JOIN;

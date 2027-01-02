@@ -20,8 +20,15 @@
             }
         },
         {
-            "element": "style",
-            "data": "a{}"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": "a{}",
+                    "is_scss": false
+                }
+            }
         },
         {
             "element": "container",

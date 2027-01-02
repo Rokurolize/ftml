@@ -37,6 +37,8 @@ mod handle;
 mod messages;
 #[cfg(feature = "html")]
 mod resource;
+#[cfg(feature = "html")]
+mod snapshot;
 
 #[cfg(feature = "html")]
 pub use self::resource::*;
@@ -50,6 +52,10 @@ pub use self::handle::{
 #[cfg(feature = "html")]
 pub(crate) use self::handle::{LegacyResolverHandle, RenderHandleRef};
 pub(crate) use self::handle::{SHARED_HANDLE, UserInfoResolverRef};
+#[cfg(feature = "html")]
+pub use self::snapshot::{
+    RenderSnapshot, SnapshotFileUrl, SnapshotModule, SnapshotPage, SnapshotRenderHandle,
+};
 use crate::data::PageInfo;
 use crate::settings::WikitextSettings;
 use crate::tree::SyntaxTree;

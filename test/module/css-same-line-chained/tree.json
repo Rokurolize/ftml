@@ -1,12 +1,26 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": ".n10-a { color: red; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".n10-a { color: red; }",
+                    "is_scss": false
+                }
+            }
         },
         {
-            "element": "style",
-            "data": ".n10-b { color: blue; }"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": ".n10-b { color: blue; }",
+                    "is_scss": false
+                }
+            }
         }
     ]
 }

@@ -1,8 +1,15 @@
 {
     "elements": [
         {
-            "element": "style",
-            "data": "[[module Rate]]\n+ Heading\n[[module ListPages limit=\"1\"]]\n%%title%%"
+            "element": "module",
+            "data": {
+                "module": "css",
+                "data": {
+                    "arguments": [],
+                    "body": "[[module Rate]]\n+ Heading\n[[module ListPages limit=\"1\"]]\n%%title%%",
+                    "is_scss": false
+                }
+            }
         }
     ]
 }

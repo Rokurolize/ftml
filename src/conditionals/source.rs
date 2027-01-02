@@ -19,9 +19,9 @@
  */
 
 use crate::includes::is_include_terminator;
+use crate::layout::Layout;
 use crate::preproc::{wikidot_line_ended_block_closers, wikidot_module_name_range};
 use std::borrow::Cow;
-use std::fmt::Write;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -132,13 +132,24 @@ impl ComposedSource {
         self.resolved = false;
     }
 
-    /// Encode literal spans and discontinuous structural syntax for the ordinary FTML tokenizer.
+    /// Encode literal spans and discontinuous structural syntax for the ordinary FTML tokenizer under [Layout::Wikidot].
+    ///
+    /// Resolve the assembled composition with boundary deferral disabled before parsing.
+    /// Use [Self::wikitext_for_parse_for_layout] when targeting another layout.
+    ///
+    /// # Panics
+    /// Panics if conditional resolution has not been run on this composition.
+    pub fn wikitext_for_parse(&self) -> Cow<'_, str> {
+        self.wikitext_for_parse_for_layout(Layout::Wikidot)
+    }
+
+    /// Encode literal spans and discontinuous structural syntax for the ordinary FTML tokenizer under `layout`.
     ///
     /// Resolve the assembled composition with boundary deferral disabled before parsing.
     ///
     /// # Panics
     /// Panics if conditional resolution has not been run on this composition.
-    pub fn wikitext_for_parse(&self) -> Cow<'_, str> {
+    pub fn wikitext_for_parse_for_layout(&self, layout: Layout) -> Cow<'_, str> {
         assert!(self.resolved, "resolve the composition before parsing");
         let mut syntax = self.masked_syntax(true);
         if self.origins.iter().skip(1).any(|span| !span.joins_previous) {
@@ -147,41 +158,7 @@ impl ComposedSource {
         if syntax == self.text && !self.origins.iter().any(SourceSpan::is_literal) {
             return Cow::Borrowed(&self.text);
         }
-        let mut output = String::with_capacity(self.text.len());
-        let mut literal = false;
-        for span in &self.origins {
-            for (offset, character) in self.text[span.range.clone()].char_indices() {
-                let start = span.range.start + offset;
-                let encode = span.literal
-                    || syntax.as_bytes()[start] != self.text.as_bytes()[start];
-                match (literal, encode) {
-                    (false, true) => {
-                        if output.ends_with('@') {
-                            output.push('\0');
-                        }
-                        output.push_str("@<");
-                    }
-                    (true, false) => {
-                        output.push_str(">@");
-                        if character == '@' {
-                            output.push('\0');
-                        }
-                    }
-                    _ => {}
-                }
-                if encode {
-                    write!(&mut output, "&#{};", u32::from(character))
-                        .expect("write to String");
-                } else {
-                    output.push(character);
-                }
-                literal = encode;
-            }
-        }
-        if literal {
-            output.push_str(">@");
-        }
-        Cow::Owned(output)
+        Cow::Owned(super::lowering::lower_for_parse(self, &syntax, layout))
     }
 
     pub(super) fn finish(&mut self) {
@@ -272,9 +249,18 @@ impl ComposedSource {
                         complete_directives && name.eq_ignore_ascii_case("include");
                     let module = name.eq_ignore_ascii_case("module");
                     let opaque = module
-                        || ["code", "html", "raw", "form"]
-                            .iter()
-                            .any(|kind| name.eq_ignore_ascii_case(kind));
+                        || [
+                            "code",
+                            "html",
+                            "raw",
+                            "form",
+                            "math",
+                            "embed",
+                            "embedvideo",
+                            "embedaudio",
+                        ]
+                        .iter()
+                        .any(|kind| name.eq_ignore_ascii_case(kind));
                     if include || opaque || name.starts_with('/') {
                         while closers.next_if(|&close| close < end).is_some() {}
                         let include_close = if include {

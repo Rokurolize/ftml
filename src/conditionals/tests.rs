@@ -18,9 +18,26 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 use super::*;
+use crate::data::PageInfo;
 use crate::layout::Layout;
 use crate::preproc::WikidotZeroOperatorPolicy;
+use crate::render::{
+    ModuleRenderContext, ModuleRenderOutcome, ModuleRenderer, PageExistenceResolver,
+    Render, ResourcePolicyResolver, UserInfoResolver, html::HtmlRender,
+};
 use crate::settings::{WikitextMode, WikitextSettings};
+use crate::tree::{Module, SyntaxTree};
+
+#[path = "tests/controls/tests.rs"]
+mod controls;
+#[path = "tests/linear_and_crossing/tests.rs"]
+mod linear_and_crossing;
+#[path = "tests/opaque_blocks/tests.rs"]
+mod opaque_blocks;
+#[path = "tests/parser_boundaries/tests.rs"]
+mod parser_boundaries;
+#[path = "tests/raw_spans/tests.rs"]
+mod raw_spans;
 
 pub(super) const ROOT: SourceIdentity = SourceIdentity {
     source: 1,
@@ -44,6 +61,47 @@ pub(super) fn settings() -> WikitextSettings {
     WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot)
 }
 
+struct ConditionalModuleHandle;
+
+impl PageExistenceResolver for ConditionalModuleHandle {
+    fn page_exists(&self, _site: &str, _page: &str) -> bool {
+        false
+    }
+}
+
+impl UserInfoResolver for ConditionalModuleHandle {
+    fn user_info(&self, _name: &str) -> Option<crate::data::UserInfo<'static>> {
+        None
+    }
+}
+
+impl ModuleRenderer for ConditionalModuleHandle {
+    fn render_module(
+        &self,
+        module: &Module<'_>,
+        _context: &mut ModuleRenderContext<'_>,
+    ) -> ModuleRenderOutcome {
+        match module {
+            Module::Rate { .. } => ModuleRenderOutcome::Html(
+                r#"<span class="page-rate-widget-box"></span>"#.into(),
+            ),
+            _ => ModuleRenderOutcome::Unhandled,
+        }
+    }
+}
+
+impl ResourcePolicyResolver for ConditionalModuleHandle {}
+
+fn render_test_html(
+    tree: &SyntaxTree<'_>,
+    info: &PageInfo<'_>,
+    settings: &WikitextSettings,
+) -> String {
+    HtmlRender
+        .render_with_handle(tree, info, settings, &ConditionalModuleHandle)
+        .body
+}
+
 pub(super) fn assert_origins(composed: &ComposedSource) {
     let mut end = 0;
     for span in composed.origins() {
@@ -63,6 +121,61 @@ pub(super) fn resolve(source: &ComposedSource) -> ComposedSource {
     let output = resolve_wikidot_conditionals(source, ConditionalPolicy::default());
     assert_origins(&output);
     output
+}
+
+pub(super) fn parse_tree_raw<'a>(
+    source: &ComposedSource,
+    layout: Layout,
+    allow_errors: bool,
+) -> (String, String, SyntaxTree<'a>, String, String)
+where
+    'a: 'static,
+{
+    let output = resolve(source);
+    let lowered = output.wikitext_for_parse_for_layout(layout).into_owned();
+    let mut text = lowered.clone();
+    crate::preprocess_for_layout(&mut text, layout);
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let info = PageInfo::dummy();
+    let leaked_text: &'static str = Box::leak(text.clone().into_boxed_str());
+    let tokenization = crate::tokenize(leaked_text);
+    let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
+    assert!(
+        allow_errors || errors.is_empty(),
+        "{layout:?}: {lowered:?} -> {text:?}: {errors:?}"
+    );
+    let plain = Render::render(&crate::render::text::TextRender, &tree, &info, &settings);
+    let html = render_test_html(&tree, &info, &settings);
+    (lowered, text, tree, plain, html)
+}
+
+pub(super) fn parse_and_render_raw(
+    source: &ComposedSource,
+    layout: Layout,
+    allow_errors: bool,
+) -> (String, String, String, String) {
+    let output = resolve(source);
+    let lowered = output.wikitext_for_parse_for_layout(layout).into_owned();
+    let mut text = lowered.clone();
+    crate::preprocess_for_layout(&mut text, layout);
+    let settings = WikitextSettings::from_mode(WikitextMode::Page, layout);
+    let info = PageInfo::dummy();
+    let tokenization = crate::tokenize(&text);
+    let (tree, errors) = crate::parse(&tokenization, &info, &settings).into();
+    assert!(
+        allow_errors || errors.is_empty(),
+        "{layout:?}: {lowered:?} -> {text:?}: {errors:?}"
+    );
+    let plain = Render::render(&crate::render::text::TextRender, &tree, &info, &settings);
+    let html = render_test_html(&tree, &info, &settings);
+    (lowered, text, plain, html)
+}
+
+pub(super) fn parse_and_render(
+    source: &ComposedSource,
+    layout: Layout,
+) -> (String, String, String, String) {
+    parse_and_render_raw(source, layout, false)
 }
 
 #[test]

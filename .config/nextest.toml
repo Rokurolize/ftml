@@ -80,6 +80,10 @@ filter = 'test(=wikidot_named_anchor_marker::dense_long_and_adversarial_anchor_i
 priority = 50
 
 [[profile.default.overrides]]
+filter = 'test(=wikidot_unicode_robustness::stable_corpus_sources_survive_rotating_unicode_boundary_mutations)'
+slow-timeout = { period = "90s", terminate-after = 1 }
+
+[[profile.default.overrides]]
 filter = 'test(corpus_mutation_robustness::)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 test-group = 'cpu-heavy'

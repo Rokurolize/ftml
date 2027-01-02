@@ -303,11 +303,13 @@ impl RowTemplate<'_> {
             .count();
         let tree = tree.to_owned();
         let wikidot = self.settings.layout.legacy();
+        let layout = self.settings.layout;
         bind_owned_tree(
             tree,
             bindings,
             expected_occurrences,
             wikidot,
+            layout,
             delayed_toc_entries,
         )
     }

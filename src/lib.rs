@@ -177,6 +177,11 @@ pub mod prelude {
         ModuleRenderer, PageExistenceResolver, Render, RenderHandle,
         ResourcePolicyResolver, UserInfoResolver,
     };
+    #[cfg(feature = "html")]
+    pub use super::render::{
+        RenderSnapshot, SnapshotFileUrl, SnapshotModule, SnapshotPage,
+        SnapshotRenderHandle,
+    };
     pub use super::settings::{
         DEFAULT_INTERWIKI, EMPTY_INTERWIKI, InterwikiSettings, WIKIDOT_INTERWIKI,
         WikitextMode, WikitextSettings,

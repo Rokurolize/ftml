@@ -5789,10 +5789,9 @@ impl<'t> WikidotTokenNumbering<'t> {
             }
             self.list_total += usize::from(!self.row_tail_follower[lines[li].start])
                 * native_list_token_count(&depths);
-            lines[li]
-                .first_content
-                .into_iter()
-                .for_each(|first| self.native_entry[first] = true);
+            if let Some(first) = lines[li].first_content {
+                self.native_entry[first] = true;
+            }
             if li > 0
                 && let Some(prev_break) = lines[li - 1].break_idx
                 && tokens[prev_break].token == Token::LineBreak
@@ -9702,12 +9701,6 @@ fn wikidot_unlabeled_interwiki<'r, 't>(
     ];
     let (field, last) =
         collect_comment_elided_keep(&mut attempt, &closes, &invalids, None, None).ok()?;
-    if !matches!(
-        last.token,
-        Token::RightBracket | Token::RightBlock | Token::RightLink
-    ) {
-        unreachable!("comment-elided close matched above");
-    }
 
     let url = normalize_wikidot_interwiki_url(field.into_cow())?;
     let expanded = attempt.settings().interwiki.build(&url)?;
@@ -9989,16 +9982,16 @@ fn legacy_anchor_body_has_literalized_opener(
     };
     let mut cursor = 0;
     let mut in_anchor = false;
-    while let Some(rel) = prefix.get(cursor..).and_then(|rest| rest.find("[[")) {
-        let head_start = cursor + rel;
-        let Some(rest) = prefix.get(head_start + 2..) else {
-            unreachable!("find matched ASCII [[ at head_start");
+    while let Some(window) = prefix.get(cursor..) {
+        let Some(rel) = window.find("[[") else {
+            break;
         };
+        let rest = window.get(rel + 2..).unwrap_or("");
         let Some(head_len) = rest.find("]]") else {
             break;
         };
         let head = &rest[..head_len];
-        cursor = head_start + 2 + head_len + 2;
+        cursor += rel + 2 + head_len + 2;
         let first = head
             .split(|ch: char| ch.is_whitespace() || ch == ']')
             .next()
@@ -10296,22 +10289,13 @@ fn wikidot_link_from_target<'r, 't>(
     }
 
     let script_scheme = crate::url::is_script_url(&url);
-    let interwiki_url = match disposition {
-        _ if script_scheme => None,
-        WikidotLinkDisposition::LabelOnly => wikidot_interwiki_url(parser, &url),
-        WikidotLinkDisposition::Link | WikidotLinkDisposition::Literal => None,
+    let interwiki_url = if script_scheme {
+        None
+    } else if disposition == WikidotLinkDisposition::LabelOnly {
+        wikidot_interwiki_url(parser, &url)
+    } else {
+        None
     };
-    if disposition == WikidotLinkDisposition::LabelOnly
-        && !script_scheme
-        && interwiki_url.is_none()
-        && parser
-            .settings()
-            .interwiki
-            .build_ignore_ascii_case(&url)
-            .is_some()
-    {
-        unreachable!("LabelOnly interwiki validity already checked above");
-    }
 
     if disposition == WikidotLinkDisposition::LabelOnly
         && wikidot_label_has_autolink(parser)
@@ -10380,45 +10364,35 @@ fn wikidot_link_from_target<'r, 't>(
     let emit_trailing_space = had_trailing_ws && !label.is_empty();
 
     let allow_empty_label = empty_label_run_forms || had_discarded_control_label;
-    let element = match (disposition, interwiki_url) {
-        (WikidotLinkDisposition::LabelOnly, Some(expanded)) => {
-            if label.is_empty() && !allow_empty_label {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-            Element::Link {
+    let element = if disposition == WikidotLinkDisposition::LabelOnly {
+        if label.is_empty() && !allow_empty_label {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        match interwiki_url {
+            Some(expanded) => Element::Link {
                 ltype: LinkType::Interwiki,
                 link: Box::new(LinkLocation::Url(Cow::Owned(expanded))),
                 label: Box::new(LinkLabel::Text(label)),
                 target,
-            }
-        }
-        (WikidotLinkDisposition::LabelOnly, None) => {
-            if label.is_empty() && !allow_empty_label {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-            if script_scheme {
-                Element::Link {
-                    ltype: LinkType::Inert,
-                    link: Box::new(LinkLocation::Url(url)),
-                    label: Box::new(LinkLabel::Text(label)),
-                    target,
-                }
-            } else {
-                Element::Text(label)
-            }
-        }
-        (WikidotLinkDisposition::Link, _) => {
-            if label.is_empty() && !allow_empty_label {
-                return Err(parser.make_err(ParseErrorKind::RuleFailed));
-            }
-            Element::Link {
-                ltype: LinkType::Direct,
+            },
+            None if script_scheme => Element::Link {
+                ltype: LinkType::Inert,
                 link: Box::new(LinkLocation::Url(url)),
                 label: Box::new(LinkLabel::Text(label)),
                 target,
-            }
+            },
+            None => Element::Text(label),
         }
-        (WikidotLinkDisposition::Literal, _) => unreachable!(),
+    } else {
+        if label.is_empty() && !allow_empty_label {
+            return Err(parser.make_err(ParseErrorKind::RuleFailed));
+        }
+        Element::Link {
+            ltype: LinkType::Direct,
+            link: Box::new(LinkLocation::Url(url)),
+            label: Box::new(LinkLabel::Text(label)),
+            target,
+        }
     };
 
     if !emit_trailing_space && residual_closer.is_empty() {
@@ -10608,9 +10582,6 @@ fn collect_wikidot_target_inner<'r, 't>(
         return Err(parser.make_err(ParseErrorKind::InvalidUrl));
     }
     let target = discard_wikidot_link_target_controls(raw_target);
-    if target.len() > MAX_WIKIDOT_SINGLE_LINK_TARGET_BYTES {
-        unreachable!("discard_wikidot_link_target_controls only removes bytes");
-    }
     Ok(WikidotTarget {
         url: target,
         authored_prefix_has_link_authority,
@@ -11545,16 +11516,18 @@ pub(crate) fn wikidot_target_has_discarded_control_in_scheme_prefix(raw: &str) -
         return false;
     };
     let mut clean_len = 0usize;
+    let mut found = false;
     for ch in raw.chars() {
         if is_discarded_control(ch) {
-            return true;
+            found = true;
+            break;
         }
         clean_len += ch.len_utf8();
         if clean_len >= prefix_len {
-            return false;
+            break;
         }
     }
-    unreachable!("prefix_len <= clean.len() guarantees return in loop");
+    found
 }
 
 pub(crate) fn wikidot_target_has_discarded_control_inside_scheme_prefix(
@@ -11568,19 +11541,21 @@ pub(crate) fn wikidot_target_has_discarded_control_inside_scheme_prefix(
         return false;
     };
     let mut clean_len = 0usize;
+    let mut found = false;
     for ch in raw.chars() {
         if is_discarded_control(ch) {
-            if clean_len > 0 && clean_len < prefix_len {
-                return true;
+            if clean_len > 0 {
+                found = true;
+                break;
             }
         } else {
             clean_len += ch.len_utf8();
             if clean_len >= prefix_len {
-                return false;
+                break;
             }
         }
     }
-    unreachable!("prefix_len <= clean.len() guarantees return in loop");
+    found
 }
 
 fn wikidot_link_disposition(url: &str) -> WikidotLinkDisposition {
@@ -15533,5 +15508,121 @@ mod targeted_batch5_tests {
             normalize_wikidot_interwiki_url(Cow::Borrowed("wikipedia:Page")),
             Some(Cow::Borrowed("wikipedia:Page"))
         );
+    }
+
+    #[test]
+    fn link_single_native_entry_first_content_and_guard_rewrites() {
+        let page_info = PageInfo::dummy();
+        let mut settings =
+            WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        settings.interwiki = crate::settings::DEFAULT_INTERWIKI.clone();
+
+        let source = "* item";
+        let tokens = crate::tokenize(source).tokens().to_vec();
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        let lines = numbering.numbering_lines();
+        assert!(lines.iter().any(|line| line.first_content.is_some()));
+        numbering.list_native_runs(&lines);
+        assert!(numbering.native_entry.iter().any(|&entry| entry));
+
+        let mut numbering = WikidotTokenNumbering::new(&tokens, source);
+        let none_line = NumberingLine {
+            start: 0,
+            end: tokens.len(),
+            break_idx: None,
+            first_content: None,
+            item: Some((0, '*')),
+            comment_space: false,
+        };
+        numbering.list_native_runs(&[none_line]);
+        assert!(numbering.native_entry.iter().all(|&entry| !entry));
+        assert!(numbering.list_total > 0);
+
+        for (source, start, name, expected) in [
+            ("[[a]][[div]]x", None, "div", true),
+            ("あ[[a]][[div]]x", None, "div", true),
+            ("[[anchor]][[span]]x", None, "span", true),
+            ("[[a href]][[div]]x", None, "div", true),
+            ("[[a]][[/a]][[div]]x", None, "div", false),
+            ("[[a]][[/anchor]][[div]]x", None, "div", false),
+            ("[[a", None, "div", false),
+            ("hello", None, "div", false),
+            ("x", Some(5), "div", false),
+        ] {
+            let tokenization = crate::tokenize(source);
+            let parser = Parser::new(&tokenization, &page_info, &settings);
+            let start = start.unwrap_or(source.len());
+            assert_eq!(
+                legacy_anchor_body_has_literalized_opener(&parser, start, name),
+                expected,
+                "{source} start={start} name={name}",
+            );
+        }
+
+        for source in [
+            "wikipedia:Albert_Einstein]",
+            "wikipedia:Albert_Einstein]]",
+            "wikipedia:Albert_Einstein]]]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let mut parser = Parser::new(&tokenization, &page_info, &settings);
+            while parser.current().span_start() == 0
+                && parser.current().token == Token::InputStart
+            {
+                parser.step().unwrap();
+            }
+            assert!(
+                wikidot_unlabeled_interwiki(&mut parser, None).is_some(),
+                "{source}",
+            );
+        }
+
+        for source in [
+            "[wikipedia:Albert_Einstein Upper]",
+            "[unknown:Path label]",
+            "[javascript:alert(1) label]",
+            "[https://example.com label]",
+            "[h\u{0001}ttp://example.com label]",
+        ] {
+            let tokenization = crate::tokenize(source);
+            let _ = crate::parse(&tokenization, &page_info, &settings);
+        }
+
+        assert!(!wikidot_target_has_discarded_control_in_scheme_prefix(
+            "not-a-scheme"
+        ));
+        assert!(!wikidot_target_has_discarded_control_in_scheme_prefix(
+            "http://x"
+        ));
+        assert!(!wikidot_target_has_discarded_control_in_scheme_prefix(
+            "http://"
+        ));
+        assert!(wikidot_target_has_discarded_control_in_scheme_prefix(
+            "\u{0001}http://x"
+        ));
+        assert!(wikidot_target_has_discarded_control_in_scheme_prefix(
+            "ht\u{0001}tp://x"
+        ));
+        assert!(!wikidot_target_has_discarded_control_in_scheme_prefix(
+            "http://x\u{0001}"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "not-a-scheme"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "http://x"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "\u{0001}http://x"
+        ));
+        assert!(wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "ht\u{0001}tp://x"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "http://x\u{0001}"
+        ));
+        assert!(!wikidot_target_has_discarded_control_inside_scheme_prefix(
+            "mailto:user@example.com"
+        ));
     }
 }

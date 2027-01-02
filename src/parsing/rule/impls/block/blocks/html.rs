@@ -1036,19 +1036,60 @@ mod targeted_html_extra_tests {
 
     #[test]
     fn find_html_element_searches_nested_children_and_handles_empty_slices() {
-        let html = Element::Html {
-            contents: Box::new(std::borrow::Cow::Borrowed("<p>nested</p>")),
+        let first_html = Element::Html {
+            contents: Box::new(std::borrow::Cow::Borrowed("<p>first</p>")),
+            attributes: crate::tree::AttributeMap::new(),
+            index: None,
+        };
+        let second_html = Element::Html {
+            contents: Box::new(std::borrow::Cow::Borrowed("<p>second</p>")),
             attributes: crate::tree::AttributeMap::new(),
             index: None,
         };
         let container = Element::Container(Box::new(crate::tree::Container::new(
             crate::tree::ContainerType::Div,
-            vec![html],
+            vec![first_html.clone()],
             crate::tree::AttributeMap::new(),
         )));
+        let empty_container = Element::Container(Box::new(crate::tree::Container::new(
+            crate::tree::ContainerType::Div,
+            vec![Element::Text(std::borrow::Cow::Borrowed("plain"))],
+            crate::tree::AttributeMap::new(),
+        )));
+        let table = Element::Table(Box::new(crate::tree::Table {
+            table_type: crate::tree::TableType::Simple,
+            attributes: crate::tree::AttributeMap::new(),
+            rows: vec![crate::tree::TableRow {
+                attributes: crate::tree::AttributeMap::new(),
+                cells: vec![
+                    crate::tree::TableCell {
+                        header: false,
+                        column_span: std::num::NonZeroU32::new(1).unwrap(),
+                        align: None,
+                        attributes: crate::tree::AttributeMap::new(),
+                        elements: vec![first_html],
+                    },
+                    crate::tree::TableCell {
+                        header: false,
+                        column_span: std::num::NonZeroU32::new(1).unwrap(),
+                        align: None,
+                        attributes: crate::tree::AttributeMap::new(),
+                        elements: vec![second_html],
+                    },
+                ],
+            }],
+        }));
 
-        assert!(find_html_element(&[container]).is_some());
+        assert_eq!(find_html_element(&[container]).unwrap().0, "<p>first</p>");
+        assert!(find_html_element(&[empty_container]).is_none());
+        assert_eq!(find_html_element(&[table]).unwrap().0, "<p>first</p>");
         assert!(find_html_element(&[]).is_none());
+    }
+
+    #[test]
+    fn tokenization_with_runtime_ranges_handles_full_span_without_authored_gaps() {
+        let tokenization = tokenization_with_runtime_ranges("runtime", &[0..7]);
+        assert!(!tokenization.tokens().is_empty());
     }
 
     #[test]

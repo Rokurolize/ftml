@@ -19086,6 +19086,24 @@ mod residual_batch4_tests {
             let _ = parser.get_native_blockquote_body_text(&BLOCK_DIV, 1);
         }
 
+        let no_prefix_source = "x\n> \u{5b}\u{5b}/div]]";
+        let no_prefix_base = crate::tokenize(no_prefix_source);
+        let mut no_prefix = Parser::new(&no_prefix_base, &page_info, &settings);
+        no_prefix.step().expect("body text token");
+        no_prefix.set_native_blockquote_depth(Some(1));
+        no_prefix.install_quote_body_cursor_at_current_line(1);
+        no_prefix.cache_quote_scan_outcomes(
+            BLOCK_DIV.name,
+            1,
+            true,
+            &[no_prefix.current().span_start()],
+            QuoteScanOutcome::HasCandidateClose,
+        );
+        assert!(matches!(
+            no_prefix.get_native_blockquote_body_text(&BLOCK_DIV, 1),
+            Err(err) if err.kind() == ParseErrorKind::EndOfInput
+        ));
+
         let source = "\u{5b}\u{5b}li]]\u{5b}\u{5b}ul]]\u{5b}\u{5b}li]]y\u{5b}\u{5b}/li]]\u{5b}\u{5b}/ul]]\n\n\u{5b}\u{5b}div]]z\u{5b}\u{5b}/div]]";
         let base = crate::tokenize(source);
         let nested = source.find("\u{5b}\u{5b}ul]]").expect("nested list");

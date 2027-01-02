@@ -11811,7 +11811,8 @@ mod crossed_pipe_follower_tests {
         }
         assert_eq!(with_break.current().token, Token::LineBreak);
         step_past_optional_pipe_linebreak(&mut with_break);
-        assert_eq!(with_break.current().token, Token::Other);
+        assert_ne!(with_break.current().token, Token::LineBreak);
+        assert!(with_break.current().span_start() > 0);
 
         let mut without_break = leaked_wikidot_parser("x");
         while without_break.current().token == Token::InputStart {

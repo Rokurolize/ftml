@@ -171,145 +171,181 @@
   ],
   "src/parsing/inline_format.rs": [
     [
-      1063,
+      352,
+      "join_paragraph_tail_with_next_explicit_list",
+      "38ee48f0fd9a42fd",
+      "The element is checked as a paragraph and paired with an explicit list before split_at_mut; the later destructure preserves the internal variant invariant."
+    ],
+    [
+      710,
+      "deinject_resumed_segment_spaces",
+      "59c8da58c3cf506c",
+      "collect_resumed_paths creates non-empty paths for every marker; the marker index is retained across its adjacent-space lookup."
+    ],
+    [
+      1065,
       "join_native_list_with_next_scored_explicit_list",
       "abd9e99371f8b486",
-      "The scored-bare-bridge predicate matches a Container before the corresponding segment is split and borrowed."
+      "The scored-bare-bridge predicate matches a Container before the corresponding element is split and borrowed."
     ],
     [
-      1078,
+      1080,
       "join_native_list_with_next_scored_explicit_list",
       "2ecae32a7942142f",
-      "The scored-bare-bridge predicate matches a Container before the corresponding segment is split and borrowed."
+      "The scored-bare-bridge predicate matches a Container before the corresponding element is split and borrowed."
     ],
     [
-      1453,
+      1120,
+      "join_native_list_with_next_scored_explicit_list",
+      "83601a31d86e3885",
+      "The scored-bare-bridge predicate matches a Container before the corresponding element is split and borrowed."
+    ],
+    [
+      1123,
+      "join_native_list_with_next_scored_explicit_list",
+      "22421bc693cd5c33",
+      "The scored-bare-bridge predicate matches a Container before the corresponding element is split and borrowed."
+    ],
+    [
+      1449,
       "sequence_has_inline_repair_material",
       "6cc269b15d944f91",
       "The function first proves that every element is Text before entering the text-only scan."
     ],
     [
-      1504,
+      1500,
       "substitute_number_unit_spaces",
       "8d418b8b4a79b150",
       "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1511,
+      1507,
       "substitute_number_unit_spaces",
       "b0974dd1c7d35a5c",
       "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1524,
+      1520,
       "substitute_number_unit_spaces",
       "049de30080f5bf1d",
       "The half-open run bounds advance only across Text elements; the joined scan and substitution passes reuse those bounds."
     ],
     [
-      1584,
+      1580,
       "substitute_ellipses",
       "2a5bfa5336d0c97c",
       "The half-open run bounds advance only across consecutive Text elements, and the range is drained unchanged into the rebuild helper."
     ],
     [
-      1591,
+      1587,
       "substitute_ellipses",
       "f83025b6c01a1742",
       "The half-open run bounds advance only across consecutive Text elements, and the range is drained unchanged into the rebuild helper."
     ],
     [
-      1641,
+      1637,
       "ellipsis_rebuilt_run",
       "5646f723f2250623",
       "The caller drains a range bounded by consecutive Text elements and passes that run directly to the rebuild helper."
     ],
     [
-      1674,
+      1670,
       "push_ellipsis_gap",
       "f8caf7d81294c4c8",
       "The paired span was constructed from the same Text run; overlap offsets index that text span."
     ],
     [
-      1740,
+      1736,
       "repair_fifo_triples_pass",
       "75834e327d6f3a79",
-      "next_formatters stores only indices found by the formatter scan; the selected input slot is expected to remain a formatter until repair."
+      "next_formatters stores only indices found by the formatter scan; the selected input slot remains a formatter until repair."
     ],
     [
-      1755,
+      1751,
       "repair_fifo_triples_pass",
       "6c1661f257e3a733",
-      "next_formatters stores only indices found by the formatter scan; the selected input slot is expected to remain a formatter until repair."
+      "next_formatters stores only indices found by the formatter scan; the selected input slot remains a formatter until repair."
     ],
     [
-      2584,
+      2580,
       "repair_strike_empty_raw_at_residue_pass",
       "c637047ab1f823bb",
       "The removal count and cursor are derived from consecutive at-sign text pieces and stop before any other element."
     ],
     [
-      2770,
+      2766,
       "script_shell",
       "f77791bb782d5d24",
       "The caller constructs this shell only after selecting a superscript or subscript container."
     ],
     [
-      4427,
+      3198,
+      "repair_wikidot_scheme_star_pass",
+      "f98f0b0e01f33f8c",
+      "This guard preserves a cross-pass shape invariant whose proof is not carried by the local type."
+    ],
+    [
+      4424,
       "apply_marker_roles",
       "de0479878186cae0",
       "The expansion scan only records formatter elements before into_parts consumes the selected element."
     ],
     [
-      4590,
+      4587,
       "expansion_of",
       "25b200c3dad20332",
       "kind_from_container never returns FormatKind::Color; retaining the guard catches a future cross-pass mismatch."
     ],
     [
-      5138,
+      5135,
       "pair_color_markers",
       "db212f50e33fdd91",
       "The pending color head is consumed only in the literal-head branch that populated it."
     ],
     [
-      5234,
+      5231,
       "boundary_shell",
       "0317cf87054d79c0",
       "The preceding branch accepts only formatter container/link elements before this shell is consumed."
     ],
     [
-      5287,
+      5284,
       "strip_trailing_dash_marker",
       "e0aae71f5be2dd59",
       "The only callers verify a terminal Text node with a double dash before stripping it."
     ],
     [
-      5302,
+      5299,
       "strip_leading_dash_marker",
       "7e06e4daba832888",
       "The only callers verify an initial Text node with a double dash before stripping it."
     ],
     [
-      6310,
+      6307,
       "dash_flatten_edge",
       "23d20a4abb5e8670",
       "Container shells derive from container types; Color has a separate FormatShell variant."
     ],
     [
-      6570,
+      6418,
+      "expand_dash_format_container",
+      "715d1aafd243691a",
+      "dash_flatten_shell only returns Some for Element::Container and Element::Color."
+    ],
+    [
+      6567,
       "emit_dash_pairs_flat",
       "f066285228ed4925",
       "The event cursor advances once for every ordered scan event in the emission loop."
     ],
     [
-      6631,
+      6628,
       "next_crossed_indices",
       "61cc3966957e3ffe",
       "FormatShell::from_element succeeds only for formatter variants supported by formatter_children."
     ],
     [
-      6739,
+      6736,
       "unwrap_wikidot_bare_color_ol_lead_paragraphs",
       "16fed84fe23c1e88",
       "The reverse index list is built only from paragraph containers at those positions, which are then removed in reverse order."

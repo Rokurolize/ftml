@@ -349,7 +349,7 @@ fn join_paragraph_tail_with_next_explicit_list<'t>(elements: &mut Vec<Element<'t
         }
         let (head, tail) = elements.split_at_mut(index + 1);
         let Element::Container(paragraph) = &mut head[index] else {
-            continue;
+            unreachable!();
         };
         let mut segments: Vec<&mut Vec<Element<'t>>> = vec![paragraph.elements_mut()];
         segments.extend(segment_vecs_mut(&mut tail[0]));
@@ -706,7 +706,9 @@ fn deinject_resumed_segment_spaces(elements: &mut Vec<Element<'_>>) {
             .collect();
         for pair in positions.chunks(2) {
             let opener: &Vec<usize> = pair[0];
-            let Some(last) = opener.last() else { continue };
+            let Some(last) = opener.last() else {
+                unreachable!();
+            };
             let next = last + 1;
             let mut path = opener.clone();
             *path.last_mut().expect("marker path is non-empty") = next;
@@ -1114,23 +1116,17 @@ fn join_native_list_with_next_scored_explicit_list<'t>(elements: &mut Vec<Elemen
                         )
                 })
             {
-                match (element, iter.next()) {
-                    (
-                        Element::Container(mut para),
-                        Some(Element::Container(mut bridge)),
-                    ) => {
-                        let mut combined = Vec::new();
-                        combined.append(para.elements_mut());
-                        combined.append(bridge.elements_mut());
-                        normalize_sequence_passes(&mut combined, false);
-                        unwrapped.extend(combined);
-                    }
-                    (element, Some(bridge)) => {
-                        unwrapped.push(element);
-                        unwrapped.push(bridge);
-                    }
-                    (element, None) => unwrapped.push(element),
-                }
+                let Element::Container(mut para) = element else {
+                    unreachable!();
+                };
+                let Some(Element::Container(mut bridge)) = iter.next() else {
+                    unreachable!();
+                };
+                let mut combined = Vec::new();
+                combined.append(para.elements_mut());
+                combined.append(bridge.elements_mut());
+                normalize_sequence_passes(&mut combined, false);
+                unwrapped.extend(combined);
             } else if let Element::Container(container) = &mut element
                 && container.ctype() == ContainerType::Span
                 && container
@@ -3198,10 +3194,11 @@ fn repair_wikidot_scheme_star_pass<'t>(elements: &mut Vec<Element<'t>>) -> bool 
                 elements.remove(index - 1);
                 index -= 1;
             }
-            if let Some(Element::Link { target, .. }) = elements.get_mut(index) {
-                *target = Some(AnchorTarget::NewTab);
-                changed = true;
-            }
+            let Element::Link { target, .. } = &mut elements[index] else {
+                unreachable!();
+            };
+            *target = Some(AnchorTarget::NewTab);
+            changed = true;
         }
         index += 1;
     }
@@ -6418,7 +6415,7 @@ fn expand_dash_format_container<'t>(
             let ColorElement { elements, .. } = color.as_ref();
             elements
         }
-        _ => return None,
+        _ => unreachable!(),
     };
     let child_stream = dash_flatten_scan(children)?;
     let continuation = build_dash_scan(

@@ -687,8 +687,8 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                 continue;
             }
 
-            let dissolved_tail: Option<Vec<Element<'t>>> = match elements.remove(next_idx)
-            {
+            let next = std::mem::replace(&mut elements[next_idx], Element::LineBreak);
+            let dissolved_tail: Option<Vec<Element<'t>>> = match next {
                 Element::Container(mut c)
                     if let ContainerType::Align(alignment) = c.ctype()
                         && !starts_with_wikidot_scored_anchor(c.elements()) =>
@@ -772,12 +772,13 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
                     Some(out)
                 }
                 other => {
-                    elements.insert(next_idx, other);
+                    elements[next_idx] = other;
                     None
                 }
             };
 
             if let Some(tail) = dissolved_tail {
+                elements.remove(next_idx);
                 if has_intervening_lb {
                     elements.remove(close_idx + 1);
                 }

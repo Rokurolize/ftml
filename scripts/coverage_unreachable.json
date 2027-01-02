@@ -1579,38 +1579,6 @@
       "A successful own-line rule that leaves the pointer unchanged consumes no token; a token stream always has InputEnd after the current bullet or numbered item, so the fallback step cannot fail."
     ]
   ],
-  "src/parsing/rule/impls/line_owner.rs": [
-    [
-      1110,
-      "parse_lost_owner_block",
-      "0b95b53a93eaa627",
-      "BlockHead::Note is only built for LineOwner::DefinitionList, which returned None at line 987."
-    ],
-    [
-      1581,
-      "collect_hoisted_chunk_item",
-      "ad2aa260ebcf45ec",
-      "The enclosing any predicate rules out every List variant before consuming the sequence."
-    ],
-    [
-      1625,
-      "collect_hoisted_chunk_item",
-      "77866b02a65b9cec",
-      "push_hoisted_seq only constructs HoistedSeq::List with Element::List."
-    ],
-    [
-      1730,
-      "collect_hoisted_leaf_items",
-      "1426117e658a8c5d",
-      "partition_hoisted_elements only pushes Element::List into lists."
-    ],
-    [
-      1920,
-      "parse_lost_owner_list_block",
-      "d6263315b42227c7",
-      "flipped numbered list remains first."
-    ]
-  ],
   "src/parsing/rule/impls/link_triple.rs": [
     [
       285,

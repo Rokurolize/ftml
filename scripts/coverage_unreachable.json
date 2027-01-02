@@ -1381,43 +1381,25 @@
   ],
   "src/parsing/rule/impls/block/blocks/iftags.rs": [
     [
-      401,
-      "skip_discarded_iftags_segment",
-      "c01e7c22f340cbf2",
-      "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
-    ],
-    [
-      404,
-      "skip_discarded_iftags_segment",
-      "919982bbca9e895b",
-      "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
-    ],
-    [
-      411,
-      "skip_discarded_iftags_segment",
-      "3d60e45cd22a1690",
-      "Prior look_ahead checks confirmed Token::Identifier \"iftags\"."
-    ],
-    [
-      476,
+      465,
       "skip_discarded_iftags_segment",
       "d1cdcee63eca725e",
       "Preceding guard returned false when probe.current().token == Token::InputEnd."
     ],
     [
-      488,
+      477,
       "skip_discarded_iftags_segment",
       "76e43061964ccee8",
       "Preceding check ensured probe.current().token == Token::LeftBlockEnd."
     ],
     [
-      493,
+      482,
       "skip_discarded_iftags_segment",
       "6a3b056453d45251",
       "lazy_iftags_end_head_end (src/parsing/rule/impls/block/parser.rs:274-301) requires LeftBlockEnd, Identifier(\"iftags\"), and RightBlock | RightLink before returning Some(pairing_end)."
     ],
     [
-      498,
+      485,
       "skip_discarded_iftags_segment",
       "7c24fb5677c70253",
       "In _ arm of match where Token::InputEnd returns false."

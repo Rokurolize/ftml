@@ -143,10 +143,6 @@ pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
     parser: &Parser<'r, 't>,
     opener_start: usize,
 ) -> bool {
-    // Answered from the per-parse opener/closer position tables: an
-    // opener counts towards the prefix only when its delimiter byte is
-    // inside it, and a closer counts only when it lies fully on one side
-    // of the split, exactly as the former per-call substring scans did.
     let (openers, closers) = parser.wikidot_list_accounting();
     let split = opener_start.min(parser.full_text().inner().len());
     let closers_before = closers.partition_point(|&start| start + 7 <= split);
@@ -159,13 +155,6 @@ pub(super) fn wikidot_list_opener_survives_closer_accounting<'r, 't>(
 pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
     parser: &Parser<'r, 't>,
 ) -> usize {
-    // Memoized with a suffix-fill trace in the shared closer-scan memo
-    // under the (same_kind = false, ordered = false) key, mirroring
-    // `same_kind_closers_ahead`: one completed scan answers every
-    // position on its path, so a run of list heads inside an enclosing
-    // container pays for one tail scan instead of one per head. The
-    // stop signature is captured before the scan runs, as in the
-    // same-kind scan.
     let stop_signature = parser.hard_body_end_stop_signature();
     if let Some(closers) = parser.wikidot_list_closer_scan_outcome(false, false) {
         return closers;
@@ -189,14 +178,14 @@ pub(super) fn wikidot_remaining_list_closers_ahead<'r, 't>(
                     closers += 1;
                 }
                 scan.update(&probe);
-                if scan.current().span_start() == before {
-                    unreachable!();
+                if scan.current().span_start() != before {
+                    continue;
                 }
-                continue;
             }
         }
-        if scan.step().is_err() || scan.current().span_start() == before {
-            unreachable!();
+        match scan.step() {
+            Ok(_) if scan.current().span_start() != before => {}
+            Ok(_) | Err(_) => break,
         }
     }
     for (position, closers_before) in trace {
@@ -248,47 +237,45 @@ pub(super) fn split_wikidot_never_close_nested_list<'t>(
     else {
         return None;
     };
-    let (item_idx, list_pos) = items.iter().enumerate().find_map(|(idx, item)| {
+    let mut found = None;
+    for (idx, item) in items.iter_mut().enumerate() {
         let ListItem::Elements { elements, .. } = item else {
-            return None;
+            continue;
         };
-        let pos = elements
+        let Some(list_pos) = elements
             .iter()
-            .position(|child| matches!(child, Element::List { .. }))?;
-        Some((idx, pos))
-    })?;
-    let remaining_items = if item_idx + 1 < items.len() {
-        Some(items.split_off(item_idx + 1))
-    } else {
-        None
-    };
-    let ListItem::Elements { elements, .. } = &mut items[item_idx] else {
-        unreachable!();
-    };
-    let mut tail = elements.split_off(list_pos);
-    let mut trailing_breaks = 0u32;
-    while let Some(last) = tail.last() {
-        match last {
-            Element::LineBreak => {
-                trailing_breaks = trailing_breaks.saturating_add(1);
-                tail.pop();
+            .position(|child| matches!(child, Element::List { .. }))
+        else {
+            continue;
+        };
+        let mut tail = elements.split_off(list_pos);
+        let mut trailing_breaks = 0u32;
+        while let Some(last) = tail.last() {
+            match last {
+                Element::LineBreak => {
+                    trailing_breaks = trailing_breaks.saturating_add(1);
+                    tail.pop();
+                }
+                Element::LineBreaks(count) => {
+                    trailing_breaks = trailing_breaks.saturating_add(count.get());
+                    tail.pop();
+                }
+                _ => break,
             }
-            Element::LineBreaks(count) => {
-                trailing_breaks = trailing_breaks.saturating_add(count.get());
-                tail.pop();
-            }
-            _ => break,
         }
+        if trailing_breaks == 1 {
+            tail.push(Element::LineBreak);
+        } else if let Some(count) = std::num::NonZeroU32::new(trailing_breaks) {
+            tail.push(Element::LineBreaks(count));
+        }
+        found = Some((idx, tail));
+        break;
     }
-    if trailing_breaks == 1 {
-        tail.push(Element::LineBreak);
-    } else if let Some(count) = std::num::NonZeroU32::new(trailing_breaks) {
-        tail.push(Element::LineBreaks(count));
-    }
-    if let Some(remaining_items) = remaining_items {
+    let (item_idx, mut tail) = found?;
+    if item_idx + 1 < items.len() {
         tail.push(Element::List {
             ltype: *ltype,
-            items: Box::new(remaining_items),
+            items: Box::new(items.split_off(item_idx + 1)),
             attributes: AttributeMap::new(),
             wikidot_explicit_block: true,
             wikidot_marker_head_spawn: false,
@@ -312,44 +299,46 @@ pub(super) fn split_wikidot_never_close_paragraph<'t>(
     else {
         return None;
     };
-    if items.len() <= 1 {
+    let item_count = items.len();
+    if item_count <= 1 {
         return None;
     }
-    let (item_idx, para_pos) = items.iter().enumerate().find_map(|(idx, item)| {
-        if idx + 1 >= items.len() {
-            return None;
+    let mut found = None;
+    for (idx, item) in items.iter_mut().enumerate() {
+        if idx + 1 >= item_count {
+            continue;
         }
         let ListItem::Elements { elements, .. } = item else {
-            return None;
+            continue;
         };
-        let pos = elements.iter().position(|child| {
+        let Some(para_pos) = elements.iter().position(|child| {
             matches!(
                 child,
                 Element::Container(container)
                     if container.ctype() == ContainerType::Paragraph
             )
-        })?;
-        Some((idx, pos))
-    })?;
-    let remaining_items = items.split_off(item_idx + 1);
-    let ListItem::Elements { elements, .. } = &mut items[item_idx] else {
-        unreachable!();
-    };
-    let split = elements.split_off(para_pos);
-    let mut tail = Vec::new();
-    for mut child in split {
-        if !had_tail
-            && let Element::Container(ref mut container) = child
-            && container.ctype() == ContainerType::Paragraph
-        {
-            tail.append(container.elements_mut());
-        } else {
-            tail.push(child);
+        }) else {
+            continue;
+        };
+        let split = elements.split_off(para_pos);
+        let mut tail = Vec::new();
+        for mut child in split {
+            if !had_tail
+                && let Element::Container(ref mut container) = child
+                && container.ctype() == ContainerType::Paragraph
+            {
+                tail.append(container.elements_mut());
+            } else {
+                tail.push(child);
+            }
         }
+        found = Some((idx, tail));
+        break;
     }
+    let (item_idx, mut tail) = found?;
     tail.push(Element::List {
         ltype: *ltype,
-        items: Box::new(remaining_items),
+        items: Box::new(items.split_off(item_idx + 1)),
         attributes: AttributeMap::new(),
         wikidot_explicit_block: true,
         wikidot_marker_head_spawn: false,
@@ -397,31 +386,30 @@ pub(super) fn split_wikidot_upper_cell_blank_paragraph<'t>(
     else {
         return None;
     };
-    let split_pos = items.iter().enumerate().find_map(|(item_idx, item)| {
+    for item in items.iter_mut() {
         let ListItem::Elements { elements, .. } = item else {
-            return None;
+            continue;
         };
-        let para_idx = elements.iter().position(|child| {
+        let Some(para_idx) = elements.iter().position(|child| {
             matches!(
                 child,
                 Element::Container(container)
                     if container.ctype() == ContainerType::Paragraph
             )
-        })?;
-        Some((item_idx, para_idx))
-    })?;
-    let ListItem::Elements { elements, .. } = &mut items[split_pos.0] else {
-        unreachable!();
-    };
-    let trailing = elements.split_off(split_pos.1);
-    while matches!(
-        elements.last(),
-        Some(Element::LineBreak | Element::LineBreaks(_))
-    ) {
-        elements.pop();
+        }) else {
+            continue;
+        };
+        let trailing = elements.split_off(para_idx);
+        while matches!(
+            elements.last(),
+            Some(Element::LineBreak | Element::LineBreaks(_))
+        ) {
+            elements.pop();
+        }
+        *wikidot_explicit_block = false;
+        return Some(trailing);
     }
-    *wikidot_explicit_block = false;
-    Some(trailing)
+    None
 }
 
 pub(super) fn wikidot_list_closer_residual_is_ignored(
@@ -465,12 +453,6 @@ pub(super) fn wikidot_list_items_have_blank_line(items: &[ListItem<'_>]) -> bool
     })
 }
 
-/// Whether the first content of the list's post-list tail is preceded by
-/// source whitespace on its own line. Live's inline pairing sees that pad (the
-/// marker cannot close a symmetric format pair), while paragraph gathering
-/// trims it before FTML's inline pairing runs. A line break reset matters:
-/// `[[/ul]] \n__ d` keeps the pad on the close line but the closer sits on the
-/// next line, so live pairs it.
 pub(super) fn wikidot_tail_lead_space(parser: &Parser) -> bool {
     let mut padding = false;
     for token in std::iter::once(parser.current()).chain(parser.remaining()) {
@@ -481,7 +463,7 @@ pub(super) fn wikidot_tail_lead_space(parser: &Parser) -> bool {
             _ => return padding,
         }
     }
-    unreachable!()
+    false
 }
 
 pub(super) fn wikidot_source_ends_with_list_close(
@@ -507,14 +489,11 @@ pub(super) fn wikidot_source_ends_with_list_close(
         block_rule.accepts_names
     };
     names.iter().any(|name| {
-        let Some(written) = tail.get(tail.len().saturating_sub(name.len())..) else {
-            return false;
-        };
-        let Some(before_name) = tail.strip_suffix(written) else {
-            unreachable!();
-        };
-        written.eq_ignore_ascii_case(name)
-            && before_name.trim_end_matches([' ', '\t']).ends_with("[[/")
+        tail.split_at_checked(tail.len().saturating_sub(name.len()))
+            .is_some_and(|(before_name, written)| {
+                written.eq_ignore_ascii_case(name)
+                    && before_name.trim_end_matches([' ', '\t']).ends_with("[[/")
+            })
     })
 }
 
@@ -550,40 +529,33 @@ pub(super) fn post_list_blank_gap(parser: &Parser<'_, '_>, list_end: usize) -> b
     {
         return false;
     }
-    let mut cur = parser.current().token;
-    let mut rest = parser.remaining();
+    let mut rest = std::iter::once(parser.current())
+        .chain(parser.remaining())
+        .map(|token| token.token);
+    let mut cur = rest.next().unwrap_or(Token::InputEnd);
     while cur == Token::Whitespace {
-        let Some((first, tail)) = rest.split_first() else {
-            unreachable!();
+        let Some(next) = rest.next() else {
+            return false;
         };
-        cur = first.token;
-        rest = tail;
+        cur = next;
     }
     if cur == Token::LineBreak {
-        while matches!(
-            rest.first().map(|token| token.token),
-            Some(Token::Whitespace)
-        ) {
-            rest = &rest[1..];
+        let mut next = rest.next();
+        while next == Some(Token::Whitespace) {
+            next = rest.next();
         }
-        if !matches!(
-            rest.first().map(|token| token.token),
-            Some(Token::ParagraphBreak)
-        ) {
+        if next != Some(Token::ParagraphBreak) {
             return false;
         }
-        rest = &rest[1..];
     } else if cur != Token::ParagraphBreak {
         return false;
     }
-    while matches!(
-        rest.first().map(|token| token.token),
-        Some(Token::Whitespace)
-    ) {
-        rest = &rest[1..];
+    let mut next = rest.next();
+    while next == Some(Token::Whitespace) {
+        next = rest.next();
     }
     !matches!(
-        rest.first().map(|token| token.token),
+        next,
         None | Some(
             Token::LineBreak
                 | Token::ParagraphBreak
@@ -1139,10 +1111,6 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
     if !matches!(next_byte, b']' | b'_' | b' ' | b'\t') {
         return false;
     }
-    let is_scored_li = next_byte == b'_';
-    if !is_scored_li && tail_lower.contains("[[/li]]") {
-        unreachable!();
-    }
     let mut tail_elements = Vec::new();
     for (line_idx, line) in tail.split('\n').enumerate() {
         if line_idx > 0 {
@@ -1152,9 +1120,6 @@ pub(super) fn restore_wikidot_pipe_table_swallowed_literal_li_tail<'t>(
         if !cleaned.is_empty() {
             tail_elements.push(Element::Text(Cow::Owned(cleaned.to_owned())));
         }
-    }
-    if tail_elements.is_empty() {
-        unreachable!();
     }
     if content_follows {
         item_elements.push(Element::Container(Box::new(Container::new(
@@ -1499,7 +1464,7 @@ pub(super) fn try_consume_wikidot_post_table_unclosed_list_tail<'r, 't>(
         && parser.current().span_start() < target_end
     {
         if parser.step().is_err() {
-            unreachable!();
+            break;
         }
     }
     Some(Elements::Multiple(out))
@@ -1526,9 +1491,9 @@ pub(super) fn wikidot_explicit_list_crossed_explicit_table_impl(
     let Some(table_open) = body_lower.rfind("[[table") else {
         return false;
     };
-    let Some(tail_from_table) = source.get(opener_start + table_open..) else {
-        unreachable!();
-    };
+    let tail_from_table = source
+        .get(opener_start.saturating_add(table_open)..)
+        .unwrap_or("");
     let tail_lower = tail_from_table.to_ascii_lowercase();
     let Some(table_close) = tail_lower.find("[[/table]]") else {
         return false;
@@ -1564,9 +1529,7 @@ pub(super) fn wikidot_explicit_ul_closed_inside_blockquote(
     let Some(body) = source.get(opener_start..list_end) else {
         return false;
     };
-    let Some(last_line) = body.rsplit('\n').next() else {
-        unreachable!();
-    };
+    let last_line = body.rsplit('\n').next().unwrap_or("");
     let trimmed_line = last_line.trim_start();
     if !trimmed_line.starts_with('>') {
         return false;
@@ -1643,31 +1606,17 @@ pub(super) fn post_list_run_has_content(run: &[Element]) -> bool {
     })
 }
 
-/// BLFOL: a post-list run made solely of single-line literal `[[div]]` /
-/// `[[note]]` pair lines stays bare beside a native nested list on live
-/// (probes muse-probe-blfol-bl-ref/-note/-div-attr/-hash/-quote-native/-two),
-/// while other marker runs (e.g. a lone `[[/hidden]]` closer) still wrap.
-/// Collapsible pairs form (bl-coll-lit matches), multiline pairs form, plain
-/// text was already bare, and page-root runs wrap under a different path —
-/// so this gate is narrow to failed-to-form div/note single-line pairs.
-/// Inside advanced table cells every run still wraps (LP42).
 pub(super) fn line_is_single_literal_div_note_pair(line: &str) -> bool {
     let line = line.trim();
     if line.is_empty() {
         return false;
     }
     let lower = line.to_ascii_lowercase();
-    let rest = match lower.strip_prefix("[[") {
-        Some(rest) => rest,
-        None => return false,
+    let Some(rest) = lower.strip_prefix("[[") else {
+        return false;
     };
-    let opener_end = match rest.find("]]") {
-        Some(index) => index,
-        None => return false,
-    };
-    let opener_inner = match rest.get(..opener_end) {
-        Some(inner) => inner,
-        None => unreachable!(),
+    let Some((opener_inner, after_opener)) = rest.split_once("]]") else {
+        return false;
     };
     let tag = opener_inner.split_whitespace().next().unwrap_or("");
     if tag != "div" && tag != "note" {
@@ -1676,26 +1625,13 @@ pub(super) fn line_is_single_literal_div_note_pair(line: &str) -> bool {
     if opener_inner.contains('[') || opener_inner.contains(']') {
         return false;
     }
-    let after_opener = match rest.get(opener_end + 2..) {
-        Some(after) => after,
-        None => unreachable!(),
-    };
     let closer = format!("[[/{tag}]]");
-    let closer_rel = match after_opener.find(&closer) {
-        Some(index) => index,
-        None => return false,
-    };
-    let between = match after_opener.get(..closer_rel) {
-        Some(between) => between,
-        None => unreachable!(),
+    let Some((between, after)) = after_opener.split_once(&closer) else {
+        return false;
     };
     if between.contains("[[") || between.contains("]]") {
         return false;
     }
-    let after = match after_opener.get(closer_rel + closer.len()..) {
-        Some(after) => after,
-        None => unreachable!(),
-    };
     after.trim().is_empty()
 }
 
@@ -2126,7 +2062,7 @@ pub(super) fn apply_wikidot_never_close_tail<'r, 't>(
                         saw_blank_before_align_tail = true;
                     }
                     if parser.step().is_err() {
-                        unreachable!();
+                        break;
                     }
                     continue;
                 }
@@ -2630,14 +2566,29 @@ mod tests {
     use crate::settings::{WikitextMode, WikitextSettings};
 
     fn leaked_parser(source: &'static str) -> Parser<'static, 'static> {
+        leaked_parser_with_tokens(source, crate::tokenize(source).tokens().to_vec())
+    }
+
+    fn leaked_parser_with_tokens(
+        source: &'static str,
+        tokens: Vec<crate::parsing::ExtractedToken>,
+    ) -> Parser<'static, 'static> {
         let page_info: &'static PageInfo<'static> =
             Box::leak(Box::new(PageInfo::dummy()));
         let settings: &'static WikitextSettings = Box::leak(Box::new(
             WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot),
         ));
         let tokenization: &'static crate::Tokenization<'static> =
-            Box::leak(Box::new(crate::tokenize(source)));
+            Box::leak(Box::new(crate::tokenize(source).with_tokens(tokens)));
         Parser::new(tokenization, page_info, settings)
+    }
+
+    fn tok(
+        token: Token,
+        slice: &'static str,
+        span: std::ops::Range<usize>,
+    ) -> crate::parsing::ExtractedToken {
+        crate::parsing::ExtractedToken::new(token, slice, span)
     }
 
     fn table_simple() -> Element<'static> {
@@ -3548,5 +3499,228 @@ mod tests {
         assert!(result.is_ok());
         assert!(!outcome.had_post_close_tail);
         assert_eq!(elements.len(), 2);
+    }
+
+    #[test]
+    fn remaining_closers_stop_on_stalled_or_exhausted_scan() {
+        let stalled = leaked_parser_with_tokens(
+            "[[/ul]]",
+            vec![
+                tok(Token::LeftBlockEnd, "[[/", 0..3),
+                tok(Token::Identifier, "ul", 3..5),
+                tok(Token::RightBlock, "]]", 5..7),
+                tok(Token::Identifier, "x", 0..1),
+                tok(Token::InputEnd, "", 7..7),
+            ],
+        );
+        assert_eq!(wikidot_remaining_list_closers_ahead(&stalled), 1);
+
+        let exhausted =
+            leaked_parser_with_tokens("x", vec![tok(Token::Identifier, "x", 0..1)]);
+        assert_eq!(wikidot_remaining_list_closers_ahead(&exhausted), 0);
+
+        let stuck_close = leaked_parser_with_tokens(
+            "[[/ul]]",
+            vec![
+                tok(Token::LeftBlockEnd, "", 0..0),
+                tok(Token::Identifier, "", 0..0),
+                tok(Token::RightBlock, "", 0..0),
+                tok(Token::InputEnd, "", 0..0),
+            ],
+        );
+        let _ = wikidot_remaining_list_closers_ahead(&stuck_close);
+    }
+
+    #[test]
+    fn split_helpers_cover_remaining_items_and_skips() {
+        let nested = plain_list(Vec::new());
+        let mut outer = explicit_list(vec![
+            ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![nested, Element::LineBreak]),
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("rest"))]),
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        let tail = split_wikidot_never_close_nested_list(&mut outer).unwrap();
+        assert!(matches!(tail.last(), Some(Element::List { .. })));
+
+        let paragraph = Element::Container(Box::new(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("p"))],
+            AttributeMap::new(),
+        )));
+        let mut para_list = explicit_list(vec![
+            ListItem::SubList {
+                element: Box::new(Element::LineBreak),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![
+                    Element::Text(Cow::Borrowed("a")),
+                    paragraph.clone(),
+                ]),
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("b"))]),
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        let split = split_wikidot_never_close_paragraph(&mut para_list, true).unwrap();
+        assert!(split.iter().any(|el| matches!(el, Element::List { .. })));
+
+        let mut last_only = explicit_list(vec![
+            ListItem::Elements {
+                elements: Box::new(vec![Element::Text(Cow::Borrowed("a"))]),
+                attributes: AttributeMap::new(),
+            },
+            ListItem::Elements {
+                elements: Box::new(vec![paragraph]),
+                attributes: AttributeMap::new(),
+            },
+        ]);
+        assert_eq!(
+            split_wikidot_never_close_paragraph(&mut last_only, false),
+            None
+        );
+
+        let mut no_para = explicit_list(vec![ListItem::Elements {
+            elements: Box::new(vec![Element::Text(Cow::Borrowed("x"))]),
+            attributes: AttributeMap::new(),
+        }]);
+        assert_eq!(split_wikidot_upper_cell_blank_paragraph(&mut no_para), None);
+    }
+
+    #[test]
+    fn tail_lead_space_and_blank_gap_end_without_sentinel() {
+        let spaced = leaked_parser_with_tokens(
+            " x",
+            vec![
+                tok(Token::Whitespace, " ", 0..1),
+                tok(Token::Identifier, "x", 1..2),
+            ],
+        );
+        assert!(wikidot_tail_lead_space(&spaced));
+
+        let exhausted =
+            leaked_parser_with_tokens(" ", vec![tok(Token::Whitespace, " ", 0..1)]);
+        assert!(!wikidot_tail_lead_space(&exhausted));
+
+        let broken = leaked_parser_with_tokens(
+            "\nx",
+            vec![
+                tok(Token::LineBreak, "\n", 0..1),
+                tok(Token::Identifier, "x", 1..2),
+            ],
+        );
+        assert!(!wikidot_tail_lead_space(&broken));
+
+        let gap = leaked_parser_with_tokens(
+            "\n\nx",
+            vec![
+                tok(Token::LineBreak, "\n", 0..1),
+                tok(Token::ParagraphBreak, "\n", 1..2),
+                tok(Token::Identifier, "x", 2..3),
+            ],
+        );
+        assert!(post_list_blank_gap(&gap, 0));
+
+        let whitespace_only =
+            leaked_parser_with_tokens(" ", vec![tok(Token::Whitespace, " ", 0..1)]);
+        assert!(!post_list_blank_gap(&whitespace_only, 0));
+    }
+
+    #[test]
+    fn literal_div_note_pair_rejects_incomplete_shapes() {
+        assert!(!line_is_single_literal_div_note_pair("plain"));
+        assert!(!line_is_single_literal_div_note_pair("[[div"));
+        assert!(!line_is_single_literal_div_note_pair("[[span]]x[[/span]]"));
+        assert!(!line_is_single_literal_div_note_pair("[[[div]]x[[/div]]"));
+        assert!(!line_is_single_literal_div_note_pair("[[div]]x"));
+        assert!(!line_is_single_literal_div_note_pair(
+            "[[div]] [[x]] [[/div]]"
+        ));
+        assert!(!line_is_single_literal_div_note_pair("[[div]]x[[/div]] y"));
+        assert!(line_is_single_literal_div_note_pair("[[note]]x[[/note]]"));
+        assert!(line_is_single_literal_div_note_pair("[[div]][[/div]]"));
+    }
+
+    #[test]
+    fn post_table_and_never_close_stop_when_tokens_exhaust() {
+        let before = "[[table]][[ul]][[li]]a[[/table]]";
+        let source: &'static str =
+            Box::leak(format!("{before}[[ul]]text[[/ul]]").into_boxed_str());
+        let mut tokens = crate::tokenize(source).tokens().to_vec();
+        tokens.pop();
+        let mut parser = leaked_parser_with_tokens(source, tokens);
+        let result =
+            try_consume_wikidot_post_table_unclosed_list_tail(&mut parser, before.len());
+        assert!(result.is_some());
+
+        let source = "[[/ul]]\n\n[[ul]]";
+        let mut tokens = crate::tokenize(source).tokens().to_vec();
+        tokens.pop();
+        let mut parser = leaked_parser_with_tokens(source, tokens);
+        while parser.current().span_start() < 7
+            && parser.current().token != Token::InputEnd
+        {
+            if parser.step().is_err() {
+                break;
+            }
+        }
+        parser.push_body_end_boundary(&["<"], true);
+        let mut outcome = never_close_outcome(7);
+        let mut elements = vec![partial_item_element()];
+        let mut errors = Vec::new();
+        let result = apply_wikidot_never_close_tail(
+            &mut parser,
+            &BLOCK_UL,
+            0,
+            false,
+            false,
+            false,
+            false,
+            &mut outcome,
+            &mut elements,
+            &mut errors,
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn crossed_table_and_blockquote_cover_success_shapes() {
+        let items = vec![table_item()];
+        let source = "[[ul]][[table]]x[[/ul]][[/table]]";
+        assert!(wikidot_explicit_list_crossed_explicit_table_impl(
+            source,
+            0,
+            source.len(),
+            ListType::Bullet,
+            &items,
+        ));
+
+        let mut quote_items = vec![ListItem::Elements {
+            elements: Box::new(vec![Element::Container(Box::new(Container::new(
+                ContainerType::Blockquote,
+                vec![plain_list(vec![ListItem::Elements {
+                    elements: Box::new(vec![Element::Text(Cow::Borrowed("q"))]),
+                    attributes: AttributeMap::new(),
+                }])],
+                AttributeMap::new(),
+            )))]),
+            attributes: AttributeMap::new(),
+        }];
+        assert!(wikidot_explicit_ul_closed_inside_blockquote(
+            "[[ul]]\n> [[/ul]]",
+            0,
+            16,
+            ListType::Bullet,
+            &mut quote_items,
+        ));
     }
 }

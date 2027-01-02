@@ -195,6 +195,29 @@ fn close_content_run<'t>(
     run.clear();
 }
 
+fn split_tabview_row_suffix<'t>(items: &mut Vec<TabViewItem<'t>>) -> bool {
+    let mut split_tail = None;
+    let mut remove_empty_content = false;
+    if let Some(TabViewItem::Content(content)) = items.last_mut()
+        && let Some(index) =
+            crate::parsing::rule::impls::wikidot_row_suffix_start_index(content)
+    {
+        let mut tail = content.split_off(index);
+        pop_trailing_tab_tail_break(&mut tail);
+        remove_empty_content = content.is_empty();
+        split_tail = Some(tail);
+    }
+    if let Some(tail) = split_tail {
+        if remove_empty_content {
+            items.pop();
+        }
+        items.push(TabViewItem::Content(vec![tabview_tail_element(tail)]));
+        true
+    } else {
+        false
+    }
+}
+
 fn wikidot_failed_tab_gap_valid(lower: &[u8], start: usize, end: usize) -> bool {
     lower[start..end]
         .iter()
@@ -674,31 +697,32 @@ fn normalize_wikidot_tab_leading_scored_anchor<'t>(
     {
         return;
     }
-    let first_is_single_anchor_para = matches!(
-        elements.first(),
-        Some(Element::Container(container))
-            if container.ctype() == ContainerType::Paragraph
-                && is_single_scored_anchor_elements(container.elements())
-    );
-    if !first_is_single_anchor_para {
-        return;
-    }
-    if wikidot_tab_scored_anchor_unwraps_before(&elements[1]) {
-        let Element::Container(container) = elements.remove(0) else {
-            unreachable!("first_is_single_anchor_para verified container");
-        };
-        let inner = Vec::<Element<'t>>::from(*container);
-        elements.splice(0..0, inner);
-    } else if matches!(
-        &elements[1],
-        Element::Container(container) if container.ctype() == ContainerType::Paragraph
-    ) && let Element::Container(first) = elements.remove(0)
+    let mut unwrap_inner = None;
     {
-        let inner = Vec::<Element<'t>>::from(*first);
-        let Some(Element::Container(second)) = elements.first_mut() else {
-            unreachable!("elements[1] verified paragraph container");
+        let (first_slice, rest) = elements.split_at_mut(1);
+        let Element::Container(first_container) = &mut first_slice[0] else {
+            return;
         };
-        second.elements_mut().splice(0..0, inner);
+        if first_container.ctype() != ContainerType::Paragraph
+            || !is_single_scored_anchor_elements(first_container.elements())
+        {
+            return;
+        }
+        let second = &mut rest[0];
+        if wikidot_tab_scored_anchor_unwraps_before(second) {
+            unwrap_inner = Some(std::mem::take(first_container.elements_mut()));
+        } else if let Element::Container(second_container) = second
+            && second_container.ctype() == ContainerType::Paragraph
+        {
+            let first_inner = std::mem::take(first_container.elements_mut());
+            second_container.elements_mut().splice(0..0, first_inner);
+        } else {
+            return;
+        }
+    }
+    elements.remove(0);
+    if let Some(inner) = unwrap_inner {
+        elements.splice(0..0, inner);
     }
 }
 
@@ -1064,25 +1088,8 @@ fn parse_tabview<'r, 't>(
     }
     close_content_run(&mut run, &mut items, &mut runs, true);
 
-    if parser.wikidot_row_suffix_at().is_some() {
-        let suffix_index = items.last().and_then(|item| {
-            let TabViewItem::Content(content) = item else {
-                return None;
-            };
-            crate::parsing::rule::impls::wikidot_row_suffix_start_index(content)
-        });
-        if let Some(index) = suffix_index {
-            let Some(TabViewItem::Content(mut content)) = items.pop() else {
-                unreachable!("suffix index was taken from the last content item");
-            };
-            let mut tail = content.split_off(index);
-            pop_trailing_tab_tail_break(&mut tail);
-            if !content.is_empty() {
-                items.push(TabViewItem::Content(content));
-            }
-            items.push(TabViewItem::Content(vec![tabview_tail_element(tail)]));
-            parser.clear_wikidot_row_suffix_at();
-        }
+    if parser.wikidot_row_suffix_at().is_some() && split_tabview_row_suffix(&mut items) {
+        parser.clear_wikidot_row_suffix_at();
     }
 
     let mut pending_splices = Vec::new();
@@ -1130,12 +1137,10 @@ fn parse_tabview<'r, 't>(
             if !matches!(item, TabViewItem::Tab(_)) {
                 continue;
             }
-            if remote_ordinals.contains(&ordinal) {
-                let TabViewItem::Tab(tab) =
+            if remote_ordinals.contains(&ordinal)
+                && let TabViewItem::Tab(tab) =
                     std::mem::replace(item, TabViewItem::Content(Vec::new()))
-                else {
-                    unreachable!("item was just matched as a tab");
-                };
+            {
                 *item = TabViewItem::Remote(tab);
             }
             ordinal += 1;
@@ -1225,13 +1230,19 @@ fn take_bibliography_split_tail<'r, 't>(parser: &mut Parser<'r, 't>) -> Vec<Elem
     elements
 }
 
-fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<&'static str> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabEndBlockTag {
+    Tab,
+    TabView,
+}
+
+fn end_block_tag_at<'r, 't>(parser: &Parser<'r, 't>) -> Option<TabEndBlockTag> {
     let mut probe = parser.clone();
     let name = probe.get_end_block().ok()?;
     let tag = if name.eq_ignore_ascii_case("tab") {
-        "tab"
+        TabEndBlockTag::Tab
     } else if name.eq_ignore_ascii_case("tabview") || name.eq_ignore_ascii_case("tabs") {
-        "tabview"
+        TabEndBlockTag::TabView
     } else {
         return None;
     };
@@ -1250,7 +1261,7 @@ fn consume_degraded_tabview_close<'r, 't>(
     if parser.current().token == Token::LineBreak {
         let mut probe = parser.clone();
         probe.step()?;
-        if end_block_tag_at(&probe) == Some("tabview") {
+        if end_block_tag_at(&probe) == Some(TabEndBlockTag::TabView) {
             parser.step()?;
             let saved_cursor = parser.quote_body_cursor();
             parser.set_quote_body_cursor(None);
@@ -1263,7 +1274,7 @@ fn consume_degraded_tabview_close<'r, 't>(
             }
             return Ok(());
         }
-    } else if end_block_tag_at(parser) == Some("tabview")
+    } else if end_block_tag_at(parser) == Some(TabEndBlockTag::TabView)
         && parser.wikidot_tabview_ejected()
     {
         let saved_cursor = parser.quote_body_cursor();
@@ -1280,7 +1291,7 @@ fn consume_degraded_tabview_close<'r, 't>(
     let Some((depth, after_prefix)) = classify_quote_line(parser) else {
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
     };
-    if end_block_tag_at(&after_prefix) != Some("tabview") {
+    if end_block_tag_at(&after_prefix) != Some(TabEndBlockTag::TabView) {
         return Err(parser.make_err(ParseErrorKind::EndOfInput));
     }
     let saved_cursor = parser.quote_body_cursor();
@@ -1432,14 +1443,9 @@ fn fail_degraded_tab_title(parser: &mut Parser<'_, '_>, start: usize) -> ParseEr
 }
 
 fn append_blockquote_tail<'t>(elements: &mut Vec<Element<'t>>, nesting: usize) {
-    if matches!(
-        elements.last(),
-        Some(Element::Container(container))
-            if container.ctype() == ContainerType::Blockquote
-    ) {
-        let Some(Element::Container(container)) = elements.last_mut() else {
-            unreachable!("matches! verified last element is blockquote container");
-        };
+    if let Some(Element::Container(container)) = elements.last_mut()
+        && container.ctype() == ContainerType::Blockquote
+    {
         append_blockquote_tail(container.elements_mut(), nesting);
         return;
     }
@@ -1575,10 +1581,10 @@ fn scan_tab_close_after_soft_end<'r, 't>(
                     continue;
                 }
                 match end_block_tag_at(&after_prefix) {
-                    Some("tabview") if depth <= required_depth => {
+                    Some(TabEndBlockTag::TabView) if depth <= required_depth => {
                         return Err(parser.make_err(ParseErrorKind::EndOfInput));
                     }
-                    Some("tab") if depth <= required_depth => {
+                    Some(TabEndBlockTag::Tab) if depth <= required_depth => {
                         if depth < required_depth {
                             parser.install_quote_body_cursor(depth);
                         }
@@ -1646,10 +1652,10 @@ fn scan_tab_close_after_soft_end<'r, 't>(
             _ => {
                 if let Some(tag) = end_block_tag_at(parser) {
                     match tag {
-                        "tabview" => {
+                        TabEndBlockTag::TabView => {
                             return Err(parser.make_err(ParseErrorKind::EndOfInput));
                         }
-                        "tab" => {
+                        TabEndBlockTag::Tab => {
                             let saved_cursor = parser.quote_body_cursor();
                             parser.set_quote_body_cursor(None);
                             let close_result = parser.get_body_elements(&BLOCK_TAB, true);
@@ -1662,7 +1668,6 @@ fn scan_tab_close_after_soft_end<'r, 't>(
                             flush_quote_scan_segment(&mut units, &mut pending_segment);
                             break;
                         }
-                        _ => unreachable!("end_block_tag_at only returns tab or tabview"),
                     }
                 }
                 saw_content = true;
@@ -1804,20 +1809,6 @@ fn tab_title_block_unit<'r, 't>(
     tab_title_scoped_block_unit(parser, rule.kind())
 }
 
-fn tab_title_head_block_kind<'r, 't>(
-    parser: &Parser<'r, 't>,
-    layout: crate::layout::Layout,
-) -> Option<BlockKind> {
-    let remaining = parser.remaining();
-    let mut cursor = 1_usize;
-    if remaining.first().map(|token| token.token) == Some(Token::Whitespace) {
-        cursor += 1;
-    }
-    let raw = parser.token_slice(remaining.get(cursor - 1)?);
-    let name = raw.strip_suffix('_').unwrap_or(raw);
-    get_block_rule_with_name_for_layout(name, layout).map(BlockRule::kind)
-}
-
 fn tab_title_token_block_kind(
     source: &str,
     tokens: &[&crate::parsing::ExtractedToken],
@@ -1838,16 +1829,13 @@ fn tab_title_scoped_block_unit<'r, 't>(
     rule_kind: BlockKind,
 ) -> Option<(Parser<'r, 't>, bool)> {
     let layout = parser.settings().layout;
-    if tab_title_head_block_kind(parser, layout) != Some(rule_kind) {
-        return None;
-    }
     let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
         .chain(parser.remaining())
         .collect();
     if tab_title_token_block_kind(parser.full_text().inner(), &tokens, 0, layout)
         != Some(rule_kind)
     {
-        unreachable!("tab_title_head_block_kind already matched rule_kind");
+        return None;
     }
     let mut depth = 0_usize;
     let mut end_close = None;
@@ -2022,10 +2010,6 @@ fn tab_title_footnote_construct<'r, 't>(
     title_has_content: bool,
 ) -> TabTitleFootnote<'r, 't> {
     let layout = parser.settings().layout;
-    match tab_title_head_block_kind(parser, layout) {
-        Some(BlockKind::Footnote | BlockKind::FootnoteBlock) => {}
-        _ => return TabTitleFootnote::NotFootnote,
-    }
     let tokens: Vec<&crate::parsing::ExtractedToken> = std::iter::once(parser.current())
         .chain(parser.remaining())
         .collect();
@@ -2082,7 +2066,7 @@ fn tab_title_footnote_construct<'r, 't>(
                 None => TabTitleFootnote::NotFootnote,
             }
         }
-        _ => unreachable!("tab_title_head_block_kind already matched footnote kind"),
+        _ => TabTitleFootnote::NotFootnote,
     }
 }
 
@@ -2996,11 +2980,9 @@ fn parse_tab<'r, 't>(
                         .set(true);
                     Ok(success)
                 } else {
-                    let _ =
-                        wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names)
-                            .then(|| {
-                                parser.get_end_block().expect("verified tab closer")
-                            });
+                    if wikidot_at_block_closer_named(parser, BLOCK_TAB.accepts_names) {
+                        parser.get_end_block().expect("verified tab closer");
+                    }
                     Ok(success)
                 }
             }
@@ -3358,15 +3340,15 @@ mod tests {
     }
 
     #[test]
-    fn tab_title_head_block_name_matches_token_scan() {
+    fn tab_title_token_block_name_variants() {
         let page_info = PageInfo::dummy();
         let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
-        for source in [
-            "[[div]]",
-            "[[ div]]",
-            "[[span_]]",
-            "[[notablock]]",
-            "[[a\nb]]",
+        for (source, expected) in [
+            ("[[div]]", Some(BlockKind::Div)),
+            ("[[ div]]", Some(BlockKind::Div)),
+            ("[[span_]]", Some(BlockKind::Span)),
+            ("[[notablock]]", None),
+            ("[[a\nb]]", Some(BlockKind::Anchor)),
         ] {
             let tokenization = crate::tokenize(source);
             let mut parser = Parser::new(&tokenization, &page_info, &settings);
@@ -3375,8 +3357,8 @@ mod tests {
                 .chain(parser.remaining())
                 .collect();
             assert_eq!(
-                tab_title_head_block_kind(&parser, Layout::Wikidot),
                 tab_title_token_block_kind(source, &tokens, 0, Layout::Wikidot),
+                expected,
                 "mismatch for {source:?}",
             );
         }
@@ -4685,6 +4667,31 @@ mod targeted_tabs_batch4_tests {
         normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
         assert_eq!(elements.len(), 1);
 
+        let mut elements = vec![
+            Element::Text(Cow::Borrowed("a")),
+            Element::Text(Cow::Borrowed("b")),
+        ];
+        normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let non_paragraph = Element::Container(Box::new(Container::new(
+            ContainerType::Note,
+            Vec::new(),
+            AttributeMap::new(),
+        )));
+        let mut elements = vec![non_paragraph, Element::Text(Cow::Borrowed("x"))];
+        normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
+        assert_eq!(elements.len(), 2);
+
+        let non_single_paragraph = Element::Container(Box::new(Container::new(
+            ContainerType::Paragraph,
+            vec![Element::Text(Cow::Borrowed("x"))],
+            AttributeMap::new(),
+        )));
+        let mut elements = vec![non_single_paragraph, Element::Text(Cow::Borrowed("y"))];
+        normalize_wikidot_tab_leading_scored_anchor(&anchor_source, 0, &mut elements);
+        assert_eq!(elements.len(), 2);
+
         let anchor = Element::Anchor {
             target: None,
             attributes: AttributeMap::new(),
@@ -5607,6 +5614,34 @@ mod targeted_tabs_batch5_tests {
     }
 
     #[test]
+    fn tabs_row_suffix_split_handles_empty_and_prefixed_content() {
+        let mut empty = vec![TabViewItem::Content(vec![Element::Text(
+            std::borrow::Cow::Borrowed("||"),
+        )])];
+        assert!(split_tabview_row_suffix(&mut empty));
+        assert_eq!(empty.len(), 1);
+
+        let mut prefixed = vec![TabViewItem::Content(vec![
+            Element::Text(std::borrow::Cow::Borrowed("x")),
+            Element::Text(std::borrow::Cow::Borrowed("||")),
+        ])];
+        assert!(split_tabview_row_suffix(&mut prefixed));
+        assert_eq!(prefixed.len(), 2);
+        assert_eq!(
+            prefixed.first(),
+            Some(&TabViewItem::Content(vec![Element::Text(
+                std::borrow::Cow::Borrowed("x"),
+            )])),
+        );
+
+        let mut plain = vec![TabViewItem::Content(vec![Element::Text(
+            std::borrow::Cow::Borrowed("x"),
+        )])];
+        assert!(!split_tabview_row_suffix(&mut plain));
+        assert_eq!(plain.len(), 1);
+    }
+
+    #[test]
     fn tabs_tail_break_helpers_cover_all_branches() {
         let mut tail = vec![
             Element::Text(std::borrow::Cow::Borrowed("a")),
@@ -5735,6 +5770,32 @@ mod targeted_tabs_batch5_tests {
             .set(true);
         let result = parse_tab(&mut parser, "tab", 0, false, false, true);
         assert!(result.is_ok());
+        assert_eq!(parser.current().token, Token::LineBreak);
+    }
+
+    #[test]
+    fn tabs_batch49_yield_on_table_cell_stops_at_quote_boundary_without_tab_close() {
+        let page_info = PageInfo::dummy();
+        let settings = WikitextSettings::from_mode(WikitextMode::Page, Layout::Wikidot);
+        let source = "[[tab A]]\n> body\nplain\n";
+        let tokenization = crate::tokenize(source);
+        let mut parser = Parser::new(&tokenization, &page_info, &settings);
+        let head = "[[tab ".len();
+        while parser.current().span_start() < head {
+            parser.step().unwrap();
+        }
+        parser
+            .shared
+            .store
+            .cursor
+            .borrow()
+            .tabview_yield_on_table_cell
+            .set(true);
+        parser.install_quote_body_cursor(1);
+        parser.set_quote_boundary_closes_body(true);
+        let result = parse_tab(&mut parser, "tab", 0, false, false, true);
+        assert!(result.is_ok(), "unexpected error: {result:?}");
+        assert_eq!(parser.current_slice(), "plain");
     }
 
     #[test]

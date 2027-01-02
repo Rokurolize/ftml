@@ -1833,56 +1833,6 @@
       "tail_wrap.step() is inside Token::LineBreak arm, never Token::InputEnd."
     ]
   ],
-  "src/parsing/rule/impls/block/blocks/tabs.rs": [
-    [
-      687,
-      "normalize_wikidot_tab_leading_scored_anchor",
-      "df452f57c74cda0e",
-      "first_is_single_anchor_para verified elements[0] is a paragraph Container."
-    ],
-    [
-      699,
-      "normalize_wikidot_tab_leading_scored_anchor",
-      "542e4ae8855427e9",
-      "After remove(0), the Container verified at index 1 is now first_mut()."
-    ],
-    [
-      1081,
-      "parse_tabview",
-      "77111ec9e685a2ae",
-      "The suffix index comes from matching the last Content item, which is popped without changing the vector."
-    ],
-    [
-      1160,
-      "parse_tabview",
-      "7bcef19474e5a5c8",
-      "The item matches Tab immediately before replacement."
-    ],
-    [
-      1463,
-      "append_blockquote_tail",
-      "caa34ebcc9cea407",
-      "Preceding guard matched Blockquote Container at elements.last()."
-    ],
-    [
-      1688,
-      "scan_tab_close_after_soft_end",
-      "088454b162fb2f63",
-      "end_block_tag_at (tabs.rs:1252-1264) only returns Some(\"tab\"), Some(\"tabview\"), or None."
-    ],
-    [
-      1850,
-      "tab_title_scoped_block_unit",
-      "1cc71a250db363a8",
-      "tab_title_head_block_kind and tab_title_token_block_kind inspect the same token slot."
-    ],
-    [
-      2111,
-      "tab_title_footnote_construct",
-      "d4e9a82cea3b109a",
-      "tab_title_head_block_kind already matched Footnote or FootnoteBlock on the same token slot."
-    ]
-  ],
   "src/parsing/rule/impls/block/parser.rs": [
     [
       1436,

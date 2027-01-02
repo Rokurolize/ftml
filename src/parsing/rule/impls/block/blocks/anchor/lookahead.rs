@@ -114,11 +114,8 @@ pub(super) fn wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
     let Some(tag_rest) = list_head.strip_prefix("[[") else {
         return false;
     };
-    if !tag_rest.ends_with("]]") {
-        return false;
-    }
     let Some(inner) = tag_rest.strip_suffix("]]") else {
-        unreachable!("tag_rest ends_with ]] was checked above");
+        return false;
     };
     let name_end = inner
         .find(|c: char| c.is_ascii_whitespace())
@@ -242,9 +239,7 @@ pub(super) fn wikidot_immediately_after_explicit_list(
     let Some(&last_end) = ends.last() else {
         return false;
     };
-    let Some(gap) = source.get(last_end..opener_start) else {
-        unreachable!("last_end <= opener_start <= source.len() on valid token spans");
-    };
+    let gap = &source[last_end..opener_start];
     let mut newlines = 0usize;
     for byte in gap.bytes() {
         match byte {
@@ -819,56 +814,46 @@ pub(super) fn wikidot_unshielded_anchor_has_closer(
     let source = parser.full_text().inner();
     let mut remaining = 0usize;
     let mut pos = opener_start.min(source.len());
-    while let Some(rel) = source.get(pos..).and_then(|s| s.find("[[/")) {
-        let marker_start = pos + rel;
-        let start = marker_start + 3;
-        let Some(rest) = source.get(start..) else {
-            unreachable!("find matched ASCII [[/ at marker_start");
-        };
-        let Some(close_rel) = rest.find("]]") else {
+    while let Some((before, after)) = source.get(pos..).and_then(|s| s.split_once("[[/"))
+    {
+        let marker_start = pos + before.len();
+        let Some((raw_name, _)) = after.split_once("]]") else {
             break;
         };
-        let name = rest[..close_rel].trim();
+        let name = raw_name.trim();
         if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
             && !wikidot_anchor_pos_is_shielded(parser, &accurate, marker_start)
         {
             remaining += 1;
         }
-        pos = start + close_rel + 2;
+        pos = marker_start + 3 + raw_name.len() + 2;
     }
     let end = opener_start.min(source.len());
     let prefix = &source[..end];
     let mut depth_before = 0usize;
     let mut search = 0usize;
-    while let Some(rel) = prefix[search..].find("[[") {
-        let idx = search + rel;
-        if idx + 2 >= end {
+    while let Some((before, after_open)) = prefix[search..].split_once("[[") {
+        let idx = search + before.len();
+        if after_open.is_empty() {
             break;
         }
-        if prefix.as_bytes().get(idx + 2) == Some(&b'/') {
-            let name_start = idx + 3;
-            let Some(tail) = prefix.get(name_start..) else {
-                unreachable!("ASCII / byte exists at idx + 2");
-            };
-            let Some(close_rel) = tail.find("]]") else {
+        if let Some(tail) = after_open.strip_prefix('/') {
+            let Some((raw_name, _)) = tail.split_once("]]") else {
                 break;
             };
-            let name = tail[..close_rel].trim();
+            let name = raw_name.trim();
             if (name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor"))
                 && !wikidot_anchor_pos_is_shielded(parser, &accurate, idx)
             {
                 depth_before = depth_before.saturating_sub(1);
             }
-            search = name_start + close_rel + 2;
+            search = idx + 3 + raw_name.len() + 2;
             continue;
         }
-        let Some(after) = prefix.get(idx + 2..) else {
-            unreachable!("find matched ASCII [[ at idx");
-        };
-        let Some(head_rel) = after.find("]]") else {
+        let Some((head, _)) = after_open.split_once("]]") else {
             break;
         };
-        let first = after[..head_rel]
+        let first = head
             .split(|c: char| c.is_whitespace() || c == ']')
             .next()
             .unwrap_or("");
@@ -878,7 +863,7 @@ pub(super) fn wikidot_unshielded_anchor_has_closer(
             && !wikidot_anchor_pos_is_shielded(parser, &accurate, idx)
         {
             depth_before += 1;
-            search = idx + 2 + head_rel + 2;
+            search = idx + 2 + head.len() + 2;
             continue;
         }
         search = idx + 2;
@@ -895,16 +880,16 @@ pub(super) fn anchor_closers_eaten_by_code_token(
     let mut accurate_loaded = false;
     let mut saw_closer = false;
     let mut pos = from.min(source.len());
-    while let Some(rel) = source.get(pos..).and_then(|suffix| suffix.find("[[/")) {
-        let start = pos + rel;
-        let Some(rest) = source.get(start + 3..) else {
-            unreachable!("find matched ASCII [[/ at start");
-        };
-        let Some(close_rel) = rest.find("]]") else {
+    while let Some((before, after)) = source
+        .get(pos..)
+        .and_then(|suffix| suffix.split_once("[[/"))
+    {
+        let start = pos + before.len();
+        let Some((raw_name, _)) = after.split_once("]]") else {
             break;
         };
-        let name = rest[..close_rel].trim();
-        let end = start + 3 + close_rel + 2;
+        let name = raw_name.trim();
+        let end = start + 3 + raw_name.len() + 2;
         if name.eq_ignore_ascii_case("a") || name.eq_ignore_ascii_case("anchor") {
             saw_closer = true;
             if !parser.wikidot_anchor_shielded_region_contains(start) {
@@ -1392,10 +1377,6 @@ pub(super) fn wikidot_simulate_anchor_opener(
             else {
                 break;
             };
-            if pass > 0 && ((i + 1)..j).any(|k| matches!(state[k], TagState::Claimed(_)))
-            {
-                unreachable!("later pass cannot straddle claimed tag");
-            }
             let inner: Vec<usize> = ((i + 1)..j)
                 .filter(|&k| tags[k].2 && state[k] == TagState::Free)
                 .collect();
@@ -1474,29 +1455,26 @@ pub(super) fn wikidot_simulate_anchor_opener(
             for &ec in &extra_closers {
                 state[ec] = TagState::Claimed(pass);
             }
-            let has_unclosed = close_count < num_inner;
-            for (idx, &in_k) in inner.iter().enumerate() {
-                if idx < split_count {
-                    state[in_k] = TagState::Claimed(pass);
-                    close_end_for[in_k] = tags[j].1;
-                    is_inner_split[in_k] = true;
-                    if has_unclosed && idx + 1 == split_count {
-                        inner_has_unsplit_literal[in_k] = true;
-                    }
-                    if idx + 1 == split_count
-                        && source.as_bytes().get(tags[i].0 + 3) != Some(&b'_')
-                        && source.as_bytes().get(tags[in_k].0 + 3) == Some(&b'_')
-                        && let Some(&first_ec) = extra_closers.first()
-                        && source[tags[j].1..tags[first_ec].0].starts_with("\n\n")
-                        && !source[tags[j].1..tags[first_ec].0].trim().is_empty()
-                    {
-                        inner_scored_before_distant_blank_close[in_k] = true;
-                    }
-                } else if has_unclosed {
-                    state[in_k] = TagState::LiteralWithUrls;
-                } else {
-                    unreachable!("idx >= close_count implies close_count < num_inner");
+            let (split_inner, unsplit_inner) = inner.split_at(split_count);
+            for (idx, &in_k) in split_inner.iter().enumerate() {
+                state[in_k] = TagState::Claimed(pass);
+                close_end_for[in_k] = tags[j].1;
+                is_inner_split[in_k] = true;
+                if !unsplit_inner.is_empty() && idx + 1 == split_count {
+                    inner_has_unsplit_literal[in_k] = true;
                 }
+                if idx + 1 == split_count
+                    && source.as_bytes().get(tags[i].0 + 3) != Some(&b'_')
+                    && source.as_bytes().get(tags[in_k].0 + 3) == Some(&b'_')
+                    && let Some(&first_ec) = extra_closers.first()
+                    && source[tags[j].1..tags[first_ec].0].starts_with("\n\n")
+                    && !source[tags[j].1..tags[first_ec].0].trim().is_empty()
+                {
+                    inner_scored_before_distant_blank_close[in_k] = true;
+                }
+            }
+            for &in_k in unsplit_inner {
+                state[in_k] = TagState::LiteralWithUrls;
             }
             changed = true;
             i = scan_idx;
@@ -1844,9 +1822,7 @@ pub(super) fn wikidot_next_line_is_scored_anchor_inline_cont(
 ) -> bool {
     let source = parser.full_text().inner();
     let after_nl_start = parser.current().span_end();
-    let Some(rest) = source.get(after_nl_start..) else {
-        unreachable!("token span end is within source");
-    };
+    let rest = &source[after_nl_start..];
     let Some(nl_pos) = rest.find('\n') else {
         return false;
     };
@@ -1915,6 +1891,10 @@ mod targeted_lookahead_tests {
 
         assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
             "x", 10
+        ));
+        assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
+            "x[[/a]]\n[[ul\n",
+            0
         ));
         assert!(!wikidot_scored_anchor_leads_explicit_list_with_scored_tail(
             "x[[/a]]\n[[ul]]\n[[ul]]\n[[/ul]]",

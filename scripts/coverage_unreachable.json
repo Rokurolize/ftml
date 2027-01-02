@@ -833,55 +833,13 @@
   ],
   "src/parsing/parser/block_pairs.rs": [
     [
-      1262,
-      "footnote_zone_end_from",
-      "52b394aa89d7c360",
-      "skip_comment only returns None when self.tokens.get(index) is None."
-    ],
-    [
-      2130,
-      "scored_alias_literal_div_head",
-      "ddae6ca3aef34291",
-      "skip_comment only returns None when self.tokens.get(idx) is None."
-    ],
-    [
-      2454,
-      "scored_alias_literal_div_head",
-      "de71432abd5180f3",
-      "read_head only returns Some after consuming >= 1 token within self.tokens."
-    ],
-    [
-      2225,
-      "scored_alias_swallowed_close_end",
-      "87c8c05bd61bd44f",
-      "skip_comment only returns None when self.tokens.get(idx) is None."
-    ],
-    [
-      3560,
-      "finish",
-      "b20793441f2db9e6",
-      "Every paired block satisfies pair.head_end <= pair.closer < self.tokens.len()."
-    ],
-    [
-      3909,
+      4284,
       "promote_exhibited_div_heads",
       "4e97cddade8c2ecc",
       "activated guarantees an unpaired orphan div closer after insert_at that is neither in outer_closers nor inner_div_closers, so find_exhibited_div_terminator returns Some."
     ],
     [
-      4417,
-      "walk_range",
-      "3b2cfa18a672f4bc",
-      "skip_comment only returns None when self.tokens.get(i) is None."
-    ],
-    [
-      4779,
-      "align_slot",
-      "2dd78f942e5b1d03",
-      "The sole pair_align_events input filters to center, right, left and justify. Recursion passes only those event kinds."
-    ],
-    [
-      6092,
+      6087,
       "measure_table_inner",
       "98f8fac8bd6c0452",
       "scan_table_block_depth ensures body_open_end_byte <= close_table_byte."

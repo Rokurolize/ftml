@@ -1383,7 +1383,7 @@ impl<'a, 't> Scanner<'a, 't> {
             match token.token {
                 Token::InputEnd => return None,
                 Token::LeftComment => {
-                    index = self.skip_comment(index)?;
+                    index = self.skip_comment(index);
                     continue;
                 }
                 Token::LeftBlock => {
@@ -1430,13 +1430,10 @@ impl<'a, 't> Scanner<'a, 't> {
         while let Some(token) = self.tokens.get(index) {
             match token.token {
                 Token::InputEnd => return usize::MAX,
-                Token::LeftComment => match self.skip_comment(index) {
-                    Some(next) => {
-                        index = next;
-                        continue;
-                    }
-                    None => unreachable!(),
-                },
+                Token::LeftComment => {
+                    index = self.skip_comment(index);
+                    continue;
+                }
                 Token::LineBreak | Token::ParagraphBreak => {
                     if line_has_content {
                         return token.span_end();
@@ -1571,21 +1568,21 @@ impl<'a, 't> Scanner<'a, 't> {
         true
     }
 
-    fn skip_comment(&self, index: usize) -> Option<usize> {
+    fn skip_comment(&self, index: usize) -> usize {
         let tokens = self.tokens;
         if self
             .index
             .comment_literal_regions
-            .contains(tokens.get(index)?.span_start())
+            .contains(tokens[index].span_start())
         {
-            return Some(index + 1);
+            return index + 1;
         }
         let literal_index = index + 1;
         let mut index = literal_index;
         let mut hyphens = 0_usize;
         while let Some(token) = tokens.get(index) {
             if token.token == Token::InputEnd {
-                return Some(literal_index);
+                break;
             }
             let trailing_hyphens = token
                 .slice_in(self.source)
@@ -1610,7 +1607,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     index += 2;
                     continue;
                 }
-                return Some(index + 2);
+                return index + 2;
             }
             if !token.is_empty()
                 && token.slice_in(self.source).bytes().all(|byte| byte == b'-')
@@ -1634,12 +1631,12 @@ impl<'a, 't> Scanner<'a, 't> {
                     index += 1;
                     continue;
                 }
-                return Some(index + 1);
+                return index + 1;
             }
             hyphens = 0;
             index += 1;
         }
-        Some(literal_index)
+        literal_index
     }
 
     fn compute_iftags_elisions(&self) -> Vec<Range<usize>> {
@@ -1841,7 +1838,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 }
                 Token::InputEnd => return None,
                 Token::LeftComment => {
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                     edited = true;
                 }
                 Token::LeftBlock => {
@@ -2070,7 +2067,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 Token::LeftComment if !in_double => {
                     plain_walk = false;
                     previous = Token::LeftComment;
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                 }
                 Token::LeftBlock if !in_double => {
                     previous = Token::LeftBlock;
@@ -2403,9 +2400,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     idx += 1;
                 }
                 Token::LeftComment if saw_break => {
-                    let Some(after_comment) = self.skip_comment(idx) else {
-                        unreachable!()
-                    };
+                    let after_comment = self.skip_comment(idx);
                     let mut probe = after_comment;
                     while matches!(
                         self.tokens.get(probe).map(|t| t.token),
@@ -2445,14 +2440,7 @@ impl<'a, 't> Scanner<'a, 't> {
         } else {
             return false;
         };
-        let Some(alias_end_byte) = alias_head
-            .head_end
-            .checked_sub(1)
-            .and_then(|end| self.tokens.get(end))
-            .map(|token| token.span_end())
-        else {
-            unreachable!()
-        };
+        let alias_end_byte = self.tokens[alias_head.head_end - 1].span_end();
         let rest = &self.source[alias_end_byte..];
         let mut pos = 0;
         while let Some(rel) = rest[pos..].find("[[/") {
@@ -2498,9 +2486,7 @@ impl<'a, 't> Scanner<'a, 't> {
                     idx += 1;
                 }
                 Token::LeftComment if saw_break => {
-                    let Some(after_comment) = self.skip_comment(idx) else {
-                        unreachable!()
-                    };
+                    let after_comment = self.skip_comment(idx);
                     let mut probe = after_comment;
                     while probe < end && self.tokens[probe].token == Token::Whitespace {
                         probe += 1;
@@ -3835,9 +3821,7 @@ impl<'a, 't> Scanner<'a, 't> {
             if pair.kind != WikidotBlockKind::Collapsible || pair.flat {
                 continue;
             }
-            let Some(body_start) = self.tokens.get(pair.head_end) else {
-                unreachable!()
-            };
+            let body_start = &self.tokens[pair.head_end];
             if !crate::parsing::wikidot_block_shapes::wikidot_crossed_inline_bare_div_close_in_body(
                 self.source,
                 body_start.span_start(),
@@ -4412,10 +4396,9 @@ impl<'a, 't> Scanner<'a, 't> {
                 continue;
             }
             match self.tokens[i].token {
-                Token::LeftComment => match self.skip_comment(i) {
-                    Some(next) => i = next,
-                    None => unreachable!(),
-                },
+                Token::LeftComment => {
+                    i = self.skip_comment(i);
+                }
                 Token::LeftBlock | Token::LeftBlockStar => {
                     i = self.scan_head(i, end, depth, events);
                 }
@@ -4821,7 +4804,7 @@ impl<'a, 't> Scanner<'a, 't> {
     fn skip_bibliography_opaque(&self, i: usize) -> Option<usize> {
         let token = &self.tokens[i];
         match token.token {
-            Token::LeftComment => self.skip_comment(i),
+            Token::LeftComment => Some(self.skip_comment(i)),
             Token::LeftBlock => {
                 if let Some(candidate) =
                     self.index.code_candidates.get(&token.span_start())
@@ -5061,32 +5044,28 @@ impl<'a, 't> Scanner<'a, 't> {
                 });
             }
         }
-        let align_evs: Vec<&Event> = events
+        let align_evs: Vec<(AlignKind, &Event)> = events
             .iter()
-            .filter(|event| {
-                matches!(
-                    event.kind,
-                    WikidotBlockKind::AlignCenter
-                        | WikidotBlockKind::AlignRight
-                        | WikidotBlockKind::AlignLeft
-                        | WikidotBlockKind::AlignJustify
-                )
+            .filter_map(|event| {
+                AlignKind::from_block_kind(event.kind).map(|k| (k, event))
             })
             .collect();
         for (h, c) in pair_align_events(&align_evs) {
-            let head_byte = self.head_byte(align_evs[h].head);
+            let head = align_evs[h].1;
+            let closer = align_evs[c].1;
+            let head_byte = self.head_byte(head.head);
             self.output.pairs.push(WikidotBlockPair {
-                kind: align_evs[h].kind,
-                scored: align_evs[h].scored,
-                head: align_evs[h].head,
-                head_end: align_evs[h].head_end,
+                kind: head.kind,
+                scored: head.scored,
+                head: head.head,
+                head_end: head.head_end,
                 head_byte,
-                closer: align_evs[c].closer,
-                closer_end: align_evs[c].closer_end,
+                closer: closer.closer,
+                closer_end: closer.closer_end,
                 flat: false,
-                exhibited: align_evs[h].exhibited,
+                exhibited: head.exhibited,
                 closer_byte: 0,
-                body_start_byte: align_evs[h].body_start_byte,
+                body_start_byte: head.body_start_byte,
             });
         }
     }
@@ -5122,65 +5101,82 @@ fn align_pos_inside_scored_anchor(source: &str, pos: usize) -> bool {
     false
 }
 
-fn pair_align_events(evs: &[&Event]) -> Vec<(usize, usize)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlignKind {
+    Center,
+    Right,
+    Left,
+    Justify,
+}
+
+impl AlignKind {
+    fn from_block_kind(kind: WikidotBlockKind) -> Option<Self> {
+        match kind {
+            WikidotBlockKind::AlignCenter => Some(Self::Center),
+            WikidotBlockKind::AlignRight => Some(Self::Right),
+            WikidotBlockKind::AlignLeft => Some(Self::Left),
+            WikidotBlockKind::AlignJustify => Some(Self::Justify),
+            _ => None,
+        }
+    }
+
+    fn slot(self) -> usize {
+        self as usize
+    }
+}
+
+fn pair_align_events(evs: &[(AlignKind, &Event)]) -> Vec<(usize, usize)> {
     if evs.is_empty() {
         return Vec::new();
     }
-    let first_kind = evs[0].kind;
-    if evs.iter().all(|event| event.kind == first_kind) {
-        return pair_nest(evs);
-    }
-    fn align_slot(kind: WikidotBlockKind) -> usize {
-        match kind {
-            WikidotBlockKind::AlignCenter => 0,
-            WikidotBlockKind::AlignRight => 1,
-            WikidotBlockKind::AlignLeft => 2,
-            WikidotBlockKind::AlignJustify => 3,
-            _ => unreachable!(),
-        }
+    let first_kind = evs[0].0;
+    if evs.iter().all(|(kind, _)| *kind == first_kind) {
+        let plain: Vec<&Event> = evs.iter().map(|(_, event)| *event).collect();
+        return pair_nest(&plain);
     }
     type AlignMemoEntry = Option<Option<(usize, Vec<(usize, usize)>)>>;
     fn match_block(
         pos: usize,
         active: &[usize],
-        evs: &[&Event],
+        evs: &[(AlignKind, &Event)],
         block_memo: &mut [AlignMemoEntry],
         body_memo: &mut [[AlignMemoEntry; 4]],
     ) -> Option<(usize, Vec<(usize, usize)>)> {
         if let Some(cached) = &block_memo[pos] {
             return cached.clone();
         }
-        let event = evs[active[pos]];
+        let (kind, event) = evs[active[pos]];
         if event.is_close {
             block_memo[pos] = Some(None);
             return None;
         }
-        let res = match_body(pos + 1, event.kind, active, evs, block_memo, body_memo)
-            .map(|(close_pos, mut inner)| {
+        let res = match_body(pos + 1, kind, active, evs, block_memo, body_memo).map(
+            |(close_pos, mut inner)| {
                 inner.push((active[pos], active[close_pos]));
                 (close_pos + 1, inner)
-            });
+            },
+        );
         block_memo[pos] = Some(res.clone());
         res
     }
     fn match_body(
         pos: usize,
-        kind: WikidotBlockKind,
+        kind: AlignKind,
         active: &[usize],
-        evs: &[&Event],
+        evs: &[(AlignKind, &Event)],
         block_memo: &mut [AlignMemoEntry],
         body_memo: &mut [[AlignMemoEntry; 4]],
     ) -> Option<(usize, Vec<(usize, usize)>)> {
         if pos >= active.len() {
             return None;
         }
-        let slot = align_slot(kind);
+        let slot = kind.slot();
         if let Some(cached) = &body_memo[pos][slot] {
             return cached.clone();
         }
         crate::work::record_work(1);
-        let event = evs[active[pos]];
-        if event.is_close && event.kind == kind {
+        let (event_kind, event) = evs[active[pos]];
+        if event.is_close && event_kind == kind {
             let res = Some((pos, Vec::new()));
             body_memo[pos][slot] = Some(res.clone());
             return res;
@@ -5563,7 +5559,7 @@ impl<'a, 't> Scanner<'a, 't> {
                 | Token::LineBreak
                 | Token::ParagraphBreak
                 | Token::Quote => pos += 1,
-                Token::LeftComment => pos = self.skip_comment(pos)?,
+                Token::LeftComment => pos = self.skip_comment(pos),
                 Token::LeftBlock if depth < 32 => {
                     if let Some(segment) = self.segment_at(pos) {
                         if segment.include_body {
@@ -5675,7 +5671,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             match self.tokens[j].token {
                 Token::LeftComment => {
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                 }
                 Token::LeftBlockEnd => {
                     if let Some(close) = self.read_head(j, true) {
@@ -5825,7 +5821,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             match self.tokens[j].token {
                 Token::LeftComment => {
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                 }
                 Token::LeftBlock | Token::LeftBlockStar => {
                     let inner = self.read_head(j, false);
@@ -5920,7 +5916,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             match self.tokens[j].token {
                 Token::LeftComment => {
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                 }
                 Token::LeftBlock | Token::LeftBlockStar => {
                     j = self.skip_construct_in_body(j, limit, depth)?;
@@ -5994,8 +5990,7 @@ impl<'a, 't> Scanner<'a, 't> {
         while index < end_token {
             match self.tokens[index].token {
                 Token::LeftComment => {
-                    let next =
-                        self.skip_comment(index).unwrap_or(index + 1).min(end_token);
+                    let next = self.skip_comment(index).min(end_token);
                     let start_byte = self.tokens[index].span_start().max(trimmed_start);
                     let end_byte = self.tokens[next - 1].span_end().min(trimmed_end);
                     ranges.push((start_byte, end_byte));
@@ -6562,7 +6557,7 @@ impl<'a, 't> Scanner<'a, 't> {
             }
             match self.tokens[j].token {
                 Token::LeftComment => {
-                    j = self.skip_comment(j)?;
+                    j = self.skip_comment(j);
                 }
                 Token::LeftBlock | Token::LeftBlockStar => {
                     if let Some(inner) = self.read_kind_head(j, WikidotBlockKind::Tab) {
@@ -6812,7 +6807,7 @@ impl<'a, 't> Scanner<'a, 't> {
             return Some(zone_end.min(limit));
         }
         match self.tokens[pos].token {
-            Token::LeftComment => self.skip_comment(pos),
+            Token::LeftComment => Some(self.skip_comment(pos)),
             Token::LeftBlock | Token::LeftBlockStar => {
                 if let Some(candidate) = self
                     .index
@@ -7832,6 +7827,80 @@ mod tests {
     }
 
     #[test]
+    fn footnote_zone_comment_skip_preserves_following_close() {
+        let source = "[[footnote]]\n[!-- comment --]\n[[/footnote]]";
+        with_scanner(source, &PageInfo::dummy(), |scanner| {
+            let comment = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftComment)
+                .expect("comment token");
+            assert_eq!(scanner.footnote_zone_end_from(comment), usize::MAX);
+        });
+    }
+
+    #[test]
+    fn skip_comment_skips_url_ending_in_double_dash_before_bracket() {
+        with_scanner("[!--http://x/--]", &PageInfo::dummy(), |scanner| {
+            let comment = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftComment)
+                .expect("comment token");
+            let after = scanner.skip_comment(comment);
+            assert_eq!(scanner.tokens[after].token, Token::InputEnd);
+        });
+    }
+
+    #[test]
+    fn comment_skips_cover_structure_module_footnote_and_tab_scans() {
+        let info = PageInfo::dummy();
+
+        with_scanner("[!--x--]x", &info, |scanner| {
+            let comment = scanner
+                .tokens
+                .iter()
+                .position(|token| token.token == Token::LeftComment)
+                .expect("comment token");
+            assert!(
+                scanner
+                    .skip_structure_space(comment, scanner.tokens.len())
+                    .is_some()
+            );
+        });
+
+        with_scanner("[[module foo]][!--x--][[/module]]", &info, |scanner| {
+            let head = scanner
+                .read_head(1, false)
+                .expect("module head should read");
+            let skipped = scanner
+                .module_skip(1, &head, scanner.tokens.len())
+                .expect("module scan should find closer");
+            assert!(skipped > head.head_end);
+        });
+
+        with_scanner("[[footnote]][!--x--][[/footnote]]", &info, |scanner| {
+            let head = scanner
+                .read_head(1, false)
+                .expect("footnote head should read");
+            assert!(
+                scanner
+                    .measure_footnote(&head, scanner.tokens.len(), 0)
+                    .is_some()
+            );
+        });
+
+        with_scanner("[[tab]][!--x--][[/tab]]", &info, |scanner| {
+            let head = scanner.read_head(1, false).expect("tab head should read");
+            assert!(
+                scanner
+                    .find_tab_end(head.head_end, scanner.tokens.len(), 0)
+                    .is_some()
+            );
+        });
+    }
+
+    #[test]
     fn block_pairs_table_opaque_ranges_skip_literal_and_comment_closers() {
         let info = PageInfo::dummy();
         for source in [
@@ -8254,6 +8323,18 @@ mod tests {
             let mut measure = empty_measure();
             let _ =
                 scanner.scan_failed_tab_body(0, scanner.tokens.len(), 0, &mut measure);
+        });
+    }
+
+    #[test]
+    fn scan_failed_tab_body_skips_comment_before_closer() {
+        with_scanner("[!-- c --][[/tab]]", &PageInfo::dummy(), |scanner| {
+            let mut measure = empty_measure();
+            assert!(
+                scanner
+                    .scan_failed_tab_body(0, scanner.tokens.len(), 0, &mut measure)
+                    .is_some()
+            );
         });
     }
 

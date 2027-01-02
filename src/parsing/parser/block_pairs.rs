@@ -1580,10 +1580,9 @@ impl<'a, 't> Scanner<'a, 't> {
         let literal_index = index + 1;
         let mut index = literal_index;
         let mut hyphens = 0_usize;
-        loop {
-            let token = &tokens[index];
+        while let Some(token) = tokens.get(index) {
             if token.token == Token::InputEnd {
-                return literal_index;
+                break;
             }
             let trailing_hyphens = token
                 .slice_in(self.source)
@@ -1637,6 +1636,7 @@ impl<'a, 't> Scanner<'a, 't> {
             hyphens = 0;
             index += 1;
         }
+        literal_index
     }
 
     fn compute_iftags_elisions(&self) -> Vec<Range<usize>> {

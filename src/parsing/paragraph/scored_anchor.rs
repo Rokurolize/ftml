@@ -438,81 +438,132 @@ pub(super) fn lower_wikidot_blockquote_scored_anchor_joins<'t>(
     while i < elements.len() {
         // 1. DefinitionList + scored anchor / Paragraph continuation (rc300-01/02/05/08).
         if i + 1 < elements.len() {
-            let mut tail = elements.split_off(i + 1);
-            if let Some(Element::DefinitionList(items)) = elements.last_mut()
-                && let Some(last) = items.last_mut()
-                && let Some(close_idx) = find_wikidot_scored_anchor_close(&tail, 0)
-            {
-                let anchor: Vec<_> = tail.drain(..=close_idx).collect();
-                last.value_elements.extend(anchor);
-                elements.append(&mut tail);
+            let close_idx = match elements.get(i) {
+                Some(Element::DefinitionList(items)) if !items.is_empty() => {
+                    find_wikidot_scored_anchor_close(&elements[i + 1..], 0)
+                }
+                _ => None,
+            };
+            if let Some(close_idx) = close_idx {
+                let anchor: Vec<_> = elements.drain(i + 1..=i + 1 + close_idx).collect();
+                if let Some(Element::DefinitionList(items)) = elements.get_mut(i)
+                    && let Some(last) = items.last_mut()
+                {
+                    last.value_elements.extend(anchor);
+                }
                 continue;
             }
-            if let Some(Element::DefinitionList(items)) = elements.last_mut()
-                && let Some(last) = items.last_mut()
-                && ends_with_wikidot_scored_anchor(&last.value_elements)
-                && let Some(Element::Container(p)) = tail.first_mut()
-                && p.ctype() == ContainerType::Paragraph
-            {
-                let continuation = std::mem::take(p.elements_mut());
-                tail.remove(0);
-                last.value_elements.extend(continuation);
-                elements.append(&mut tail);
-                continue;
+            let continues_definition = match (elements.get(i), elements.get(i + 1)) {
+                (Some(Element::DefinitionList(items)), Some(Element::Container(p)))
+                    if p.ctype() == ContainerType::Paragraph =>
+                {
+                    items.last().is_some_and(|last| {
+                        ends_with_wikidot_scored_anchor(&last.value_elements)
+                    })
+                }
+                _ => false,
+            };
+            if continues_definition {
+                if let Element::Container(mut p) = elements.remove(i + 1) {
+                    if let Some(Element::DefinitionList(items)) = elements.get_mut(i)
+                        && let Some(last) = items.last_mut()
+                    {
+                        last.value_elements.extend(std::mem::take(p.elements_mut()));
+                    }
+                    continue;
+                }
             }
-            elements.append(&mut tail);
         }
 
         // 2. Native List + scored anchor / Paragraph + same-type List (rc300-03/04/07).
         if i + 1 < elements.len() {
-            let mut tail = elements.split_off(i + 1);
-            if let Some(Element::List {
-                items,
-                wikidot_explicit_block: false,
-                ..
-            }) = elements.last_mut()
-                && let Some(crate::tree::ListItem::Elements {
-                    elements: li_elems, ..
-                }) = items.last_mut()
-                && let Some(close_idx) = find_wikidot_scored_anchor_close(&tail, 0)
-            {
-                let anchor: Vec<_> = tail.drain(..=close_idx).collect();
-                li_elems.extend(anchor);
-                elements.append(&mut tail);
-                continue;
-            }
-            if let Some(Element::List {
-                ltype,
-                items,
-                wikidot_explicit_block: false,
-                ..
-            }) = elements.last_mut()
-                && let Some(crate::tree::ListItem::Elements {
-                    elements: li_elems, ..
-                }) = items.last_mut()
-                && ends_with_wikidot_scored_anchor(li_elems)
-                && let Some(Element::Container(p)) = tail.first_mut()
-                && p.ctype() == ContainerType::Paragraph
-            {
-                let continuation = std::mem::take(p.elements_mut());
-                tail.remove(0);
-                li_elems.extend(continuation);
-                if let Some(Element::List {
-                    ltype: next_type,
-                    items: next_items,
+            let close_idx = match elements.get(i) {
+                Some(Element::List {
+                    items,
                     wikidot_explicit_block: false,
                     ..
-                }) = tail.first_mut()
-                    && *next_type == *ltype
+                }) if matches!(
+                    items.last(),
+                    Some(crate::tree::ListItem::Elements { .. })
+                ) =>
                 {
-                    let next_items = std::mem::take(next_items);
-                    tail.remove(0);
-                    items.extend(*next_items);
+                    find_wikidot_scored_anchor_close(&elements[i + 1..], 0)
                 }
-                elements.append(&mut tail);
+                _ => None,
+            };
+            if let Some(close_idx) = close_idx {
+                let anchor: Vec<_> = elements.drain(i + 1..=i + 1 + close_idx).collect();
+                if let Some(Element::List {
+                    items,
+                    wikidot_explicit_block: false,
+                    ..
+                }) = elements.get_mut(i)
+                    && let Some(crate::tree::ListItem::Elements {
+                        elements: li_elems,
+                        ..
+                    }) = items.last_mut()
+                {
+                    li_elems.extend(anchor);
+                }
                 continue;
             }
-            elements.append(&mut tail);
+            let continues_list = match (elements.get(i), elements.get(i + 1)) {
+                (
+                    Some(Element::List {
+                        items,
+                        wikidot_explicit_block: false,
+                        ..
+                    }),
+                    Some(Element::Container(p)),
+                ) if p.ctype() == ContainerType::Paragraph => {
+                    items.last().is_some_and(|item| match item {
+                        crate::tree::ListItem::Elements { elements, .. } => {
+                            ends_with_wikidot_scored_anchor(elements)
+                        }
+                        _ => false,
+                    })
+                }
+                _ => false,
+            };
+            if continues_list {
+                if let Element::Container(mut p) = elements.remove(i + 1) {
+                    let continuation = std::mem::take(p.elements_mut());
+                    let same_type_next_items =
+                        match (elements.get(i), elements.get(i + 1)) {
+                            (
+                                Some(Element::List {
+                                    ltype,
+                                    wikidot_explicit_block: false,
+                                    ..
+                                }),
+                                Some(Element::List {
+                                    ltype: next_type,
+                                    wikidot_explicit_block: false,
+                                    ..
+                                }),
+                            ) if ltype == next_type => Some(i + 1),
+                            _ => None,
+                        };
+                    let mut next_items = None;
+                    if let Some(next_i) = same_type_next_items
+                        && let Element::List { items, .. } = elements.remove(next_i)
+                    {
+                        next_items = Some(items);
+                    }
+                    if let Some(Element::List { items, .. }) = elements.get_mut(i)
+                        && let Some(crate::tree::ListItem::Elements {
+                            elements: li_elems,
+                            ..
+                        }) = items.last_mut()
+                    {
+                        li_elems.extend(continuation);
+                        if let Some(next_items) = next_items {
+                            items.extend(*next_items);
+                        }
+                    }
+                    continue;
+                }
+            }
         }
 
         // 3. `[[note]]` starting with scored anchor collapses literal inside `<p>` (rc300-11/12).
@@ -1692,11 +1743,12 @@ pub(super) fn lower_wikidot_unscored_outer_bq_inner_scored<'t>(
         lower_inline_anchors_with_trailing_open(first_mut.elements_mut());
     }
     let mut all = std::mem::take(second_mut.elements_mut());
-    if in_para {
-        let Element::Container(mut paragraph) = all.remove(0) else {
-            return false;
-        };
-        all = std::mem::take(paragraph.elements_mut());
+    let mut paragraph_elements = None;
+    if in_para && let Some(Element::Container(paragraph)) = all.first_mut() {
+        paragraph_elements = Some(std::mem::take(paragraph.elements_mut()));
+    }
+    if let Some(elements) = paragraph_elements {
+        all = elements;
     }
     let mut rest = all.split_off(close_idx + 1);
     rest.pop(); // remove outer InlineAnchorClose
@@ -2766,6 +2818,50 @@ mod tests {
             &elements[0],
             Element::List { items, .. } if items.len() == 2
         ));
+
+        let mut malformed = vec![
+            paragraph(vec![text!("outer")]),
+            scored_open(),
+            anchor_close(),
+            scored_open(),
+            anchor_close(),
+            anchor_close(),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut malformed, true);
+        assert_eq!(malformed.len(), 6);
+    }
+
+    #[test]
+    fn blockquote_joins_nonmatching_tail_scales_linearly() {
+        use std::time::{Duration, Instant};
+
+        let elapsed = |len| -> (Duration, usize) {
+            let mut best = None;
+            let mut final_len = 0;
+            for _ in 0..3 {
+                let mut elements = Vec::with_capacity(len + 1);
+                elements.push(Element::DefinitionList(vec![deflist_item(
+                    "k",
+                    vec![text!("v")],
+                )]));
+                elements.extend((0..len).map(|_| text!("x")));
+                let start = Instant::now();
+                lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+                let took = start.elapsed();
+                final_len = elements.len();
+                best = Some(best.map_or(took, |current: Duration| current.min(took)));
+            }
+            (best.unwrap(), final_len)
+        };
+
+        let (small, small_len) = elapsed(12_000);
+        let (large, large_len) = elapsed(24_000);
+        assert_eq!(small_len, 12_001);
+        assert_eq!(large_len, 24_001);
+        assert!(
+            large < small * 3 + Duration::from_millis(100),
+            "doubling nonmatching input grew from {small:?} to {large:?}"
+        );
     }
 
     #[test]
@@ -3225,6 +3321,25 @@ mod tests {
             None,
         ));
 
+        let mut nested_middle_pair = vec![
+            paragraph(vec![text!("p")]),
+            container(
+                ContainerType::Blockquote,
+                vec![
+                    scored_open(),
+                    anchor_close(),
+                    scored_open(),
+                    anchor_close(),
+                    anchor_close(),
+                ],
+            ),
+        ];
+        assert!(!lower_wikidot_unscored_outer_bq_inner_scored(
+            &mut nested_middle_pair,
+            &AttributeMap::new(),
+            None,
+        ));
+
         let mut unmatched_pair = vec![
             paragraph(vec![text!("outer")]),
             container(
@@ -3610,6 +3725,24 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Element::Text(t) if t == "* "))
         );
+
+        let mut elements = vec![
+            native_list(
+                ListType::Bullet,
+                vec![ListItem::SubList {
+                    element: Box::new(text!("sub")),
+                }],
+            ),
+            scored_open(),
+            text!("x"),
+            anchor_close(),
+        ];
+        lower_wikidot_blockquote_scored_anchor_joins(&mut elements, true);
+        assert_eq!(elements.len(), 4);
+        assert!(matches!(
+            elements[1],
+            Element::Partial(PartialElement::InlineAnchorOpen(_, _))
+        ));
     }
 
     #[test]

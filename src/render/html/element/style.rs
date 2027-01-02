@@ -22,9 +22,12 @@ use super::prelude::*;
 
 pub fn render_style(ctx: &mut HtmlContext, input_css: &str) {
     let minify = ctx.settings().minify_css;
-    ftml_render::style::cached_style_css(input_css, minify, ctx.info().site.as_ref())
-        .into_iter()
-        .for_each(|output_css| ctx.add_style(output_css));
+    // lightningcss enables error_recovery and leaves analyze_dependencies/css_modules off,
+    // so cached_style_css cannot fail when writing into a String.
+    let output_css =
+        ftml_render::style::cached_style_css(input_css, minify, ctx.info().site.as_ref())
+            .expect("style CSS rendering cannot fail with error recovery enabled");
+    ctx.add_style(output_css);
 }
 
 #[cfg(test)]

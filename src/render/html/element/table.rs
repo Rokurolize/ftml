@@ -256,12 +256,11 @@ fn render_rows(
                         }
                         if layout.legacy() {
                             if table.table_type == TableType::Advanced {
-                                let _ = (!render_wikidot_advanced_cell_elements(ctx, elements))
-                                    .then(|| {
-                                        super::container::render_contents_dropping_final_break_newline(
-                                            ctx, elements,
-                                        );
-                                    });
+                                if !render_wikidot_advanced_cell_elements(ctx, elements) {
+                                    super::container::render_contents_dropping_final_break_newline(
+                                        ctx, elements,
+                                    );
+                                }
                             } else if pad
                                 || !render_wikidot_simple_cell_elements(ctx, elements)
                             {
@@ -386,5 +385,68 @@ mod targeted_table_tests {
         assert!(render_wikidot_advanced_cell_elements(&mut ctx, &elements));
         let output = crate::render::html::output::HtmlOutput::from(ctx);
         assert!(output.body.contains("lead"), "{}", output.body);
+    }
+
+    #[test]
+    fn advanced_table_cell_renders_both_branches() {
+        let paragraph = |text: &'static str| {
+            Element::Container(Box::new(Container::new(
+                crate::tree::ContainerType::Paragraph,
+                vec![Element::Text(cow!(text))],
+                AttributeMap::new(),
+            )))
+        };
+        let list = Element::List {
+            ltype: ListType::Bullet,
+            items: Box::new(vec![ListItem::Elements {
+                elements: Box::new(vec![paragraph("item")]),
+                attributes: AttributeMap::new(),
+            }]),
+            attributes: AttributeMap::new(),
+            wikidot_explicit_block: false,
+            wikidot_marker_head_spawn: false,
+            wikidot_unclosed: false,
+        };
+        let table = crate::tree::Table {
+            table_type: TableType::Advanced,
+            attributes: AttributeMap::new(),
+            rows: vec![crate::tree::TableRow {
+                attributes: AttributeMap::new(),
+                cells: vec![
+                    crate::tree::TableCell {
+                        header: false,
+                        column_span: std::num::NonZeroU32::MIN,
+                        align: None,
+                        attributes: AttributeMap::new(),
+                        elements: vec![
+                            Element::Text(cow!("lead")),
+                            Element::LineBreak,
+                            list,
+                        ],
+                    },
+                    crate::tree::TableCell {
+                        header: false,
+                        column_span: std::num::NonZeroU32::MIN,
+                        align: None,
+                        attributes: AttributeMap::new(),
+                        elements: vec![Element::Text(cow!("plain"))],
+                    },
+                ],
+            }],
+        };
+        let tree = crate::tree::SyntaxTree {
+            elements: vec![Element::Table(Box::new(table))],
+            ..crate::tree::SyntaxTree::default()
+        };
+        let page_info = PageInfo::dummy();
+        let settings = crate::settings::WikitextSettings::from_mode(
+            crate::settings::WikitextMode::Page,
+            Layout::Wikidot,
+        );
+        use crate::render::Render;
+        let rendered =
+            crate::render::html::HtmlRender.render(&tree, &page_info, &settings);
+        assert!(rendered.body.contains("lead"), "{}", rendered.body);
+        assert!(rendered.body.contains("plain"), "{}", rendered.body);
     }
 }

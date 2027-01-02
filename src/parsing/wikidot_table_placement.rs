@@ -300,9 +300,9 @@ pub(super) fn repair_quoted_tables(elements: &mut Vec<Element<'_>>) {
                 if expanded {
                     body.push(OUTPUT_NEWLINE);
                 }
-                container_elements_mut(&mut host[0])
-                    .into_iter()
-                    .for_each(|quote_body| *quote_body = std::mem::take(&mut body));
+                let quote_body = container_elements_mut(&mut host[0])
+                    .expect("quoted table blockquote");
+                *quote_body = std::mem::take(&mut body);
                 if expanded {
                     host.insert(0, OUTPUT_NEWLINE);
                     host.push(OUTPUT_NEWLINE);
